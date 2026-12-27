@@ -563,3 +563,15 @@ jobs:
           if not jobs or any(job["result"] != "success" for job in jobs.values()):
               raise SystemExit("One or more required checks did not succeed.")
           PY
+
+  publish:
+    name: Publish approved images
+    needs: final-quality-gate
+    if: >-
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/develop' &&
+      vars.CIRCLEUP_GHCR_PUBLISH == 'true'
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/publish.yml
