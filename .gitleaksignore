@@ -1,0 +1,2 @@
+# Test JWT signing secret in the STOMP auth interceptor test.
+46ac49a703e185fefe4880405bb4367163058627:services/location-service/src/test/java/com/circleup/location/websocket/StompAuthChannelInterceptorTest.java:generic-api-key:46
