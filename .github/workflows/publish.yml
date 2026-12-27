@@ -15,14 +15,20 @@ jobs:
     permissions:
       contents: read
       packages: write
-    env:
-      IMAGE: ghcr.io/snirmal5498/circleup-media-pilot:sha-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
-
     steps:
       - name: Checkout source code
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           persist-credentials: false
+
+      - name: Set Media image reference
+        shell: bash
+        env:
+          REPOSITORY_OWNER: ${{ github.repository_owner }}
+        run: |
+          printf 'IMAGE=ghcr.io/%s/circleup-media-pilot:sha-%s-%s-%s\n' \
+            "${REPOSITORY_OWNER,,}" "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" \
+            >> "$GITHUB_ENV"
 
       - name: Build and inspect Media image
         run: |
