@@ -641,6 +641,73 @@ services:
       start_period: 45s
       retries: 3
 
+  location-service:
+    build:
+      context: ./services/location-service
+      dockerfile: Dockerfile
+    image: circleup-location-service:1.0
+    container_name: circleup-location
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 512m
+    depends_on:
+      valkey:
+        condition: service_healthy
+    environment:
+      SPRING_PROFILES_ACTIVE: ${LOCATION_SPRING_PROFILES_ACTIVE:-prod}
+      # Shared PostgreSQL database with isolated 'location_service' schema
+      LOCATION_DB_URL: ${LOCATION_DB_URL:-jdbc:postgresql://${DB_HOST}:${DB_PORT:-5432}/${DB_NAME:-circleup_wxgv}?currentSchema=location_service&sslmode=${DB_SSL_MODE:-require}}
+      DB_HOST: ${DB_HOST}
+      DB_PORT: ${DB_PORT:-5432}
+      DB_NAME: ${DB_NAME:-circleup_wxgv}
+      DB_SSL_MODE: ${DB_SSL_MODE:-require}
+      LOCATION_DB_USERNAME: ${LOCATION_DB_USERNAME:-${MEDIA_DB_USERNAME}}
+      LOCATION_DB_PASSWORD: ${LOCATION_DB_PASSWORD:-${MEDIA_DB_PASSWORD}}
+      # Validation-only JWT configuration matching Auth Service
+      CIRCLEUP_JWT_SECRET: ${CIRCLEUP_JWT_SECRET}
+      JWT_ISSUER: ${JWT_ISSUER:-circleup-auth-service}
+      AUTH_TOKEN_VERSION_KEY_PREFIX: ${AUTH_TOKEN_VERSION_KEY_PREFIX:-circleup:auth}
+      # Valkey connection for fail-closed token-version verification & ephemeral live coordinates
+      VALKEY_HOST: ${VALKEY_HOST:-valkey}
+      VALKEY_PORT: ${VALKEY_PORT:-6379}
+      VALKEY_USERNAME: ${VALKEY_USERNAME:-}
+      VALKEY_PASSWORD: ${VALKEY_PASSWORD:-}
+      VALKEY_SSL_ENABLED: ${VALKEY_SSL_ENABLED:-false}
+      # Group Service membership integration (REST fallback by default; supports gRPC + mTLS)
+      GROUP_SERVICE_TRANSPORT: ${GROUP_SERVICE_TRANSPORT:-rest}
+      GROUP_SERVICE_URL: ${GROUP_SERVICE_URL:-http://circleup-group:8083}
+      GROUP_SERVICE_GRPC_TARGET: ${GROUP_SERVICE_GRPC_TARGET:-circleup-group:9093}
+      GROUP_SERVICE_GRPC_DEADLINE: ${GROUP_SERVICE_GRPC_DEADLINE:-3s}
+      GRPC_TLS_ENABLED: ${GRPC_TLS_ENABLED:-true}
+      GRPC_CLIENT_CERT_CHAIN_PATH: ${GRPC_CLIENT_CERT_CHAIN_PATH:-/run/secrets/grpc/media-client.crt}
+      GRPC_CLIENT_PRIVATE_KEY_PATH: ${GRPC_CLIENT_PRIVATE_KEY_PATH:-/run/secrets/grpc/media-client.key}
+      GRPC_TRUST_CERT_PATH: ${GRPC_TRUST_CERT_PATH:-/run/secrets/grpc/ca.crt}
+      # Location sharing session limits & WebSocket origin allowlist (wildcard '*' is rejected at startup)
+      LOCATION_WS_ALLOWED_ORIGINS: ${LOCATION_WS_ALLOWED_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173}
+      LOCATION_DEFAULT_DURATION: ${LOCATION_DEFAULT_DURATION:-60m}
+      LOCATION_MIN_DURATION: ${LOCATION_MIN_DURATION:-5m}
+      LOCATION_MAX_DURATION: ${LOCATION_MAX_DURATION:-8h}
+      LOCATION_MAX_ACCURACY_METERS: ${LOCATION_MAX_ACCURACY_METERS:-5000.0}
+      LOCATION_MIN_UPDATE_INTERVAL: ${LOCATION_MIN_UPDATE_INTERVAL:-2s}
+      LOCATION_REDIS_KEY_PREFIX: ${LOCATION_REDIS_KEY_PREFIX:-circleup:location}
+      LOCATION_CLEANUP_ENABLED: ${LOCATION_CLEANUP_ENABLED:-true}
+      LOCATION_CLEANUP_INTERVAL: ${LOCATION_CLEANUP_INTERVAL:-1m}
+      LOCATION_CLEANUP_BATCH_SIZE: ${LOCATION_CLEANUP_BATCH_SIZE:-100}
+    networks:
+      - circleup-net
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8088/actuator/health | grep -q UP"]
+      interval: 30s
+      timeout: 5s
+      start_period: 45s
+      retries: 3
+
   gateway:
     build:
       context: ./gateway/nginx
@@ -670,6 +737,7 @@ services:
       CALL_UPSTREAM_HOST: ${CALL_UPSTREAM_HOST:-circleup-call}
       REPORT_UPSTREAM_HOST: ${REPORT_UPSTREAM_HOST:-circleup-report}
       EVENT_UPSTREAM_HOST: ${EVENT_UPSTREAM_HOST:-circleup-event}
+      LOCATION_UPSTREAM_HOST: ${LOCATION_UPSTREAM_HOST:-circleup-location}
     networks:
       - circleup-net
     healthcheck:
