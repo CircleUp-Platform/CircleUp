@@ -73,9 +73,19 @@ export function useLocationSharing({
 }: UseLocationSharingOptions): UseLocationSharingResult {
   const [session, setSession] = useState<LocationShareSessionResponse | null>(null);
   const [liveLocations, setLiveLocations] = useState<LiveMemberLocationResponse[]>([]);
-  const [isLoading, setIsLoading] = useState(false);
+  const [isLoading, setIsLoading] = useState(Boolean(groupId));
   const [isConnected, setIsConnected] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [previousGroupId, setPreviousGroupId] = useState(groupId);
+
+  if (previousGroupId !== groupId) {
+    setPreviousGroupId(groupId);
+    setSession(null);
+    setLiveLocations([]);
+    setIsConnected(false);
+    setError(null);
+    setIsLoading(Boolean(groupId));
+  }
 
   const activeGroupRef = useRef<string | null>(groupId);
   const requestGenRef = useRef(0);
@@ -174,19 +184,13 @@ export function useLocationSharing({
     stopWatcher();
     lastUpdateSentAtRef.current = 0;
 
-    setSession(null);
-    setLiveLocations([]);
-    setIsConnected(false);
-    setError(null);
     hasConnectedOnceRef.current = false;
 
     if (!groupId) {
-      setIsLoading(false);
       return;
     }
 
     let disposed = false;
-    setIsLoading(true);
 
     const loadInitial = async () => {
       const [sessionResult, liveResult] = await Promise.allSettled([
@@ -289,25 +293,23 @@ export function useLocationSharing({
     if (!Number.isNaN(expiresAtMs)) {
       const expiringUserId = session.userId;
       const remainingMs = expiresAtMs - Date.now();
-      if (remainingMs <= 0) {
-        stopWatcher();
-        setSession(null);
-        setLiveLocations((prev) => prev.filter((item) => item.userId !== expiringUserId));
-        setError('Your location sharing session has expired.');
-        return;
-      }
-      expiryTimer = setTimeout(() => {
+      const expireSession = () => {
         if (activeGroupRef.current === groupId && requestGenRef.current === gen) {
           stopWatcher();
           setSession(null);
           setLiveLocations((prev) => prev.filter((item) => item.userId !== expiringUserId));
           setError('Your location sharing session has expired.');
         }
-      }, remainingMs);
+      };
+
+      if (remainingMs <= 0) {
+        expiryTimer = setTimeout(expireSession, 0);
+        return;
+      }
+      expiryTimer = setTimeout(expireSession, remainingMs);
     }
 
     if (typeof navigator === 'undefined' || !navigator.geolocation) {
-      setError('Geolocation is not supported by this browser.');
       return () => {
         if (expiryTimer !== null) {
           clearTimeout(expiryTimer);
@@ -446,7 +448,9 @@ export function useLocationSharing({
     isLoading,
     isSharing,
     isConnected,
-    error,
+    error: isSharing && (typeof navigator === 'undefined' || !navigator.geolocation)
+      ? 'Geolocation is not supported by this browser.'
+      : error,
     startSharing,
     stopSharing,
     refreshLocations,

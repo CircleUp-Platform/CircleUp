@@ -16,20 +16,24 @@ export function LocationPage() {
   const { user } = useAuth();
   const [groups, setGroups] = useState<GroupSummary[]>([]);
   const [selectedGroupId, setSelectedGroupId] = useState<string | null>(null);
-  const [groupsLoading, setGroupsLoading] = useState(true);
+  const [groupsLoading, setGroupsLoading] = useState(Boolean(user?.id));
   const [groupsError, setGroupsError] = useState<string | null>(null);
+  const [previousUserId, setPreviousUserId] = useState(user?.id ?? null);
+
+  if (previousUserId !== (user?.id ?? null)) {
+    setPreviousUserId(user?.id ?? null);
+    setGroups([]);
+    setSelectedGroupId(null);
+    setGroupsLoading(Boolean(user?.id));
+    setGroupsError(null);
+  }
 
   useEffect(() => {
     if (!user?.id) {
-      setGroups([]);
-      setSelectedGroupId(null);
-      setGroupsLoading(false);
       return;
     }
 
     let cancelled = false;
-    setGroupsLoading(true);
-    setGroupsError(null);
 
     void groupsApi
       .listGroupsForMember(user.id)

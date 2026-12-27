@@ -124,10 +124,10 @@ jobs:
               export LOCAL_DB_PASSWORD="ci_test_only_password"
               export CIRCLEUP_JWT_SECRET="ci-test-only-jwt-secret-key-minimum-32-bytes"
               ;;
-            media-service)
+            media-service|location-service)
               # Use SPRING_APPLICATION_JSON so DatabaseConfigurationTest's StandardEnvironment
               # assertions against application.properties defaults remain isolated from CI env vars.
-              export SPRING_APPLICATION_JSON='{"spring.datasource.url":"jdbc:postgresql://127.0.0.1:5432/circleup_ci_test?currentSchema=media_service&sslmode=disable","spring.datasource.username":"ci_test_user","spring.datasource.password":"ci_test_only_password","spring.datasource.driver-class-name":"org.postgresql.Driver"}'
+              export SPRING_APPLICATION_JSON="{\"spring.datasource.url\":\"jdbc:postgresql://127.0.0.1:5432/circleup_ci_test?currentSchema=${DB_SCHEMA}&sslmode=disable\",\"spring.datasource.username\":\"ci_test_user\",\"spring.datasource.password\":\"ci_test_only_password\",\"spring.datasource.driver-class-name\":\"org.postgresql.Driver\"}"
               ;;
             auth-service|expense-service|event-service)
               export SPRING_DATASOURCE_URL="jdbc:postgresql://127.0.0.1:5432/circleup_ci_test?currentSchema=${DB_SCHEMA}&sslmode=disable"

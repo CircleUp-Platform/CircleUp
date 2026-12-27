@@ -22,11 +22,13 @@ import org.springframework.security.authentication.UsernamePasswordAuthenticatio
 
 import javax.crypto.SecretKey;
 import java.nio.charset.StandardCharsets;
+import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.Date;
 import java.util.HashMap;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -43,7 +45,7 @@ import static org.mockito.Mockito.when;
 
 class StompAuthChannelInterceptorTest {
 
-	private static final String SECRET = "test-secret-key-at-least-32-bytes-long-123456";
+	private static final String SECRET = createSecret();
 	private static final String ISSUER = "circleup-auth-service";
 	private static final Instant FIXED_NOW = Instant.parse("2026-12-26T09:00:00Z");
 
@@ -109,7 +111,7 @@ class StompAuthChannelInterceptorTest {
 		assertThrows(MessagingException.class, () -> interceptor.preSend(expired, channel));
 
 		Message<byte[]> wrongSecret = connectMessage("Bearer " + createToken(
-				userId, ISSUER, 0L, FIXED_NOW.plusSeconds(300), "another-secret-key-at-least-32-bytes-long-999"
+				userId, ISSUER, 0L, FIXED_NOW.plusSeconds(300), createSecret()
 		), new HashMap<>());
 		assertThrows(MessagingException.class, () -> interceptor.preSend(wrongSecret, channel));
 
@@ -293,5 +295,11 @@ class StompAuthChannelInterceptorTest {
 				.expiration(Date.from(expiresAt))
 				.signWith(key, Jwts.SIG.HS256)
 				.compact();
+	}
+
+	private static String createSecret() {
+		byte[] secret = new byte[32];
+		new SecureRandom().nextBytes(secret);
+		return HexFormat.of().formatHex(secret);
 	}
 }
