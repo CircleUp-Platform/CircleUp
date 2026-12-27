@@ -264,6 +264,44 @@ services:
       start_period: 25s
       retries: 15
 
+  full-location:
+    image: circleup-location-service:1.0
+    container_name: circleup-full-location
+    read_only: true
+    tmpfs: ["/tmp:rw,noexec,nosuid,size=64m"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    depends_on:
+      full-postgres: { condition: service_healthy }
+      full-valkey: { condition: service_healthy }
+      full-group: { condition: service_healthy }
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      LOCATION_DB_URL: jdbc:postgresql://full-postgres:5432/circleup_e2e_full?currentSchema=location_service&sslmode=disable
+      DB_HOST: full-postgres
+      DB_PORT: 5432
+      DB_NAME: circleup_e2e_full
+      DB_SSL_MODE: disable
+      LOCATION_DB_USERNAME: e2e_user
+      LOCATION_DB_PASSWORD: ${E2E_DB_PASSWORD:?E2E_DB_PASSWORD required}
+      CIRCLEUP_JWT_SECRET: ${E2E_JWT_SECRET:?E2E_JWT_SECRET required}
+      JWT_ISSUER: circleup-auth-service
+      AUTH_TOKEN_VERSION_KEY_PREFIX: circleup:auth
+      VALKEY_HOST: full-valkey
+      VALKEY_PORT: 6379
+      VALKEY_SSL_ENABLED: "false"
+      GROUP_SERVICE_TRANSPORT: rest
+      GROUP_SERVICE_URL: http://full-group:8083
+      LOCATION_WS_ALLOWED_ORIGINS: http://localhost:18085
+    networks:
+      - circleup-e2e-full-net
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8088/actuator/health | grep -q UP"]
+      interval: 5s
+      timeout: 3s
+      start_period: 25s
+      retries: 15
+
   full-gateway:
     image: circleup-gateway:1.0
     container_name: circleup-full-gateway
@@ -279,12 +317,14 @@ services:
       full-group: { condition: service_healthy }
       full-expense: { condition: service_healthy }
       full-media: { condition: service_healthy }
+      full-location: { condition: service_healthy }
     environment:
       AUTH_UPSTREAM_HOST: full-auth
       USER_UPSTREAM_HOST: full-user
       GROUP_UPSTREAM_HOST: full-group
       EXPENSE_UPSTREAM_HOST: full-expense
       MEDIA_UPSTREAM_HOST: full-media
+      LOCATION_UPSTREAM_HOST: full-location
     networks:
       - circleup-e2e-full-net
     healthcheck:

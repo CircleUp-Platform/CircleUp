@@ -9,3 +9,6 @@ d69ddf472b1b6d3f93afa8d2f34313955beea110:services/auth-service/src/test/java/com
 # Verified PEM headers in mTLS tests. Key material is generated at runtime.
 215b297d0669bc5e1397c24eab0f4a579c955e6c:services/group-service/src/test/java/com/circleup/group_service/grpc/TestMtlsCerts.java:private-key:108
 215b297d0669bc5e1397c24eab0f4a579c955e6c:services/user-service/src/test/java/com/circleup/user_service/grpc/TestMtlsCerts.java:private-key:108
+
+# Historical test-only JWT key; the test now generates its key at runtime.
+46ac49a703e185fefe4880405bb4367163058627:services/location-service/src/test/java/com/circleup/location/websocket/StompAuthChannelInterceptorTest.java:generic-api-key:46
