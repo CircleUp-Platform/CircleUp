@@ -84,6 +84,37 @@ public class HttpGroupMembershipClient implements GroupMembershipClient {
                 ));
     }
 
+    @Override
+    public List<UUID> listGroupMemberIds(UUID groupId, UUID actorUserId) {
+        Objects.requireNonNull(groupId, "Group ID must not be null");
+        Objects.requireNonNull(actorUserId, "User ID must not be null");
+
+        try {
+            GroupResponsePayload group = fetchGroupPayload(groupId, actorUserId);
+            if (group == null || group.members() == null) {
+                return List.of();
+            }
+            return group.members().stream()
+                    .filter(Objects::nonNull)
+                    .map(GroupMemberPayload::userId)
+                    .filter(id -> id != null && !id.isBlank())
+                    .map(id -> {
+                        try {
+                            return UUID.fromString(id.trim());
+                        } catch (IllegalArgumentException ex) {
+                            return null;
+                        }
+                    })
+                    .filter(Objects::nonNull)
+                    .distinct()
+                    .toList();
+        } catch (RuntimeException ex) {
+            log.warn("Unable to resolve group members for EVENT_CREATED notification group={} ({})",
+                    groupId, ex.getClass().getSimpleName());
+            return List.of();
+        }
+    }
+
     private GroupResponsePayload fetchGroupPayload(UUID groupId, UUID userId) {
         HttpServletRequest currentRequest = currentHttpRequest();
 

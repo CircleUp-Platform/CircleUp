@@ -18,6 +18,7 @@ import {
   WalletIcon,
 } from '../../shared/components/Icons';
 import { ThemeSwitcher } from '../../shared/components/ThemeSwitcher';
+import { IncomingCallListener } from '../../features/calls/components/IncomingCallListener';
 import { useAuth } from '../providers/authContext';
 import {
   MOBILE_NAV_ITEMS,
@@ -314,6 +315,7 @@ export function AppLayout() {
             ))}
           </nav>
         )}
+        {isAuthenticated && <IncomingCallListener />}
       </div>
     </div>
   );

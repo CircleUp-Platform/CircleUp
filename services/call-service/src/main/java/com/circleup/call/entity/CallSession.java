@@ -23,6 +23,12 @@ public class CallSession {
 	@Column(name = "group_id", nullable = false, updatable = false)
 	private UUID groupId;
 
+	@Column(name = "event_id", updatable = false)
+	private UUID eventId;
+
+	@Column(name = "group_name", length = 200)
+	private String groupName;
+
 	@Column(name = "active_group_id")
 	private UUID activeGroupId;
 
@@ -59,8 +65,13 @@ public class CallSession {
 	}
 
 	public CallSession(UUID id, UUID groupId, UUID createdByUserId, String roomName, CallType callType, Instant now) {
+		this(id, groupId, null, createdByUserId, roomName, callType, now);
+	}
+
+	public CallSession(UUID id, UUID groupId, String groupName, UUID createdByUserId, String roomName, CallType callType, Instant now) {
 		this.id = id;
 		this.groupId = groupId;
+		this.groupName = groupName;
 		this.activeGroupId = groupId;
 		this.createdByUserId = createdByUserId;
 		this.roomName = roomName;
@@ -97,6 +108,9 @@ public class CallSession {
 
 	public UUID getId() { return id; }
 	public UUID getGroupId() { return groupId; }
+	public UUID getEventId() { return eventId; }
+	public void setEventId(UUID eventId) { this.eventId = eventId; }
+	public String getGroupName() { return groupName; }
 	public UUID getActiveGroupId() { return activeGroupId; }
 	public UUID getCreatedByUserId() { return createdByUserId; }
 	public String getRoomName() { return roomName; }

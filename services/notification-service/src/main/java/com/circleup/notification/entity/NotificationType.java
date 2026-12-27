@@ -11,13 +11,20 @@ public enum NotificationType {
 	CALL_STARTED(Category.CALL),
 	CALL_MISSED(Category.CALL),
 	REPORT_SUBMITTED(Category.REPORT),
-	REPORT_DECISION(Category.REPORT);
+	REPORT_DECISION(Category.REPORT),
+	EVENT_CREATED(Category.EVENT),
+	EVENT_UPDATED(Category.EVENT),
+	EVENT_CANCELLED(Category.EVENT),
+	AUTH_PASSWORD_CHANGED(Category.SECURITY),
+	AUTH_ROLE_CHANGED(Category.SECURITY);
 
 	public enum Category {
 		GROUP,
 		EXPENSE,
 		CALL,
-		REPORT
+		REPORT,
+		EVENT,
+		SECURITY
 	}
 
 	private final Category category;

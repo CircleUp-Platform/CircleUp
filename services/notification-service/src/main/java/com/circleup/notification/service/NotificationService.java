@@ -1,6 +1,7 @@
 package com.circleup.notification.service;
 
 import com.circleup.notification.dto.CreateNotificationCommand;
+import com.circleup.notification.dto.NotificationCreationResult;
 import com.circleup.notification.dto.NotificationPreferenceResponse;
 import com.circleup.notification.dto.NotificationResponse;
 import com.circleup.notification.dto.PageResponse;
@@ -134,6 +135,8 @@ public class NotificationService {
 				Boolean.TRUE.equals(request.expenseEventsEnabled()),
 				Boolean.TRUE.equals(request.callEventsEnabled()),
 				Boolean.TRUE.equals(request.reportEventsEnabled()),
+				request.eventEventsEnabled() != null ? request.eventEventsEnabled() : pref.isEventEventsEnabled(),
+				request.securityEventsEnabled() != null ? request.securityEventsEnabled() : pref.isSecurityEventsEnabled(),
 				now
 		);
 		return NotificationPreferenceResponse.from(preferenceRepository.save(pref));
@@ -147,6 +150,14 @@ public class NotificationService {
 	 * insert rolls back cleanly before re-reading the winning row.
 	 */
 	public Optional<NotificationResponse> createNotification(CreateNotificationCommand command) {
+		return createNotificationWithOutcome(command).toOptional();
+	}
+
+	/**
+	 * Internal idempotent notification creation returning the explicit outcome
+	 * ({@code CREATED}, {@code DEDUPLICATED}, or {@code SUPPRESSED_BY_PREFERENCE}).
+	 */
+	public NotificationCreationResult createNotificationWithOutcome(CreateNotificationCommand command) {
 		Set<ConstraintViolation<CreateNotificationCommand>> violations = validator.validate(command);
 		if (!violations.isEmpty()) {
 			throw new ConstraintViolationException(violations);
@@ -156,7 +167,7 @@ public class NotificationService {
 		if (normalizedDedupKey != null) {
 			Optional<Notification> existing = notificationRepository.findByDedupKey(normalizedDedupKey);
 			if (existing.isPresent()) {
-				return existing.map(NotificationResponse::from);
+				return NotificationCreationResult.deduplicated(NotificationResponse.from(existing.get()));
 			}
 		}
 
@@ -165,7 +176,7 @@ public class NotificationService {
 				.orElseGet(() -> new NotificationPreference(command.recipientUserId(), now));
 		if (!pref.allows(command.type())) {
 			log.debug("Notification suppressed by recipient preference (type={})", command.type());
-			return Optional.empty();
+			return NotificationCreationResult.suppressed();
 		}
 
 		Notification notification = new Notification(
@@ -186,12 +197,12 @@ public class NotificationService {
 			Notification saved = requiresNewTx != null
 					? requiresNewTx.execute(status -> notificationRepository.saveAndFlush(notification))
 					: notificationRepository.saveAndFlush(notification);
-			return Optional.ofNullable(saved).map(NotificationResponse::from);
+			return NotificationCreationResult.created(NotificationResponse.from(saved));
 		} catch (DataIntegrityViolationException ex) {
 			if (normalizedDedupKey != null) {
 				Optional<Notification> existing = notificationRepository.findByDedupKey(normalizedDedupKey);
 				if (existing.isPresent()) {
-					return existing.map(NotificationResponse::from);
+					return NotificationCreationResult.deduplicated(NotificationResponse.from(existing.get()));
 				}
 			}
 			throw ex;

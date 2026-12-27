@@ -299,7 +299,7 @@ button {
 
 .cu-content {
   padding: var(--cu-space-6);
-  max-width: 1180px;
+  max-width: 1440px;
   width: 100%;
   margin: 0 auto;
 }
@@ -872,8 +872,165 @@ button {
 }
 
 /* ============================================================================
+   Forms, Filters, Tables & Master-Detail (Shared Admin Patterns)
+   ============================================================================ */
+
+.cu-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  min-width: 0;
+}
+
+.cu-label {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--cu-color-text-muted);
+  line-height: 1.3;
+}
+
+.cu-input {
+  width: 100%;
+  min-height: 38px;
+  padding: 0.45rem 0.7rem;
+  border-radius: var(--cu-radius-sm);
+  border: 1px solid var(--cu-color-border-strong);
+  background-color: var(--cu-color-surface);
+  color: var(--cu-color-text);
+  font-size: 0.875rem;
+  font-family: inherit;
+  transition: border-color var(--cu-transition), box-shadow var(--cu-transition);
+}
+
+.cu-input:hover {
+  border-color: var(--cu-color-primary);
+}
+
+.cu-input:focus-visible {
+  outline: 2px solid var(--cu-color-primary);
+  outline-offset: 1px;
+  border-color: var(--cu-color-primary);
+}
+
+.cu-filter-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+  gap: var(--cu-space-3);
+  align-items: end;
+}
+
+.cu-filter-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--cu-space-2);
+  flex-wrap: wrap;
+}
+
+.cu-master-detail {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--cu-space-4);
+  align-items: start;
+}
+
+.cu-master-detail--open {
+  grid-template-columns: minmax(0, 1.55fr) minmax(300px, 1fr);
+}
+
+.cu-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.cu-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.875rem;
+}
+
+.cu-table thead tr {
+  text-align: left;
+  border-bottom: 1px solid var(--cu-color-border-strong);
+}
+
+.cu-table th {
+  padding: 0.65rem 0.6rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--cu-color-text-muted);
+  white-space: nowrap;
+}
+
+.cu-table tbody tr {
+  border-bottom: 1px solid var(--cu-color-border);
+  transition: background-color var(--cu-transition);
+}
+
+.cu-table tbody tr:hover {
+  background-color: var(--cu-color-surface-hover);
+}
+
+.cu-table td {
+  padding: 0.7rem 0.6rem;
+  vertical-align: middle;
+}
+
+.cu-table td code,
+.cu-id-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.78rem;
+  word-break: break-all;
+}
+
+.cu-table .cu-btn {
+  white-space: nowrap;
+}
+
+.cu-detail-list {
+  display: grid;
+  grid-template-columns: minmax(96px, auto) minmax(0, 1fr);
+  gap: 0.55rem 1rem;
+  margin: 0;
+  font-size: 0.875rem;
+}
+
+.cu-detail-list dt {
+  color: var(--cu-color-text-muted);
+  font-weight: 500;
+}
+
+.cu-detail-list dd {
+  margin: 0;
+  word-break: break-word;
+}
+
+.cu-divider {
+  border: 0;
+  border-top: 1px solid var(--cu-color-border);
+  margin: 0.25rem 0;
+}
+
+.cu-pagination {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-top: var(--cu-space-4);
+  gap: var(--cu-space-3);
+  flex-wrap: wrap;
+}
+
+/* ============================================================================
    Responsive Breakpoints
    ============================================================================ */
+
+@media (max-width: 1200px) {
+  .cu-master-detail--open {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
 
 @media (max-width: 1120px) {
   .cu-stats-grid,

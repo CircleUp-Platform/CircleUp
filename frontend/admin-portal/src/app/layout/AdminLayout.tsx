@@ -2,33 +2,49 @@ import { useState } from 'react';
 import { Link, NavLink, Outlet } from 'react-router-dom';
 import { MAIN_LOGIN_URL, redirectToMainLogin } from '../../features/auth/utils/portalRedirect';
 import {
+  ActivityIcon,
+  CalendarIcon,
   CloseIcon,
   DashboardIcon,
+  DatabaseIcon,
   FlagIcon,
+  LayersIcon,
   LogOutIcon,
   MenuIcon,
-  ScaleIcon,
+  ServerIcon,
   ShieldIcon,
   TerminalIcon,
+  UsersIcon,
 } from '../../shared/components/AdminIcons';
 import { useAdminAuth } from '../providers/adminAuthContext';
-import { ADMIN_NAV_ITEMS, PLANNED_ADMIN_FEATURE_SLOTS } from './navItems';
+import { ADMIN_NAV_ITEMS } from './navItems';
 
 function renderNavIcon(path: string) {
   if (path === '/dashboard') {
     return <DashboardIcon size={17} />;
   }
+  if (path === '/users') {
+    return <UsersIcon size={17} />;
+  }
+  if (path === '/groups') {
+    return <LayersIcon size={17} />;
+  }
+  if (path === '/events') {
+    return <CalendarIcon size={17} />;
+  }
+  if (path === '/media') {
+    return <DatabaseIcon size={17} />;
+  }
+  if (path === '/calls') {
+    return <ServerIcon size={17} />;
+  }
   if (path === '/reports') {
     return <FlagIcon size={17} />;
   }
-  return <TerminalIcon size={17} />;
-}
-
-function renderSlotIcon(label: string) {
-  if (label.toLowerCase().includes('rule')) {
-    return <ScaleIcon size={17} />;
+  if (path === '/audit-logs') {
+    return <ActivityIcon size={17} />;
   }
-  return <FlagIcon size={17} />;
+  return <TerminalIcon size={17} />;
 }
 
 export function AdminLayout() {
@@ -93,22 +109,6 @@ export function AdminLayout() {
                 <span>{item.label}</span>
               </span>
             </NavLink>
-          ))}
-
-          <div className="cu-nav-section">Feature Slots (Sprint 3)</div>
-          {PLANNED_ADMIN_FEATURE_SLOTS.map((slot) => (
-            <span
-              key={slot.label}
-              className="cu-nav-item--disabled"
-              title={`Owned by ${slot.owner}`}
-              aria-disabled="true"
-            >
-              <span className="cu-nav-item-left">
-                {renderSlotIcon(slot.label)}
-                <span>{slot.label}</span>
-              </span>
-              <span className="cu-badge">{slot.owner}</span>
-            </span>
           ))}
         </nav>
       </aside>

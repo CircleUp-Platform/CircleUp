@@ -20,6 +20,7 @@ interface GroupBalancesPanelProps {
   participantDetail: ParticipantBalanceDetailResponse | null;
   isLoadingParticipantDetail: boolean;
   participantDetailError: string | null;
+  currentUserId?: string;
   members?: readonly ExpenseMemberOption[];
   onSelectParticipant: (userId: string) => void;
   onStartSettle: (transfer?: DebtTransferResponse) => void;
@@ -73,6 +74,7 @@ export function GroupBalancesPanel({
   participantDetail,
   isLoadingParticipantDetail,
   participantDetailError,
+  currentUserId,
   members,
   onSelectParticipant,
   onStartSettle,
@@ -113,6 +115,12 @@ export function GroupBalancesPanel({
   }
 
   const debts = simplifiedDebts?.debts ?? summary.whoOwesWhom;
+  const normalizedCurrentUserId = currentUserId?.trim().toLowerCase() ?? '';
+  const isPartyToDebt = (debt: DebtTransferResponse) =>
+    Boolean(normalizedCurrentUserId) &&
+    (debt.fromUserId.toLowerCase() === normalizedCurrentUserId ||
+      debt.toUserId.toLowerCase() === normalizedCurrentUserId);
+  const actionableDebts = debts.filter(isPartyToDebt);
   const selectableUsers = Array.from(
     new Set([
       ...summary.balances.map((b) => b.userId),
@@ -164,11 +172,11 @@ export function GroupBalancesPanel({
               Minimal transfers needed to settle all outstanding group balances.
             </p>
           </div>
-          {debts.length > 0 && (
+          {actionableDebts.length > 0 && (
             <button
               type="button"
               className="cu-btn cu-btn--primary cu-btn--sm"
-              onClick={() => onStartSettle(debts[0])}
+              onClick={() => onStartSettle(actionableDebts[0])}
             >
               Record Settlement
             </button>
@@ -201,13 +209,19 @@ export function GroupBalancesPanel({
                   <strong className="cu-expenses-amount-cell">
                     {formatApiAmountAsRupees(debt.amount)}
                   </strong>
-                  <button
-                    type="button"
-                    className="cu-btn cu-btn--primary cu-btn--sm"
-                    onClick={() => onStartSettle(debt)}
-                  >
-                    Settle
-                  </button>
+                  {isPartyToDebt(debt) ? (
+                    <button
+                      type="button"
+                      className="cu-btn cu-btn--primary cu-btn--sm"
+                      onClick={() => onStartSettle(debt)}
+                    >
+                      Settle
+                    </button>
+                  ) : (
+                    <span className="cu-badge cu-badge--muted">
+                      Participants only
+                    </span>
+                  )}
                 </div>
               </li>
             ))}

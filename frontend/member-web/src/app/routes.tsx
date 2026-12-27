@@ -1,5 +1,6 @@
 import { Navigate, Route, Routes, useLocation, useSearchParams } from 'react-router-dom';
 import { ForgotPasswordPage } from '../features/auth/pages/ForgotPasswordPage';
+import { GuardianConsentConfirmPage } from '../features/auth/pages/GuardianConsentConfirmPage';
 import { LoginPage } from '../features/auth/pages/LoginPage';
 import { RegisterPage } from '../features/auth/pages/RegisterPage';
 import { ResetPasswordPage } from '../features/auth/pages/ResetPasswordPage';
@@ -144,6 +145,7 @@ export function AppRoutes() {
       <Route path="/verify-email" element={<VerifyEmailPage />} />
       <Route path="/forgot-password" element={<ForgotPasswordPage />} />
       <Route path="/reset-password" element={<ResetPasswordPage />} />
+      <Route path="/guardian-consent/confirm" element={<GuardianConsentConfirmPage />} />
 
       <Route element={<AppLayout />}>
         <Route path="/unauthorized" element={<UnauthorizedPage />} />

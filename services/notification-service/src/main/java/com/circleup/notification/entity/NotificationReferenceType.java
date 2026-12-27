@@ -6,5 +6,7 @@ public enum NotificationReferenceType {
 	EXPENSE,
 	SETTLEMENT,
 	CALL,
-	REPORT
+	REPORT,
+	EVENT,
+	AUTH
 }

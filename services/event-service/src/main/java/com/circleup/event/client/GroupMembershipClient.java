@@ -1,4 +1,5 @@
 package com.circleup.event.client;
+import java.util.List;
 import java.util.UUID;
 
 /**
@@ -22,5 +23,13 @@ public interface GroupMembershipClient {
      */
     default boolean isGroupOwner(UUID groupId, UUID userId) {
         return false;
+    }
+
+    /**
+     * Lists active member UUIDs for the group using the caller's existing authorized request.
+     * Returns an empty list if unsupported or unavailable so event creation is never failed.
+     */
+    default List<UUID> listGroupMemberIds(UUID groupId, UUID actorUserId) {
+        return List.of();
     }
 }

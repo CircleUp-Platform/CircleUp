@@ -1,6 +1,7 @@
 package com.circleup.media.service;
 
 import com.circleup.media.client.GroupMembershipClient;
+import com.circleup.media.client.PlatformRuleClient;
 import com.circleup.media.config.MinioProperties;
 import com.circleup.media.dto.CompleteUploadRequest;
 import com.circleup.media.dto.CreateUploadUrlRequest;
@@ -12,6 +13,7 @@ import com.circleup.media.dto.UploadUrlResponse;
 import com.circleup.media.entity.Album;
 import com.circleup.media.entity.AlbumVisibility;
 import com.circleup.media.entity.Media;
+import com.circleup.media.entity.MediaType;
 import com.circleup.media.entity.UploadStatus;
 import com.circleup.media.repository.AlbumRepository;
 import com.circleup.media.repository.MediaDownloadView;
@@ -52,6 +54,7 @@ public class MediaService {
 	private final MediaUploadValidator uploadValidator;
 	private final MinioProperties minioProperties;
 	private final TransactionTemplate transactionTemplate;
+	private final PlatformRuleClient platformRuleClient;
 
 	@Autowired
 	public MediaService(
@@ -61,7 +64,8 @@ public class MediaService {
 			MediaStorageClient mediaStorageClient,
 			MediaUploadValidator uploadValidator,
 			MinioProperties minioProperties,
-			PlatformTransactionManager transactionManager
+			PlatformTransactionManager transactionManager,
+			org.springframework.beans.factory.ObjectProvider<PlatformRuleClient> platformRuleClientProvider
 	) {
 		this(
 				mediaRepository,
@@ -70,7 +74,8 @@ public class MediaService {
 				mediaStorageClient,
 				uploadValidator,
 				minioProperties,
-				new TransactionTemplate(Objects.requireNonNull(transactionManager, "transactionManager must not be null"))
+				new TransactionTemplate(Objects.requireNonNull(transactionManager, "transactionManager must not be null")),
+				platformRuleClientProvider != null ? platformRuleClientProvider.getIfAvailable() : null
 		);
 	}
 
@@ -89,7 +94,29 @@ public class MediaService {
 				mediaStorageClient,
 				uploadValidator,
 				minioProperties,
-				(TransactionTemplate) null
+				(TransactionTemplate) null,
+				null
+		);
+	}
+
+	public MediaService(
+			MediaRepository mediaRepository,
+			AlbumRepository albumRepository,
+			GroupMembershipClient groupMembershipClient,
+			MediaStorageClient mediaStorageClient,
+			MediaUploadValidator uploadValidator,
+			MinioProperties minioProperties,
+			PlatformRuleClient platformRuleClient
+	) {
+		this(
+				mediaRepository,
+				albumRepository,
+				groupMembershipClient,
+				mediaStorageClient,
+				uploadValidator,
+				minioProperties,
+				(TransactionTemplate) null,
+				platformRuleClient
 		);
 	}
 
@@ -100,7 +127,8 @@ public class MediaService {
 			MediaStorageClient mediaStorageClient,
 			MediaUploadValidator uploadValidator,
 			MinioProperties minioProperties,
-			TransactionTemplate transactionTemplate
+			TransactionTemplate transactionTemplate,
+			PlatformRuleClient platformRuleClient
 	) {
 		this.mediaRepository = mediaRepository;
 		this.albumRepository = albumRepository;
@@ -109,6 +137,7 @@ public class MediaService {
 		this.uploadValidator = uploadValidator;
 		this.minioProperties = minioProperties;
 		this.transactionTemplate = transactionTemplate;
+		this.platformRuleClient = platformRuleClient;
 	}
 
 	/**
@@ -132,6 +161,28 @@ public class MediaService {
 
 		if (!groupMembershipClient.isGroupMember(request.groupId(), authenticatedUserId)) {
 			throw new GroupAccessDeniedException("User is not a member of the requested group.");
+		}
+
+		// Dynamic platform rule enforcement BEFORE persisting PENDING or creating MinIO presigned URL.
+		if (platformRuleClient != null && platformRuleClient.isEnabled()) {
+			if (request.mediaType() == MediaType.IMAGE) {
+				var maxImgOpt = platformRuleClient.getOptionalLongRule("media.image.max_size_bytes", null, null);
+				if (maxImgOpt.isPresent() && request.fileSizeBytes() > maxImgOpt.getAsLong()) {
+					throw new InvalidRequestException(
+							"Image exceeds the maximum allowed upload size of " + maxImgOpt.getAsLong() + " bytes.",
+							List.of()
+					);
+				}
+			}
+			var quotaOpt = platformRuleClient.getOptionalLongRule("media.group.storage_quota_bytes", null, null);
+			if (quotaOpt.isPresent()) {
+				long usedBytes = mediaRepository.sumActiveBytesByGroupId(request.groupId());
+				if (usedBytes + request.fileSizeBytes() > quotaOpt.getAsLong()) {
+					throw new ResourceConflictException(
+							"Group storage quota exceeded (" + quotaOpt.getAsLong() + " bytes limit)."
+					);
+				}
+			}
 		}
 
 		Album targetAlbum = resolveAndAuthorizeAlbum(request.albumId(), request.groupId(), authenticatedUserId, isAdmin);

@@ -134,6 +134,70 @@ subjectAltName=DNS:circleup-call
     -out (Join-Path $OutDir "call-client.crt") -days $Days -sha256 `
     -extfile $callExt
 
+# 8. Notification Service server certificate (PKCS#8 key for Netty gRPC mTLS on :9092)
+if (-not (Test-Path (Join-Path $OutDir "notification-server.crt"))) {
+    $notifExt = Join-Path $OutDir "notification-server.ext"
+@"
+basicConstraints=CA:FALSE
+keyUsage=critical,digitalSignature,keyEncipherment
+extendedKeyUsage=serverAuth
+subjectAltName=DNS:circleup-notification,DNS:localhost
+"@ | Set-Content -Path $notifExt -Encoding ascii
+
+    & $openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out (Join-Path $OutDir "notification-server.key")
+    & $openssl req -new -key (Join-Path $OutDir "notification-server.key") `
+        -subj "/CN=circleup-notification/O=CircleUp" `
+        -out (Join-Path $OutDir "notification-server.csr")
+    & $openssl x509 -req -in (Join-Path $OutDir "notification-server.csr") `
+        -CA (Join-Path $OutDir "ca.crt") -CAkey (Join-Path $OutDir "ca.key") -CAcreateserial `
+        -out (Join-Path $OutDir "notification-server.crt") -days $Days -sha256 `
+        -extfile $notifExt
+}
+
+# 9. Report Service client certificate (PKCS#8 key for Notification gRPC mTLS)
+if (-not (Test-Path (Join-Path $OutDir "report-client.crt"))) {
+    $reportExt = Join-Path $OutDir "report-client.ext"
+@"
+basicConstraints=CA:FALSE
+keyUsage=critical,digitalSignature,keyEncipherment
+extendedKeyUsage=clientAuth
+subjectAltName=DNS:circleup-report
+"@ | Set-Content -Path $reportExt -Encoding ascii
+
+    & $openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out (Join-Path $OutDir "report-client.key")
+    & $openssl req -new -key (Join-Path $OutDir "report-client.key") `
+        -subj "/CN=circleup-report/O=CircleUp" `
+        -out (Join-Path $OutDir "report-client.csr")
+    & $openssl x509 -req -in (Join-Path $OutDir "report-client.csr") `
+        -CA (Join-Path $OutDir "ca.crt") -CAkey (Join-Path $OutDir "ca.key") -CAcreateserial `
+        -out (Join-Path $OutDir "report-client.crt") -days $Days -sha256 `
+        -extfile $reportExt
+}
+
+# 10. Event Service client certificate (PKCS#8 key for Notification gRPC mTLS)
+if (-not (Test-Path (Join-Path $OutDir "event-client.crt"))) {
+    $eventExt = Join-Path $OutDir "event-client.ext"
+@"
+basicConstraints=CA:FALSE
+keyUsage=critical,digitalSignature,keyEncipherment
+extendedKeyUsage=clientAuth
+subjectAltName=DNS:circleup-event
+"@ | Set-Content -Path $eventExt -Encoding ascii
+
+    & $openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out (Join-Path $OutDir "event-client.key")
+    & $openssl req -new -key (Join-Path $OutDir "event-client.key") `
+        -subj "/CN=circleup-event/O=CircleUp" `
+        -out (Join-Path $OutDir "event-client.csr")
+    & $openssl x509 -req -in (Join-Path $OutDir "event-client.csr") `
+        -CA (Join-Path $OutDir "ca.crt") -CAkey (Join-Path $OutDir "ca.key") -CAcreateserial `
+        -out (Join-Path $OutDir "event-client.crt") -days $Days -sha256 `
+        -extfile $eventExt
+}
+
+# Note for Docker Desktop / WSL2: if any *.key is generated inside Linux with mode 0600 root:root,
+# containers running as non-root appuser (UID 10001) cannot read the bind-mounted key.
+# Ensure generated dev client keys are readable by UID 10001 (e.g., chmod 644 in local dev only).
+
 Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $OutDir "*.csr"), (Join-Path $OutDir "*.ext"), (Join-Path $OutDir "*.srl")
 
-Write-Host "Done. Generated CA, group-server, user-server, expense-client, media-client, auth-client, and call-client certs in $OutDir"
+Write-Host "Done. Generated/verified CA, group-server, user-server, notification-server, expense-client, media-client, auth-client, call-client, report-client, and event-client certs in $OutDir"

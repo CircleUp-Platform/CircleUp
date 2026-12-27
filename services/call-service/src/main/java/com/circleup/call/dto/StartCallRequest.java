@@ -9,6 +9,10 @@ public record StartCallRequest(
 		@NotNull(message = "groupId is required")
 		UUID groupId,
 		@NotNull(message = "callType is required")
-		CallType callType
+		CallType callType,
+		UUID eventId
 ) {
+	public StartCallRequest(UUID groupId, CallType callType) {
+		this(groupId, callType, null);
+	}
 }

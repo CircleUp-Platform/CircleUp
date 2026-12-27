@@ -1,0 +1,71 @@
+syntax = "proto3";
+
+package circleup.notification.v1;
+
+option java_multiple_files = true;
+option java_package = "com.circleup.grpc.notification.v1";
+option java_outer_classname = "NotificationServiceProto";
+
+// Internal service-to-service API for requesting in-app notification creation.
+// Must be exposed only over CircleUp's internal mTLS gRPC network.
+service NotificationService {
+  rpc CreateNotification(CreateNotificationRequest) returns (CreateNotificationResponse);
+}
+
+enum NotificationType {
+  NOTIFICATION_TYPE_UNSPECIFIED = 0;
+  GROUP_INVITATION = 1;
+  GROUP_MEMBER_ADDED = 2;
+  GROUP_MEMBER_REMOVED = 3;
+  GROUP_ROLE_CHANGED = 4;
+  EXPENSE_CREATED = 5;
+  EXPENSE_UPDATED = 6;
+  SETTLEMENT_RECORDED = 7;
+  CALL_STARTED = 8;
+  CALL_MISSED = 9;
+  REPORT_SUBMITTED = 10;
+  REPORT_DECISION = 11;
+  EVENT_CREATED = 12;
+  EVENT_UPDATED = 13;
+  EVENT_CANCELLED = 14;
+  AUTH_PASSWORD_CHANGED = 15;
+  AUTH_ROLE_CHANGED = 16;
+}
+
+enum NotificationReferenceType {
+  NOTIFICATION_REFERENCE_TYPE_UNSPECIFIED = 0;
+  GROUP = 1;
+  INVITATION = 2;
+  EXPENSE = 3;
+  SETTLEMENT = 4;
+  CALL = 5;
+  REPORT = 6;
+  EVENT = 7;
+  AUTH = 8;
+}
+
+enum CreateNotificationOutcome {
+  CREATE_NOTIFICATION_OUTCOME_UNSPECIFIED = 0;
+  CREATED = 1;
+  DEDUPLICATED = 2;
+  SUPPRESSED_BY_PREFERENCE = 3;
+}
+
+message CreateNotificationRequest {
+  string recipient_user_id = 1;
+  string actor_user_id = 2;
+  NotificationType type = 3;
+  string title = 4;
+  string body = 5;
+  NotificationReferenceType reference_type = 6;
+  string reference_id = 7;
+  string group_id = 8;
+  string dedup_key = 9;
+}
+
+message CreateNotificationResponse {
+  CreateNotificationOutcome outcome = 1;
+  string notification_id = 2;
+  string created_at = 3;
+  string message = 4;
+}

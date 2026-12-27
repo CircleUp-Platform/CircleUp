@@ -289,6 +289,48 @@ public class GlobalExceptionHandler {
 		);
 	}
 
+	@ExceptionHandler(RuleNotFoundException.class)
+	public ResponseEntity<ApiErrorResponse> handleRuleNotFound(
+			RuleNotFoundException ex,
+			HttpServletRequest request
+	) {
+		return buildResponse(
+				HttpStatus.NOT_FOUND,
+				"RULE_NOT_FOUND",
+				ex.getMessage(),
+				request,
+				List.of()
+		);
+	}
+
+	@ExceptionHandler(RuleConflictException.class)
+	public ResponseEntity<ApiErrorResponse> handleRuleConflict(
+			RuleConflictException ex,
+			HttpServletRequest request
+	) {
+		return buildResponse(
+				HttpStatus.CONFLICT,
+				"RULE_CONFLICT",
+				ex.getMessage(),
+				request,
+				List.of()
+		);
+	}
+
+	@ExceptionHandler(RuleEvaluationUnavailableException.class)
+	public ResponseEntity<ApiErrorResponse> handleRuleUnavailable(
+			RuleEvaluationUnavailableException ex,
+			HttpServletRequest request
+	) {
+		return buildResponse(
+				HttpStatus.SERVICE_UNAVAILABLE,
+				"RULES_UNAVAILABLE",
+				ex.getMessage(),
+				request,
+				List.of()
+		);
+	}
+
 	@ExceptionHandler(MethodArgumentTypeMismatchException.class)
 	public ResponseEntity<ApiErrorResponse> handleTypeMismatch(
 			MethodArgumentTypeMismatchException ex,

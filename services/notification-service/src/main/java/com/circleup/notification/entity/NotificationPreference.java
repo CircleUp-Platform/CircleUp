@@ -31,6 +31,12 @@ public class NotificationPreference {
 	@Column(name = "report_events_enabled", nullable = false)
 	private boolean reportEventsEnabled = true;
 
+	@Column(name = "event_events_enabled", nullable = false)
+	private boolean eventEventsEnabled = true;
+
+	@Column(name = "security_events_enabled", nullable = false)
+	private boolean securityEventsEnabled = true;
+
 	@Column(name = "updated_at", nullable = false)
 	private Instant updatedAt;
 
@@ -44,6 +50,8 @@ public class NotificationPreference {
 		this.expenseEventsEnabled = true;
 		this.callEventsEnabled = true;
 		this.reportEventsEnabled = true;
+		this.eventEventsEnabled = true;
+		this.securityEventsEnabled = true;
 		this.updatedAt = updatedAt;
 	}
 
@@ -56,6 +64,8 @@ public class NotificationPreference {
 			case EXPENSE -> expenseEventsEnabled;
 			case CALL -> callEventsEnabled;
 			case REPORT -> reportEventsEnabled;
+			case EVENT -> eventEventsEnabled;
+			case SECURITY -> securityEventsEnabled;
 		};
 	}
 
@@ -67,11 +77,35 @@ public class NotificationPreference {
 			boolean reportEventsEnabled,
 			Instant now
 	) {
+		update(
+				inAppEnabled,
+				groupEventsEnabled,
+				expenseEventsEnabled,
+				callEventsEnabled,
+				reportEventsEnabled,
+				this.eventEventsEnabled,
+				this.securityEventsEnabled,
+				now
+		);
+	}
+
+	public void update(
+			boolean inAppEnabled,
+			boolean groupEventsEnabled,
+			boolean expenseEventsEnabled,
+			boolean callEventsEnabled,
+			boolean reportEventsEnabled,
+			boolean eventEventsEnabled,
+			boolean securityEventsEnabled,
+			Instant now
+	) {
 		this.inAppEnabled = inAppEnabled;
 		this.groupEventsEnabled = groupEventsEnabled;
 		this.expenseEventsEnabled = expenseEventsEnabled;
 		this.callEventsEnabled = callEventsEnabled;
 		this.reportEventsEnabled = reportEventsEnabled;
+		this.eventEventsEnabled = eventEventsEnabled;
+		this.securityEventsEnabled = securityEventsEnabled;
 		this.updatedAt = now;
 	}
 
@@ -97,6 +131,14 @@ public class NotificationPreference {
 
 	public boolean isReportEventsEnabled() {
 		return reportEventsEnabled;
+	}
+
+	public boolean isEventEventsEnabled() {
+		return eventEventsEnabled;
+	}
+
+	public boolean isSecurityEventsEnabled() {
+		return securityEventsEnabled;
 	}
 
 	public Instant getUpdatedAt() {

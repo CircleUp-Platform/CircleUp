@@ -43,6 +43,7 @@ public class EmailOutboxWorker {
 	private final EmailOutboxCryptoService cryptoService;
 	private final EmailVerificationSender verificationSender;
 	private final PasswordResetEmailSender passwordResetSender;
+	private final GuardianConsentEmailSender guardianConsentEmailSender;
 	private final EmailOutboxProperties properties;
 	private final TransactionTemplate requiresNewTx;
 	private final Clock clock;
@@ -53,6 +54,7 @@ public class EmailOutboxWorker {
 			EmailOutboxCryptoService cryptoService,
 			EmailVerificationSender verificationSender,
 			PasswordResetEmailSender passwordResetSender,
+			@Autowired(required = false) GuardianConsentEmailSender guardianConsentEmailSender,
 			EmailOutboxProperties properties,
 			PlatformTransactionManager transactionManager
 	) {
@@ -61,6 +63,7 @@ public class EmailOutboxWorker {
 				cryptoService,
 				verificationSender,
 				passwordResetSender,
+				guardianConsentEmailSender,
 				properties,
 				transactionManager,
 				Clock.systemUTC()
@@ -76,10 +79,33 @@ public class EmailOutboxWorker {
 			PlatformTransactionManager transactionManager,
 			Clock clock
 	) {
+		this(
+				outboxRepository,
+				cryptoService,
+				verificationSender,
+				passwordResetSender,
+				null,
+				properties,
+				transactionManager,
+				clock
+		);
+	}
+
+	public EmailOutboxWorker(
+			EmailOutboxRepository outboxRepository,
+			EmailOutboxCryptoService cryptoService,
+			EmailVerificationSender verificationSender,
+			PasswordResetEmailSender passwordResetSender,
+			GuardianConsentEmailSender guardianConsentEmailSender,
+			EmailOutboxProperties properties,
+			PlatformTransactionManager transactionManager,
+			Clock clock
+	) {
 		this.outboxRepository = Objects.requireNonNull(outboxRepository, "outboxRepository must not be null");
 		this.cryptoService = Objects.requireNonNull(cryptoService, "cryptoService must not be null");
 		this.verificationSender = Objects.requireNonNull(verificationSender, "verificationSender must not be null");
 		this.passwordResetSender = Objects.requireNonNull(passwordResetSender, "passwordResetSender must not be null");
+		this.guardianConsentEmailSender = guardianConsentEmailSender;
 		this.properties = Objects.requireNonNull(properties, "properties must not be null");
 		this.clock = Objects.requireNonNull(clock, "clock must not be null");
 		this.requiresNewTx = new TransactionTemplate(
@@ -199,6 +225,13 @@ public class EmailOutboxWorker {
 			verificationSender.sendVerificationEmail(claimed.recipientEmail(), actionUrl, claimed.expiresAt());
 		} else if (claimed.type() == EmailOutboxType.PASSWORD_RESET) {
 			passwordResetSender.sendPasswordResetEmail(claimed.recipientEmail(), actionUrl, claimed.expiresAt());
+		} else if (claimed.type() == EmailOutboxType.GUARDIAN_CONSENT_CONFIRM) {
+			if (guardianConsentEmailSender == null || !guardianConsentEmailSender.isAvailable()) {
+				throw new UnsupportedOutboxMessageException("Guardian consent email sender is not configured.");
+			}
+			guardianConsentEmailSender.sendConfirmationUrlOrThrow(
+					claimed.recipientEmail(), actionUrl, "GUARDIAN", "v1.0-dpdp", claimed.expiresAt()
+			);
 		} else {
 			throw new UnsupportedOutboxMessageException("Unsupported outbox email type.");
 		}

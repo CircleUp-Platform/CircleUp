@@ -1,5 +1,6 @@
 package com.circleup.call.client;
 
+import java.util.List;
 import java.util.UUID;
 
 /**
@@ -7,10 +8,20 @@ import java.util.UUID;
  */
 public interface GroupMembershipClient {
 
+	record GroupMembers(List<UUID> memberUserIds, String groupName) {
+	}
+
 	/**
 	 * Returns {@code true} only when Group Service confirms {@code userId} is a member of {@code groupId}.
 	 * Implementations must fail closed by throwing {@link GroupMembershipUnavailableException}
 	 * when membership cannot be verified.
 	 */
 	boolean isGroupMember(UUID groupId, UUID userId);
+
+	/**
+	 * Lists active member UUIDs and group name for an {@code ACTIVE} group via internal gRPC+mTLS.
+	 */
+	default GroupMembers listGroupMembers(UUID groupId) {
+		throw new GroupMembershipUnavailableException("Group member enumeration requires gRPC transport.");
+	}
 }
