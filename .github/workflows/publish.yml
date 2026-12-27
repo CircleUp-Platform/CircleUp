@@ -1,0 +1,56 @@
+name: CircleUp Image Publishing
+
+on:
+  workflow_call:
+
+jobs:
+  publish-media:
+    name: Publish Media Service to GHCR
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    if: >-
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/develop' &&
+      vars.CIRCLEUP_GHCR_PUBLISH == 'true'
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/snirmal5498/circleup-media-pilot:sha-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+
+    steps:
+      - name: Checkout source code
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+
+      - name: Build and inspect Media image
+        run: |
+          docker build --pull \
+            --label "org.opencontainers.image.source=https://github.com/${{ github.repository }}" \
+            --label "org.opencontainers.image.revision=${{ github.sha }}" \
+            -t "$IMAGE" services/media-service
+          docker run --rm --network none --entrypoint sh "$IMAGE" -ec '
+            test "$(id -u)" -ne 0
+            test -s /app/app.jar
+            java -version
+          '
+
+      - name: Scan release candidate with Trivy
+        run: |
+          docker save -o "$RUNNER_TEMP/media.tar" "$IMAGE"
+          docker run --rm \
+            -v "$RUNNER_TEMP/media.tar:/scan/image.tar:ro" \
+            aquasec/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 \
+            image --input /scan/image.tar \
+            --scanners vuln --severity HIGH,CRITICAL \
+            --timeout 10m --exit-code 1 --no-progress
+
+      - name: Publish approved image to GHCR
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker push "$IMAGE"
+          docker image inspect --format '{{json .RepoDigests}}' "$IMAGE"
