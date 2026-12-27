@@ -5,3 +5,7 @@
 67bd0711763ae6a1c31cddf1f4a32bb76180bc66:services/auth-service/src/test/java/com/circleup/auth/controller/AuthSecurityAndEdgeCaseTest.java:jwt:395
 # Dummy exception details used to verify the public error response.
 d69ddf472b1b6d3f93afa8d2f34313955beea110:services/auth-service/src/test/java/com/circleup/auth/exception/ErrorHandlingAndLoggingTest.java:generic-api-key:52
+
+# Verified PEM headers in mTLS tests. Key material is generated at runtime.
+215b297d0669bc5e1397c24eab0f4a579c955e6c:services/group-service/src/test/java/com/circleup/group_service/grpc/TestMtlsCerts.java:private-key:108
+215b297d0669bc5e1397c24eab0f4a579c955e6c:services/user-service/src/test/java/com/circleup/user_service/grpc/TestMtlsCerts.java:private-key:108
