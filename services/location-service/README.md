@@ -131,8 +131,8 @@ Common error statuses (unified `ApiErrorResponse` format): `400` (`VALIDATION_ER
 
 ## 6. Health Check
 
-- **Endpoint:** `GET /actuator/health` (public, no JWT required).
-- Only `health` is exposed (`management.endpoints.web.exposure.include=health`).
+- **Endpoint:** `GET /actuator/health` is permitted by the service for container health checks; the gateway blocks external access to actuator paths.
+- No other actuator endpoints are exposed.
 
 ---
 

@@ -365,6 +365,7 @@ jobs:
             matrix.name == 'group-service' ||
             matrix.name == 'expense-service' ||
             matrix.name == 'media-service' ||
+            matrix.name == 'location-service' ||
             matrix.name == 'gateway'
           )
         shell: bash
@@ -392,6 +393,7 @@ jobs:
             matrix.name == 'group-service' ||
             matrix.name == 'expense-service' ||
             matrix.name == 'media-service' ||
+            matrix.name == 'location-service' ||
             matrix.name == 'gateway'
           )
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -666,6 +668,7 @@ jobs:
             "group-service=circleup-group-service:1.0"
             "expense-service=circleup-expense-service:1.0"
             "media-service=circleup-media-service:1.0"
+            "location-service=circleup-location-service:1.0"
             "gateway=circleup-gateway:1.0"
           )
           for entry in "${required_images[@]}"; do
