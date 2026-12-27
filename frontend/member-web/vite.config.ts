@@ -36,6 +36,11 @@ export default defineConfig(({ mode }) => {
           target: groupTarget,
           changeOrigin: true,
         },
+        '/api/location/ws': {
+          target: defaultTarget,
+          ws: true,
+          changeOrigin: true,
+        },
         '/api': {
           target: defaultTarget,
           changeOrigin: true,

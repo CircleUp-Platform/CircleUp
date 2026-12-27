@@ -2,6 +2,7 @@ import { render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
 import { AuthProvider } from '../providers/AuthProvider';
+import { REGISTERED_NAV_ITEMS, UPCOMING_NAV_GROUPS } from '../layout/navItems';
 import { AppRoutes } from '../routes';
 
 describe('Member Web AppRoutes', () => {
@@ -137,5 +138,38 @@ describe('Member Web AppRoutes', () => {
     );
 
     expect(screen.getByRole('link', { name: 'Expenses' })).toHaveAttribute('href', '/expenses');
+  });
+
+  it('protects /location for unauthenticated visitors, allows ROLE_USER, and promotes Location nav item', () => {
+    const { unmount } = render(
+      <MemoryRouter initialEntries={['/location']}>
+        <AuthProvider>
+          <AppRoutes />
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+
+    expect(screen.getByRole('heading', { name: 'Sign in to CircleUp' })).toBeInTheDocument();
+    unmount();
+
+    render(
+      <MemoryRouter initialEntries={['/location']}>
+        <AuthProvider
+          initialSession={{
+            accessToken: 'member-jwt',
+            user: { id: 'u-1', email: 'member@circleup.test', roles: ['ROLE_USER'] },
+          }}
+        >
+          <AppRoutes />
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+
+    expect(screen.getByRole('heading', { name: 'Location Sharing' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Location' })).toHaveAttribute('href', '/location');
+    expect(REGISTERED_NAV_ITEMS.some((item) => item.to === '/location' && item.label === 'Location')).toBe(true);
+    expect(
+      UPCOMING_NAV_GROUPS.flatMap((group) => group.items).some((item) => item.label === 'Location'),
+    ).toBe(false);
   });
 });

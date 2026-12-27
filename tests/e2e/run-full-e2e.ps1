@@ -120,6 +120,7 @@ try {
     Assert-Status "Unauth /api/groups" (Invoke-Api GET "/api/groups").Status 401
     Assert-Status "Unauth /api/expenses/group/00000000-0000-0000-0000-000000000001" (Invoke-Api GET "/api/expenses/group/00000000-0000-0000-0000-000000000001").Status 401
     Assert-Status "Unauth /api/media/groups/00000000-0000-0000-0000-000000000001/albums" (Invoke-Api GET "/api/media/groups/00000000-0000-0000-0000-000000000001/albums").Status 401
+    Assert-Status "Unauth /api/location/groups/00000000-0000-0000-0000-000000000001/live" (Invoke-Api GET "/api/location/groups/00000000-0000-0000-0000-000000000001/live").Status 401
     Assert-Status "Invalid JWT /api/users/me" (Invoke-Api GET "/api/users/me" -Token "bad.jwt.token").Status 401
 
     Write-Output "=== 2. Auth Service (Register & Login) ==="
@@ -240,7 +241,140 @@ try {
     $getResp = Invoke-WebRequest -Method GET -Uri $dl.Json.downloadUrl -UseBasicParsing -TimeoutSec 10
     Assert-Status "GET PNG from MinIO presigned URL" ([int]$getResp.StatusCode) 200
 
-    Write-Output "=== 7. Auth Logout, Refresh & Immediate Revocation Across ALL 4 Resource Servers ==="
+    Write-Output "=== 6B. Location Service REST + WebSocket/STOMP ==="
+    function Send-StompFrame([System.Net.WebSockets.ClientWebSocket]$Ws, [string]$Frame, [int]$TimeoutMs = 5000) {
+        $bytes = [System.Text.Encoding]::UTF8.GetBytes($Frame)
+        $seg = New-Object System.ArraySegment[byte](,$bytes)
+        $cts = New-Object System.Threading.CancellationTokenSource($TimeoutMs)
+        try {
+            $Ws.SendAsync($seg, [System.Net.WebSockets.WebSocketMessageType]::Text, $true, $cts.Token).GetAwaiter().GetResult() | Out-Null
+        } finally { $cts.Dispose() }
+    }
+    function Receive-StompFrame([System.Net.WebSockets.ClientWebSocket]$Ws, [int]$TimeoutMs = 10000) {
+        $buf = New-Object byte[] 8192
+        $ms = New-Object System.IO.MemoryStream
+        $cts = New-Object System.Threading.CancellationTokenSource($TimeoutMs)
+        try {
+            do {
+                $seg = New-Object System.ArraySegment[byte](,$buf)
+                $res = $Ws.ReceiveAsync($seg, $cts.Token).GetAwaiter().GetResult()
+                if ($res.MessageType -eq [System.Net.WebSockets.WebSocketMessageType]::Close) {
+                    return "__CLOSED__"
+                }
+                if ($res.Count -gt 0) { $ms.Write($buf, 0, $res.Count) }
+            } while (-not $res.EndOfMessage)
+            return [System.Text.Encoding]::UTF8.GetString($ms.ToArray())
+        } catch {
+            return "__ERROR__:$($_.Exception.GetType().Name)"
+        } finally {
+            $ms.Dispose()
+            $cts.Dispose()
+        }
+    }
+    function Connect-Stomp([string]$WsUrl, [string]$WsOrigin, [string]$JwtToken) {
+        $ws = New-Object System.Net.WebSockets.ClientWebSocket
+        $ws.Options.SetRequestHeader("Origin", $WsOrigin)
+        $cts = New-Object System.Threading.CancellationTokenSource(10000)
+        try {
+            $ws.ConnectAsync([Uri]$WsUrl, $cts.Token).GetAwaiter().GetResult()
+        } finally { $cts.Dispose() }
+        Send-StompFrame $ws ("CONNECT`naccept-version:1.2`nhost:localhost`nAuthorization:Bearer $JwtToken`n`n`0")
+        $reply = Receive-StompFrame $ws 10000
+        return [pscustomobject]@{ Socket = $ws; Reply = $reply }
+    }
+
+    Assert-Status "Location session inactive before start" (Invoke-Api GET "/api/location/groups/$groupId/sessions/me" -Token $ownerToken).Status 404
+
+    $locStart = Invoke-Api POST "/api/location/groups/$groupId/sessions/start" @{ durationMinutes = 30 } -Token $ownerToken
+    Assert-Status "Location start session (owner)" $locStart.Status 200
+    Assert-True "Location session status is ACTIVE" ($locStart.Json.status -eq "ACTIVE" -and $locStart.Json.userId -eq $ownerId)
+
+    $lat = 12.9716
+    $lng = 77.5946
+    $acc = 12.5
+    $locUpd = Invoke-Api PUT "/api/location/groups/$groupId/coordinates" @{ latitude = $lat; longitude = $lng; accuracyMeters = $acc } -Token $ownerToken
+    Assert-Status "Location update coordinates (owner)" $locUpd.Status 200
+
+    $locLive = Invoke-Api GET "/api/location/groups/$groupId/live" -Token $inviteeToken
+    Assert-Status "Location live list (invitee member)" $locLive.Status 200
+    $ownerLive = $locLive.Json.activeMembers | Where-Object { $_.userId -eq $ownerId } | Select-Object -First 1
+    Assert-True "Location live includes owner coordinates" (
+        $null -ne $ownerLive -and
+        [Math]::Abs([double]$ownerLive.latitude - $lat) -lt 0.0001 -and
+        [Math]::Abs([double]$ownerLive.longitude - $lng) -lt 0.0001
+    )
+
+    Assert-Status "Location live list (outsider forbidden)" (Invoke-Api GET "/api/location/groups/$groupId/live" -Token $outsiderToken).Status 403
+
+    # WebSocket/STOMP test: invitee receives LOCATION_UPDATED after REST update; outsider SUBSCRIBE rejected
+    $wsUrl = "ws://localhost:18085/api/location/ws"
+    $wsInv = $null
+    $wsOut = $null
+    try {
+        $connInv = Connect-Stomp $wsUrl $Origin $inviteeToken
+        $wsInv = $connInv.Socket
+        Assert-True "STOMP CONNECT succeeds (invitee)" ($connInv.Reply -match "^CONNECTED")
+
+        Send-StompFrame $wsInv "SUBSCRIBE`nid:sub-inv-0`ndestination:/topic/groups.$groupId.location`n`n`0"
+        Start-Sleep -Milliseconds 400
+
+        # Wait >= minUpdateInterval (2s) before next coordinate update
+        Start-Sleep -Milliseconds 2200
+        $wsLat = 12.9810
+        $wsLng = 77.6020
+        $wsAcc = 8.0
+        $locUpd2 = Invoke-Api PUT "/api/location/groups/$groupId/coordinates" @{ latitude = $wsLat; longitude = $wsLng; accuracyMeters = $wsAcc } -Token $ownerToken
+        Assert-Status "Location second update triggers STOMP broadcast" $locUpd2.Status 200
+
+        $receivedFrame = Receive-StompFrame $wsInv 10000
+        $eventJson = $null
+        if ($receivedFrame -match "LOCATION_UPDATED") {
+            $sep = if ($receivedFrame.Contains("`r`n`r`n")) { "`r`n`r`n" } else { "`n`n" }
+            $bodyIdx = $receivedFrame.IndexOf($sep)
+            if ($bodyIdx -ge 0) {
+                $rawBody = $receivedFrame.Substring($bodyIdx + $sep.Length).Trim([char]0, "`r", "`n")
+                try { $eventJson = $rawBody | ConvertFrom-Json } catch { $eventJson = $null }
+            }
+        }
+        $frameKind = if ([string]::IsNullOrEmpty($receivedFrame)) { "EMPTY" } else { ($receivedFrame -split "`r?`n", 2)[0] }
+        Assert-True "STOMP receives LOCATION_UPDATED with matching coordinates" (
+            $null -ne $eventJson -and
+            $eventJson.eventType -eq "LOCATION_UPDATED" -and
+            $eventJson.groupId -eq $groupId -and
+            $eventJson.userId -eq $ownerId -and
+            [Math]::Abs([double]$eventJson.latitude - $wsLat) -lt 0.0001 -and
+            [Math]::Abs([double]$eventJson.longitude - $wsLng) -lt 0.0001
+        ) "frameKind=$frameKind"
+
+        # Unauthorized SUBSCRIBE check (outsider)
+        $connOut = Connect-Stomp $wsUrl $Origin $outsiderToken
+        $wsOut = $connOut.Socket
+        Assert-True "STOMP CONNECT succeeds (outsider)" ($connOut.Reply -match "^CONNECTED")
+        Send-StompFrame $wsOut "SUBSCRIBE`nid:sub-out-0`ndestination:/topic/groups.$groupId.location`n`n`0"
+        $outReply = Receive-StompFrame $wsOut 5000
+        Assert-True "STOMP unauthorized SUBSCRIBE rejected (outsider)" ($outReply -match "^ERROR" -or $outReply -eq "__CLOSED__" -or $outReply -match "^__ERROR__")
+    } finally {
+        foreach ($sock in @($wsInv, $wsOut)) {
+            if ($null -ne $sock) {
+                try {
+                    if ($sock.State -eq [System.Net.WebSockets.WebSocketState]::Open) {
+                        $ctsClose = New-Object System.Threading.CancellationTokenSource(3000)
+                        try {
+                            $sock.CloseAsync([System.Net.WebSockets.WebSocketCloseStatus]::NormalClosure, "done", $ctsClose.Token).GetAwaiter().GetResult() | Out-Null
+                        } finally { $ctsClose.Dispose() }
+                    }
+                } catch {}
+                $sock.Dispose()
+            }
+        }
+    }
+
+    $locStop = Invoke-Api POST "/api/location/groups/$groupId/sessions/stop" @{} -Token $ownerToken
+    Assert-Status "Location stop session (owner)" $locStop.Status 200
+    Assert-True "Location session status is STOPPED" ($locStop.Json.status -eq "STOPPED")
+    Assert-Status "Location session inactive after stop" (Invoke-Api GET "/api/location/groups/$groupId/sessions/me" -Token $ownerToken).Status 404
+
+    Write-Output "=== 7. Auth Logout, Refresh & Immediate Revocation Across ALL 5 Resource Servers ==="
     Assert-Status "Logout (owner)" (Invoke-Api POST "/api/auth/logout" -Cookie $ownerCookie).Status 204
     Assert-Status "Refresh fails after logout" (Invoke-Api POST "/api/auth/refresh" -Cookie $ownerCookie).Status 401
 
@@ -252,10 +386,12 @@ try {
     $rGroup = Invoke-Api GET "/api/groups" -Token $freshToken
     $rExp = Invoke-Api GET "/api/expenses/group/$groupId" -Token $freshToken
     $rMedia = Invoke-Api GET "/api/media/groups/$groupId/albums" -Token $freshToken
+    $rLocation = Invoke-Api GET "/api/location/groups/$groupId/live" -Token $freshToken
     Assert-Status "Revoked JWT rejected by User Service" $rUser.Status 401
     Assert-Status "Revoked JWT rejected by Group Service" $rGroup.Status 401
     Assert-Status "Revoked JWT rejected by Expense Service" $rExp.Status 401
     Assert-Status "Revoked JWT rejected by Media Service" $rMedia.Status 401
+    Assert-Status "Revoked JWT rejected by Location Service" $rLocation.Status 401
 
     Write-Output "=== SUMMARY: Passed=$script:Passed Failed=$script:Failed ==="
     if ($script:Failed -gt 0) { exit 1 }

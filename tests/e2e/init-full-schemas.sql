@@ -4,3 +4,4 @@ CREATE SCHEMA IF NOT EXISTS user_service;
 CREATE SCHEMA IF NOT EXISTS group_service;
 CREATE SCHEMA IF NOT EXISTS expense_service;
 CREATE SCHEMA IF NOT EXISTS media_service;
+CREATE SCHEMA IF NOT EXISTS location_service;
