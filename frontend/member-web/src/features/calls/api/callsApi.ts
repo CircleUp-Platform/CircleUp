@@ -3,6 +3,7 @@ import type {
   CallJoinResponse,
   CallParticipantResponse,
   CallSessionResponse,
+  IncomingCallResponse,
   StartCallRequest,
 } from '../types';
 
@@ -18,6 +19,21 @@ export const callsApi = {
 
   async joinCall(callId: string): Promise<CallJoinResponse> {
     const response = await httpClient.post<CallJoinResponse>(`/calls/${callId}/join`);
+    return response.data;
+  },
+
+  async acceptCall(callId: string): Promise<CallJoinResponse> {
+    const response = await httpClient.post<CallJoinResponse>(`/calls/${callId}/accept`);
+    return response.data;
+  },
+
+  async declineCall(callId: string): Promise<CallParticipantResponse> {
+    const response = await httpClient.post<CallParticipantResponse>(`/calls/${callId}/decline`);
+    return response.data;
+  },
+
+  async getIncomingCalls(): Promise<IncomingCallResponse[]> {
+    const response = await httpClient.get<IncomingCallResponse[]>('/calls/incoming');
     return response.data;
   },
 

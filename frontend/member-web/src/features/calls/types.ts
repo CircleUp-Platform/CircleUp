@@ -1,6 +1,12 @@
 export type CallType = 'AUDIO' | 'VIDEO';
 export type CallStatus = 'ACTIVE' | 'ENDED';
-export type ParticipantStatus = 'JOINED' | 'LEFT';
+export type ParticipantStatus =
+  | 'RINGING'
+  | 'JOINED'
+  | 'DECLINED'
+  | 'LEFT'
+  | 'MISSED'
+  | 'CANCELLED';
 
 export interface StartCallRequest {
   groupId: string;
@@ -12,7 +18,7 @@ export interface CallParticipantResponse {
   callId: string;
   userId: string;
   status: ParticipantStatus;
-  joinedAt: string;
+  joinedAt: string | null;
   leftAt: string | null;
 }
 
@@ -34,4 +40,14 @@ export interface CallJoinResponse {
   livekitToken: string;
   livekitUrl: string;
   tokenExpiresAt: string;
+}
+
+export interface IncomingCallResponse {
+  callId: string;
+  groupId: string;
+  groupName: string | null;
+  callerUserId: string;
+  callType: CallType;
+  startedAt: string;
+  ringExpiresAt: string | null;
 }

@@ -382,3 +382,246 @@
     font-size: 0.8125rem;
   }
 }
+
+/* ---------- Full-Screen Active Call Mode ---------- */
+.cu-calls-stage--fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: 1050;
+  width: 100vw;
+  height: 100dvh;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.cu-calls-grid--fullscreen {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  align-content: center;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  padding: 1.25rem;
+}
+
+.cu-calls-grid--fullscreen .cu-calls-tile {
+  max-height: calc(100dvh - 190px);
+}
+
+.cu-calls-stage-notice {
+  margin: 0.75rem 1.25rem 0;
+  padding: 0.625rem 0.875rem;
+  border-radius: 8px;
+  background: rgba(245, 181, 83, 0.14);
+  border: 1px solid rgba(245, 181, 83, 0.35);
+  color: #f5d399;
+  font-size: 0.8125rem;
+}
+
+/* ---------- Full-Screen WhatsApp-Style Incoming Call Screen ---------- */
+.cu-incoming-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1.5rem;
+  background: radial-gradient(circle at top, rgba(21, 56, 58, 0.94) 0%, rgba(6, 13, 14, 0.97) 68%);
+  backdrop-filter: blur(12px);
+}
+
+.cu-incoming-screen {
+  width: min(440px, 100%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 1.5rem;
+  padding: 2.5rem 2rem;
+  border-radius: 24px;
+  background: rgba(11, 20, 21, 0.85);
+  border: 1px solid #22383a;
+  box-shadow: 0 28px 80px rgba(0, 0, 0, 0.55);
+  color: #f3f7f6;
+}
+
+.cu-incoming-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.8125rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #a8c0bd;
+}
+
+.cu-incoming-brand-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 9999px;
+  background: #f5b553;
+}
+
+.cu-incoming-avatar-wrap {
+  position: relative;
+  width: 128px;
+  height: 128px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.cu-incoming-pulse {
+  position: absolute;
+  inset: 0;
+  border-radius: 9999px;
+  border: 2px solid rgba(108, 224, 173, 0.45);
+  animation: cu-ring-pulse 2.2s ease-out infinite;
+}
+
+.cu-incoming-pulse--inner {
+  animation-delay: 0.8s;
+}
+
+@keyframes cu-ring-pulse {
+  0% {
+    transform: scale(0.82);
+    opacity: 0.85;
+  }
+  100% {
+    transform: scale(1.42);
+    opacity: 0;
+  }
+}
+
+.cu-incoming-avatar {
+  position: relative;
+  z-index: 1;
+  width: 96px;
+  height: 96px;
+  border-radius: 9999px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 2rem;
+  font-weight: 800;
+  background: linear-gradient(145deg, #1d4a4c, #112a2c);
+  color: #f5b553;
+  border: 2px solid #2e696b;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
+}
+
+.cu-incoming-meta {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.cu-incoming-title {
+  margin: 0.25rem 0 0;
+  font-size: 1.6rem;
+  font-weight: 800;
+  line-height: 1.2;
+  color: #f3f7f6;
+}
+
+.cu-incoming-caller {
+  margin: 0;
+  font-size: 0.925rem;
+  color: #cfe0de;
+}
+
+.cu-incoming-status {
+  margin: 0;
+  font-size: 0.875rem;
+  color: #6ce0ad;
+  font-weight: 600;
+}
+
+.cu-incoming-waiting {
+  margin: 0.25rem 0 0;
+  font-size: 0.8rem;
+  color: #f5b553;
+}
+
+.cu-incoming-error {
+  margin: 0;
+  padding: 0.6rem 0.9rem;
+  border-radius: 10px;
+  background: rgba(192, 57, 43, 0.2);
+  border: 1px solid rgba(242, 131, 124, 0.45);
+  color: #ffb8b3;
+  font-size: 0.84rem;
+}
+
+.cu-incoming-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2.5rem;
+  width: 100%;
+  margin-top: 0.5rem;
+}
+
+.cu-incoming-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.55rem;
+  border: none;
+  background: transparent;
+  color: #f3f7f6;
+  font-size: 0.875rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.cu-incoming-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.cu-incoming-btn svg {
+  width: 66px;
+  height: 66px;
+  padding: 19px;
+  border-radius: 9999px;
+  transition: transform 140ms ease, filter 140ms ease;
+}
+
+.cu-incoming-btn:hover:not(:disabled) svg {
+  transform: scale(1.06);
+  filter: brightness(1.08);
+}
+
+.cu-incoming-btn--decline svg {
+  background: #c0392b;
+  color: #ffffff;
+  box-shadow: 0 10px 24px rgba(192, 57, 43, 0.45);
+}
+
+.cu-incoming-btn--accept svg {
+  background: #158052;
+  color: #ffffff;
+  box-shadow: 0 10px 24px rgba(21, 128, 82, 0.45);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cu-incoming-pulse {
+    animation: none;
+    opacity: 0.25;
+  }
+}
+
+@media (max-width: 480px) {
+  .cu-incoming-screen {
+    padding: 2rem 1.25rem;
+    border-radius: 20px;
+  }
+  .cu-incoming-actions {
+    gap: 2rem;
+  }
+}

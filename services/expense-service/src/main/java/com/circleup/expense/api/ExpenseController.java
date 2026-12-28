@@ -41,7 +41,7 @@ public class ExpenseController {
 		UUID actorId = AuthenticatedUserSupport.requireUserId(authentication);
 		accessPolicy.assertCanAccessGroup(actorId, request.groupId());
 
-		Expense expense = expenseService.createExpense(request.toCommand());
+		Expense expense = expenseService.createExpense(request.toCommand(), actorId);
 		return ResponseEntity
 				.status(HttpStatus.CREATED)
 				.body(ExpenseResponse.from(expense));
@@ -83,7 +83,7 @@ public class ExpenseController {
 		Expense existing = expenseService.getExpense(id);
 		accessPolicy.assertCanAccessGroup(actorId, existing.getGroupId());
 
-		Expense expense = expenseService.updateExpense(id, request.toCommand());
+		Expense expense = expenseService.updateExpense(id, request.toCommand(), actorId);
 		return ResponseEntity.ok(ExpenseResponse.from(expense));
 	}
 

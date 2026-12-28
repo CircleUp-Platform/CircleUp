@@ -11,6 +11,7 @@ import java.util.UUID;
 public record CallSessionResponse(
 		UUID id,
 		UUID groupId,
+		UUID eventId,
 		UUID createdByUserId,
 		String roomName,
 		CallType callType,
@@ -24,6 +25,7 @@ public record CallSessionResponse(
 		return new CallSessionResponse(
 				session.getId(),
 				session.getGroupId(),
+				session.getEventId(),
 				session.getCreatedByUserId(),
 				session.getRoomName(),
 				session.getCallType(),

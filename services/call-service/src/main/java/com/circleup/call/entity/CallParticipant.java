@@ -30,11 +30,20 @@ public class CallParticipant {
 	@Column(name = "status", nullable = false, length = 16)
 	private ParticipantStatus status;
 
-	@Column(name = "joined_at", nullable = false)
+	@Column(name = "joined_at")
 	private Instant joinedAt;
 
 	@Column(name = "left_at")
 	private Instant leftAt;
+
+	@Column(name = "invited_at")
+	private Instant invitedAt;
+
+	@Column(name = "responded_at")
+	private Instant respondedAt;
+
+	@Column(name = "ring_expires_at")
+	private Instant ringExpiresAt;
 
 	@Column(name = "created_at", nullable = false, updatable = false)
 	private Instant createdAt;
@@ -55,17 +64,54 @@ public class CallParticipant {
 		this.updatedAt = now;
 	}
 
+	public static CallParticipant ringing(UUID id, UUID callId, UUID userId, Instant now, Instant ringExpiresAt) {
+		CallParticipant participant = new CallParticipant();
+		participant.id = id;
+		participant.callId = callId;
+		participant.userId = userId;
+		participant.status = ParticipantStatus.RINGING;
+		participant.invitedAt = now;
+		participant.ringExpiresAt = ringExpiresAt;
+		participant.createdAt = now;
+		participant.updatedAt = now;
+		return participant;
+	}
+
 	@PrePersist
 	void onPrePersist() {
 		Instant now = Instant.now();
 		if (createdAt == null) createdAt = now;
-		if (joinedAt == null) joinedAt = now;
+		if (status == ParticipantStatus.JOINED && joinedAt == null) joinedAt = now;
 		if (updatedAt == null) updatedAt = now;
 	}
 
 	@PreUpdate
 	void onPreUpdate() {
 		updatedAt = Instant.now();
+	}
+
+	public void accept(Instant now) {
+		this.status = ParticipantStatus.JOINED;
+		this.joinedAt = now;
+		this.leftAt = null;
+		this.respondedAt = now;
+		this.updatedAt = now;
+	}
+
+	public void decline(Instant now) {
+		this.status = ParticipantStatus.DECLINED;
+		this.respondedAt = now;
+		this.updatedAt = now;
+	}
+
+	public void markMissed(Instant now) {
+		this.status = ParticipantStatus.MISSED;
+		this.updatedAt = now;
+	}
+
+	public void cancelInvitation(Instant now) {
+		this.status = ParticipantStatus.CANCELLED;
+		this.updatedAt = now;
 	}
 
 	public void rejoin(Instant now) {
@@ -87,6 +133,9 @@ public class CallParticipant {
 	public ParticipantStatus getStatus() { return status; }
 	public Instant getJoinedAt() { return joinedAt; }
 	public Instant getLeftAt() { return leftAt; }
+	public Instant getInvitedAt() { return invitedAt; }
+	public Instant getRespondedAt() { return respondedAt; }
+	public Instant getRingExpiresAt() { return ringExpiresAt; }
 	public Instant getCreatedAt() { return createdAt; }
 	public Instant getUpdatedAt() { return updatedAt; }
 }

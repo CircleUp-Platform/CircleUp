@@ -57,6 +57,11 @@ public class EmailOutboxService {
 		return enqueue(EmailOutboxType.PASSWORD_RESET, recipientEmail, resetUrl, expiresAt);
 	}
 
+	@Transactional
+	public EmailOutboxMessage enqueueGuardianConsentEmail(String recipientEmail, String confirmUrl, Instant expiresAt) {
+		return enqueue(EmailOutboxType.GUARDIAN_CONSENT_CONFIRM, recipientEmail, confirmUrl, expiresAt);
+	}
+
 	private EmailOutboxMessage enqueue(
 			EmailOutboxType type,
 			String recipientEmail,
@@ -74,7 +79,7 @@ public class EmailOutboxService {
 				maxAttempts,
 				now
 		);
-		return outboxRepository.saveAndFlush(message);
+		return outboxRepository.save(message);
 	}
 
 	private Instant now() {

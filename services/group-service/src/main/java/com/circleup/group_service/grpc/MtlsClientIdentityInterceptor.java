@@ -30,6 +30,8 @@ public class MtlsClientIdentityInterceptor implements ServerInterceptor {
 
     private static final Logger log = LoggerFactory.getLogger(MtlsClientIdentityInterceptor.class);
     private static final int SAN_DNS_TYPE = 2;
+    private static final String LIST_MEMBER_IDS_METHOD = "circleup.group.v1.GroupService/ListGroupMemberIds";
+    private static final Set<String> LIST_MEMBER_IDS_ALLOWED_CLIENTS = Set.of("circleup-call");
 
     private final Set<String> allowedIdentities;
 
@@ -66,10 +68,14 @@ public class MtlsClientIdentityInterceptor implements ServerInterceptor {
         }
 
         Set<String> peerIdentities = extractPeerIdentities(leafCert);
+        String methodName = call.getMethodDescriptor().getFullMethodName();
         boolean authorized = peerIdentities.stream().anyMatch(allowedIdentities::contains);
+        if (authorized && LIST_MEMBER_IDS_METHOD.equals(methodName)) {
+            authorized = peerIdentities.stream().anyMatch(LIST_MEMBER_IDS_ALLOWED_CLIENTS::contains);
+        }
         if (!authorized) {
             log.warn("Rejected unauthorized gRPC client identities={} (method={})",
-                    peerIdentities, call.getMethodDescriptor().getFullMethodName());
+                    peerIdentities, methodName);
             call.close(Status.PERMISSION_DENIED.withDescription("Client service identity is not authorized."), new Metadata());
             return new ServerCall.Listener<>() {
             };

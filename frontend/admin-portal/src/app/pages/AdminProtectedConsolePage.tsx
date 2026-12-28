@@ -1,10 +1,15 @@
 import { Link } from 'react-router-dom';
 import {
+  ActivityIcon,
   ArrowRightIcon,
+  CalendarIcon,
   CheckCircleIcon,
+  DatabaseIcon,
   FlagIcon,
-  ScaleIcon,
+  LayersIcon,
+  ServerIcon,
   ShieldIcon,
+  UsersIcon,
 } from '../../shared/components/AdminIcons';
 import { useAdminAuth } from '../providers/adminAuthContext';
 
@@ -58,22 +63,80 @@ export function AdminProtectedConsolePage() {
         <article className="cu-card">
           <div className="cu-panel-header">
             <div>
-              <h2 className="cu-panel-title">Upcoming Admin Modules</h2>
-              <p className="cu-panel-subtitle">Planned operational tools from partner services.</p>
+              <h2 className="cu-panel-title">Admin Modules</h2>
+              <p className="cu-panel-subtitle">Available and planned operational tools.</p>
             </div>
           </div>
           <ul className="cu-service-list">
             <li className="cu-service-row">
               <div className="cu-service-main">
                 <span className="cu-service-icon" aria-hidden="true">
-                  <ScaleIcon size={16} />
+                  <UsersIcon size={16} />
                 </span>
                 <div className="cu-service-meta">
-                  <div className="cu-service-name">Platform Rules</div>
-                  <p className="cu-service-detail">Owned by Agent 3 — integration pending.</p>
+                  <div className="cu-service-name">User Management</div>
+                  <p className="cu-service-detail">Search accounts, manage status and platform roles.</p>
                 </div>
               </div>
-              <span className="cu-badge cu-badge--muted">Coming Soon</span>
+              <Link to="/users" className="cu-btn cu-btn--sm">
+                Open
+              </Link>
+            </li>
+            <li className="cu-service-row">
+              <div className="cu-service-main">
+                <span className="cu-service-icon" aria-hidden="true">
+                  <LayersIcon size={16} />
+                </span>
+                <div className="cu-service-meta">
+                  <div className="cu-service-name">Group Management</div>
+                  <p className="cu-service-detail">Inspect platform groups, status, and membership.</p>
+                </div>
+              </div>
+              <Link to="/groups" className="cu-btn cu-btn--sm">
+                Open
+              </Link>
+            </li>
+            <li className="cu-service-row">
+              <div className="cu-service-main">
+                <span className="cu-service-icon" aria-hidden="true">
+                  <CalendarIcon size={16} />
+                </span>
+                <div className="cu-service-meta">
+                  <div className="cu-service-name">Event Management</div>
+                  <p className="cu-service-detail">Inspect platform events and aggregate RSVP counts.</p>
+                </div>
+              </div>
+              <Link to="/events" className="cu-btn cu-btn--sm">
+                Open
+              </Link>
+            </li>
+            <li className="cu-service-row">
+              <div className="cu-service-main">
+                <span className="cu-service-icon" aria-hidden="true">
+                  <DatabaseIcon size={16} />
+                </span>
+                <div className="cu-service-meta">
+                  <div className="cu-service-name">Media Oversight</div>
+                  <p className="cu-service-detail">Inspect platform media metadata and storage totals.</p>
+                </div>
+              </div>
+              <Link to="/media" className="cu-btn cu-btn--sm">
+                Open
+              </Link>
+            </li>
+            <li className="cu-service-row">
+              <div className="cu-service-main">
+                <span className="cu-service-icon" aria-hidden="true">
+                  <ServerIcon size={16} />
+                </span>
+                <div className="cu-service-meta">
+                  <div className="cu-service-name">Call Oversight</div>
+                  <p className="cu-service-detail">Inspect call sessions and aggregate participant counts.</p>
+                </div>
+              </div>
+              <Link to="/calls" className="cu-btn cu-btn--sm">
+                Open
+              </Link>
             </li>
             <li className="cu-service-row">
               <div className="cu-service-main">
@@ -82,10 +145,26 @@ export function AdminProtectedConsolePage() {
                 </span>
                 <div className="cu-service-meta">
                   <div className="cu-service-name">Moderation Reports</div>
-                  <p className="cu-service-detail">Owned by Agent 4 — integration pending.</p>
+                  <p className="cu-service-detail">Review flagged users/groups and moderation history.</p>
                 </div>
               </div>
-              <span className="cu-badge cu-badge--muted">Coming Soon</span>
+              <Link to="/reports" className="cu-btn cu-btn--sm">
+                Open
+              </Link>
+            </li>
+            <li className="cu-service-row">
+              <div className="cu-service-main">
+                <span className="cu-service-icon" aria-hidden="true">
+                  <ActivityIcon size={16} />
+                </span>
+                <div className="cu-service-meta">
+                  <div className="cu-service-name">Audit Logs</div>
+                  <p className="cu-service-detail">Inspect authentication and admin security events.</p>
+                </div>
+              </div>
+              <Link to="/audit-logs" className="cu-btn cu-btn--sm">
+                Open
+              </Link>
             </li>
           </ul>
         </article>

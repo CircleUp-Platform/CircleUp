@@ -14,6 +14,7 @@ import {
 import {
   MAX_PASSWORD_BYTES,
   MIN_PASSWORD_LENGTH,
+  calculateAgeYears,
   getUtf8ByteLength,
   presentAuthError,
   resolveSafeRedirectPath,
@@ -44,8 +45,14 @@ export function RegisterPage() {
 
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
+  const [dateOfBirth, setDateOfBirth] = useState('');
+  const [guardianEmail, setGuardianEmail] = useState('');
+  const [guardianRelationship, setGuardianRelationship] = useState<'PARENT' | 'LEGAL_GUARDIAN'>('PARENT');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [pendingConsentMessage, setPendingConsentMessage] = useState<string | null>(null);
+  const [resendMessage, setResendMessage] = useState<string | null>(null);
+  const [resending, setResending] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<RegisterFormErrors>({});
   const [apiError, setApiError] = useState<PresentedAuthError | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -68,12 +75,65 @@ export function RegisterPage() {
   const passwordBytes = getUtf8ByteLength(password);
   const passwordTooLong = passwordBytes > MAX_PASSWORD_BYTES;
   const strength = getPasswordStrength(password);
+  const computedAge = dateOfBirth ? calculateAgeYears(dateOfBirth) : null;
+  const isMinor = computedAge !== null && computedAge >= 0 && computedAge < 18;
+
+  if (pendingConsentMessage) {
+    return (
+      <AuthSplitShell headingId="consent-pending-heading">
+        <div className="cu-auth-header">
+          <h1 id="consent-pending-heading" className="cu-auth-title">
+            Guardian consent required
+          </h1>
+          <p className="cu-auth-subtitle">Your account is safely held pending verification.</p>
+        </div>
+        <div className="cu-notice" role="status">
+          <strong>Status: Pending Guardian Consent</strong>
+          <p className="cu-notice-body">{pendingConsentMessage}</p>
+          <p className="cu-field-hint">
+            A confirmation link has been sent to the guardian email when SMTP delivery is configured.
+            Email confirmation proves inbox access only; accounts for users under 18 remain restricted
+            until legal guardian verification is completed.
+          </p>
+          {resendMessage && <p className="cu-field-hint">{resendMessage}</p>}
+          <button
+            type="button"
+            className="cu-btn"
+            style={{ marginTop: '0.75rem' }}
+            disabled={resending}
+            onClick={() => {
+              setResending(true);
+              setResendMessage(null);
+              void authApi
+                .resendGuardianConsent(email.trim(), guardianEmail.trim())
+                .then((res) => setResendMessage(res.message))
+                .catch(() => setResendMessage('Unable to resend right now. Please try again later.'))
+                .finally(() => setResending(false));
+            }}
+          >
+            {resending ? 'Sending...' : 'Resend confirmation email'}
+          </button>
+        </div>
+        <div className="cu-auth-footer">
+          <Link to="/login">Return to Sign In</Link>
+        </div>
+      </AuthSplitShell>
+    );
+  }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setApiError(null);
 
-    const validationErrors = validateRegisterForm(email, password, confirmPassword, fullName);
+    const validationErrors = validateRegisterForm(
+      email,
+      password,
+      confirmPassword,
+      fullName,
+      dateOfBirth,
+      guardianEmail,
+      guardianRelationship,
+    );
     setFieldErrors(validationErrors);
     if (Object.keys(validationErrors).length > 0) {
       return;
@@ -85,7 +145,16 @@ export function RegisterPage() {
         fullName: fullName.trim(),
         email: email.trim(),
         password,
+        ...(dateOfBirth ? { dateOfBirth } : {}),
+        ...(isMinor ? { guardianEmail: guardianEmail.trim(), guardianRelationship } : {}),
       });
+      if (response.guardianConsentStatus === 'PENDING' || !response.accessToken) {
+        setPendingConsentMessage(
+          response.message ??
+            'Account created in restricted mode. Verifiable guardian consent is required before activation.',
+        );
+        return;
+      }
       setSession({
         accessToken: response.accessToken,
         user: response.user,
@@ -100,6 +169,8 @@ export function RegisterPage() {
           fullName: presented.fieldErrors.fullName ?? prev.fullName,
           email: presented.fieldErrors.email ?? prev.email,
           password: presented.fieldErrors.password ?? prev.password,
+          dateOfBirth: presented.fieldErrors.dateOfBirth ?? prev.dateOfBirth,
+          guardianEmail: presented.fieldErrors.guardianEmail ?? prev.guardianEmail,
         }));
       }
     } finally {
@@ -185,6 +256,89 @@ export function RegisterPage() {
             </span>
           )}
         </div>
+
+        <div className="cu-field">
+          <label className="cu-label" htmlFor="register-dob">
+            Date of birth
+          </label>
+          <input
+            id="register-dob"
+            name="dateOfBirth"
+            type="date"
+            className={fieldErrors.dateOfBirth ? 'cu-input cu-input--error' : 'cu-input'}
+            value={dateOfBirth}
+            disabled={isSubmitting}
+            aria-invalid={Boolean(fieldErrors.dateOfBirth) || undefined}
+            aria-describedby={fieldErrors.dateOfBirth ? 'register-dob-error' : 'register-dob-hint'}
+            onChange={(event) => {
+              setDateOfBirth(event.target.value);
+              if (fieldErrors.dateOfBirth) {
+                setFieldErrors((prev) => ({ ...prev, dateOfBirth: undefined }));
+              }
+            }}
+          />
+          <span id="register-dob-hint" className="cu-field-hint">
+            Used only for age eligibility checks. Never shown to other members.
+          </span>
+          {fieldErrors.dateOfBirth && (
+            <span id="register-dob-error" className="cu-field-error" role="alert">
+              {fieldErrors.dateOfBirth}
+            </span>
+          )}
+        </div>
+
+        {isMinor && (
+          <div className="cu-notice" role="status">
+            <strong>Guardian consent required (Under 18)</strong>
+            <p className="cu-notice-body">
+              Accounts for users under 18 require verifiable parent or legal guardian consent before activation.
+              Submitting this form places your account in PENDING status until verification completes.
+            </p>
+            <div className="cu-field">
+              <label className="cu-label" htmlFor="register-guardian-email">
+                Parent / guardian email
+              </label>
+              <input
+                id="register-guardian-email"
+                name="guardianEmail"
+                type="email"
+                className={fieldErrors.guardianEmail ? 'cu-input cu-input--error' : 'cu-input'}
+                placeholder="guardian@example.com"
+                value={guardianEmail}
+                disabled={isSubmitting}
+                onChange={(event) => {
+                  setGuardianEmail(event.target.value);
+                  if (fieldErrors.guardianEmail) {
+                    setFieldErrors((prev) => ({ ...prev, guardianEmail: undefined }));
+                  }
+                }}
+              />
+              {fieldErrors.guardianEmail && (
+                <span className="cu-field-error" role="alert">
+                  {fieldErrors.guardianEmail}
+                </span>
+              )}
+            </div>
+            <div className="cu-field">
+              <label className="cu-label" htmlFor="register-guardian-relationship">
+                Relationship
+              </label>
+              <select
+                id="register-guardian-relationship"
+                name="guardianRelationship"
+                className="cu-input"
+                value={guardianRelationship}
+                disabled={isSubmitting}
+                onChange={(event) =>
+                  setGuardianRelationship(event.target.value as 'PARENT' | 'LEGAL_GUARDIAN')
+                }
+              >
+                <option value="PARENT">Parent</option>
+                <option value="LEGAL_GUARDIAN">Legal Guardian</option>
+              </select>
+            </div>
+          </div>
+        )}
 
         <div className="cu-field">
           <label className="cu-label" htmlFor="register-password">

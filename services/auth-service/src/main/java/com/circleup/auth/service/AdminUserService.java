@@ -2,6 +2,7 @@ package com.circleup.auth.service;
 
 import com.circleup.auth.dto.AdminUserPageResponse;
 import com.circleup.auth.dto.AdminUserResponse;
+import com.circleup.auth.dto.AdminUserSummaryResponse;
 import com.circleup.auth.exception.AdminOperationNotAllowedException;
 import com.circleup.auth.exception.InvalidAdminRequestException;
 import com.circleup.auth.exception.UserNotFoundException;
@@ -11,6 +12,11 @@ import com.circleup.auth.repository.AuthUserRepository;
 import com.circleup.auth.security.AccessTokenVersionStore;
 import com.circleup.auth.security.RefreshTokenStore;
 import jakarta.persistence.criteria.Predicate;
+import com.circleup.auth.client.NotificationEventPublisher;
+import com.circleup.auth.client.NotificationEventPublisher.NotificationPayload;
+import com.circleup.grpc.notification.v1.NotificationReferenceType;
+import com.circleup.grpc.notification.v1.NotificationType;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -40,23 +46,48 @@ public class AdminUserService {
 	private final AuthUserRepository authUserRepository;
 	private final RefreshTokenStore refreshTokenStore;
 	private final AccessTokenVersionStore tokenVersionStore;
+	private final NotificationEventPublisher notificationPublisher;
 
 	public AdminUserService(
 			AuthUserRepository authUserRepository,
 			RefreshTokenStore refreshTokenStore
 	) {
-		this(authUserRepository, refreshTokenStore, null);
+		this(authUserRepository, refreshTokenStore, null, (NotificationEventPublisher) null);
+	}
+
+	public AdminUserService(
+			AuthUserRepository authUserRepository,
+			RefreshTokenStore refreshTokenStore,
+			AccessTokenVersionStore tokenVersionStore
+	) {
+		this(authUserRepository, refreshTokenStore, tokenVersionStore, (NotificationEventPublisher) null);
 	}
 
 	@Autowired
 	public AdminUserService(
 			AuthUserRepository authUserRepository,
 			RefreshTokenStore refreshTokenStore,
-			AccessTokenVersionStore tokenVersionStore
+			AccessTokenVersionStore tokenVersionStore,
+			ObjectProvider<NotificationEventPublisher> notificationPublisherProvider
+	) {
+		this(
+				authUserRepository,
+				refreshTokenStore,
+				tokenVersionStore,
+				notificationPublisherProvider != null ? notificationPublisherProvider.getIfAvailable() : null
+		);
+	}
+
+	public AdminUserService(
+			AuthUserRepository authUserRepository,
+			RefreshTokenStore refreshTokenStore,
+			AccessTokenVersionStore tokenVersionStore,
+			NotificationEventPublisher notificationPublisher
 	) {
 		this.authUserRepository = authUserRepository;
 		this.refreshTokenStore = refreshTokenStore;
 		this.tokenVersionStore = tokenVersionStore;
+		this.notificationPublisher = notificationPublisher;
 	}
 
 	/**
@@ -81,6 +112,18 @@ public class AdminUserService {
 		Page<AdminUserResponse> results = authUserRepository.findAll(spec, pageable)
 				.map(AdminUserResponse::from);
 		return AdminUserPageResponse.from(results);
+	}
+
+	/**
+	 * Returns aggregate account counts computed directly from the database.
+	 */
+	@Transactional(readOnly = true)
+	public AdminUserSummaryResponse getUserSummary() {
+		long totalUsers = authUserRepository.count();
+		long enabledUsers = authUserRepository.countByEnabledTrue();
+		long disabledUsers = authUserRepository.countByEnabledFalse();
+		long adminUsers = authUserRepository.countByRole(PlatformRole.ROLE_ADMIN);
+		return new AdminUserSummaryResponse(totalUsers, enabledUsers, disabledUsers, adminUsers);
 	}
 
 	/**
@@ -182,6 +225,22 @@ public class AdminUserService {
 			}
 			if (tokenVersionStore != null) {
 				tokenVersionStore.syncUserVersion(target.getId(), target.getTokenVersion(), target.isEnabled());
+			}
+			// Security alert: notify affected target user post-commit (zero sensitive details)
+			if (notificationPublisher != null) {
+				long eventEpochMs = java.time.Instant.now().toEpochMilli();
+				notificationPublisher.publishAfterCommit(new NotificationPayload(
+						target.getId().toString(),
+						actingAdminId != null ? actingAdminId.toString() : null,
+						NotificationType.AUTH_ROLE_CHANGED,
+						"Account role updated",
+						"Your account role has been updated by an administrator.",
+						NotificationReferenceType.AUTH,
+						target.getId().toString(),
+						null,
+						"AUTH_ROLE_CHANGED:" + target.getId() + ":" + newRole.name() + ":" + eventEpochMs,
+						true
+				));
 			}
 		}
 

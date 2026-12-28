@@ -12,6 +12,7 @@ import jakarta.persistence.PreUpdate;
 import jakarta.persistence.Table;
 
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.UUID;
 
 /**
@@ -45,6 +46,15 @@ public class AuthUser {
 
 	@Column(name = "token_version", nullable = false)
 	private long tokenVersion = 0L;
+
+	@Column(name = "date_of_birth")
+	private LocalDate dateOfBirth;
+
+	@Column(name = "is_minor", nullable = false)
+	private boolean minor = false;
+
+	@Column(name = "guardian_consent_status", length = 24)
+	private String guardianConsentStatus;
 
 	@Column(name = "created_at", nullable = false, updatable = false)
 	private Instant createdAt;
@@ -132,6 +142,30 @@ public class AuthUser {
 	public long incrementTokenVersion() {
 		this.tokenVersion += 1L;
 		return this.tokenVersion;
+	}
+
+	public LocalDate getDateOfBirth() {
+		return dateOfBirth;
+	}
+
+	public void setDateOfBirth(LocalDate dateOfBirth) {
+		this.dateOfBirth = dateOfBirth;
+	}
+
+	public boolean isMinor() {
+		return minor;
+	}
+
+	public void setMinor(boolean minor) {
+		this.minor = minor;
+	}
+
+	public String getGuardianConsentStatus() {
+		return guardianConsentStatus;
+	}
+
+	public void setGuardianConsentStatus(String guardianConsentStatus) {
+		this.guardianConsentStatus = guardianConsentStatus;
 	}
 
 	public Instant getCreatedAt() {

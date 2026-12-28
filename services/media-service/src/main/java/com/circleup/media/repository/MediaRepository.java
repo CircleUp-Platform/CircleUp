@@ -2,10 +2,13 @@ package com.circleup.media.repository;
 
 import com.circleup.media.dto.MediaItemResponse;
 import com.circleup.media.entity.Media;
+import com.circleup.media.entity.MediaType;
+import com.circleup.media.entity.UploadStatus;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
@@ -17,7 +20,22 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
-public interface MediaRepository extends JpaRepository<Media, UUID> {
+public interface MediaRepository extends JpaRepository<Media, UUID>, JpaSpecificationExecutor<Media> {
+
+	long countByUploadStatus(UploadStatus uploadStatus);
+
+	long countByMediaType(MediaType mediaType);
+
+	@Query("SELECT COALESCE(SUM(m.fileSizeBytes), 0) FROM Media m")
+	long sumFileSizeBytes();
+
+	@Query("""
+			SELECT COALESCE(SUM(m.fileSizeBytes), 0)
+			FROM Media m
+			WHERE m.groupId = :groupId
+			  AND m.uploadStatus IN (com.circleup.media.entity.UploadStatus.PENDING, com.circleup.media.entity.UploadStatus.READY)
+			""")
+	long sumActiveBytesByGroupId(@Param("groupId") UUID groupId);
 
 	List<Media> findByGroupIdOrderByCreatedAtDesc(UUID groupId);
 

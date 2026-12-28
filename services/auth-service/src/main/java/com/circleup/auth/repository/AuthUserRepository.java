@@ -24,6 +24,12 @@ public interface AuthUserRepository extends JpaRepository<AuthUser, UUID>, JpaSp
 
 	long countByRoleAndEnabledTrue(PlatformRole role);
 
+	long countByEnabledTrue();
+
+	long countByEnabledFalse();
+
+	long countByRole(PlatformRole role);
+
 	/**
 	 * Acquires pessimistic write locks on all active accounts holding the given role,
 	 * ordered deterministically by ID to prevent deadlocks during concurrent admin mutations.

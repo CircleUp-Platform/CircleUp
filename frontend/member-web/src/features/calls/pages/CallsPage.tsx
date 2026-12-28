@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import {
   ConnectionState,
   Room,
@@ -19,6 +20,7 @@ import { PageHeader } from '../../../shared/components/PageHeader';
 import { StatusNotice } from '../../../shared/components/StatusNotice';
 import { normalizeApiError } from '../../../shared/api/apiError';
 import { callsApi } from '../api/callsApi';
+import type { AcceptedCallNavigationState } from '../components/IncomingCallListener';
 import type { CallJoinResponse, CallSessionResponse, CallType } from '../types';
 import '../styles/calls.css';
 
@@ -179,6 +181,8 @@ function CameraIcon({ off }: { off: boolean }) {
 
 export function CallsPage() {
   const { user } = useAuth();
+  const location = useLocation();
+  const navigate = useNavigate();
   const [groups, setGroups] = useState<GroupSummary[]>([]);
   const [selectedGroupId, setSelectedGroupId] = useState<string>('');
   const [calls, setCalls] = useState<CallSessionResponse[]>([]);
@@ -188,6 +192,7 @@ export function CallsPage() {
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
   const [activeCall, setActiveCall] = useState<CallSessionResponse | null>(null);
+  const [activeGroupNameOverride, setActiveGroupNameOverride] = useState<string | null>(null);
   const [connState, setConnState] = useState<ConnectionState>(ConnectionState.Disconnected);
   const [isConnecting, setIsConnecting] = useState<boolean>(false);
   const [micEnabled, setMicEnabled] = useState<boolean>(false);
@@ -201,6 +206,10 @@ export function CallsPage() {
   const localVideoRef = useRef<HTMLVideoElement | null>(null);
   const mountedRef = useRef<boolean>(true);
   const speakersRef = useRef<Set<string>>(new Set());
+  const consumedNonceRef = useRef<number | null>(null);
+  const activeCallIdRef = useRef<string | null>(null);
+  const activeGroupIdRef = useRef<string | null>(null);
+  const endedCallIdsRef = useRef<Set<string>>(new Set());
 
   // Attach the actual local video track whenever the <video> element or track updates.
   // Storing the track in state avoids the race where LocalTrackPublished fires before
@@ -332,6 +341,72 @@ export function CallsPage() {
     };
   }, [selectedGroupId]);
 
+  useEffect(() => {
+    activeCallIdRef.current = activeCall?.id ?? null;
+    activeGroupIdRef.current = activeCall?.groupId ?? selectedGroupId ?? null;
+  }, [activeCall, selectedGroupId]);
+
+  const exitEndedCall = useCallback(
+    async (endedCallId: string, reason: string | null) => {
+      endedCallIdsRef.current.add(endedCallId);
+      const groupToRefresh = activeGroupIdRef.current || selectedGroupId;
+      activeCallIdRef.current = null;
+      if (mountedRef.current) {
+        setActiveCall(null);
+        setActiveGroupNameOverride(null);
+        setElapsedSeconds(0);
+        setConnState(ConnectionState.Disconnected);
+        setIsConnecting(false);
+        setStatusMessage(
+          reason === 'ALL_INVITEES_TERMINAL'
+            ? 'Call ended because no other group members joined.'
+            : 'Call ended.',
+        );
+      }
+      navigate(location.pathname, { replace: true, state: null });
+      await detachAndDisconnectRoom();
+      if (mountedRef.current && groupToRefresh) {
+        void loadGroupCalls(groupToRefresh);
+      }
+    },
+    [detachAndDisconnectRoom, loadGroupCalls, location.pathname, navigate, selectedGroupId],
+  );
+
+  // Listen for SSE call lifecycle events relayed from IncomingCallListener (single SSE stream).
+  // Automatically exits active call UI, stops timer, disconnects LiveKit, and refreshes history
+  // when the backend ends the call (manual end or caller-alone auto-end after decline/timeout).
+  useEffect(() => {
+    function onCallEvent(event: Event) {
+      const detail = (event as CustomEvent<{ eventName?: string; payload?: Record<string, unknown> }>).detail;
+      if (!detail?.eventName || !detail.payload) {
+        return;
+      }
+      const eventCallId = typeof detail.payload.callId === 'string' ? detail.payload.callId : null;
+      const eventGroupId = typeof detail.payload.groupId === 'string' ? detail.payload.groupId : null;
+      const reason = typeof detail.payload.reason === 'string' ? detail.payload.reason : null;
+
+      if (detail.eventName === 'CALL_ENDED' && eventCallId) {
+        endedCallIdsRef.current.add(eventCallId);
+        const currentId = activeCallIdRef.current ?? activeCall?.id ?? null;
+        if (currentId && eventCallId === currentId) {
+          void exitEndedCall(eventCallId, reason);
+          return;
+        }
+      }
+
+      if (
+        (detail.eventName === 'CALL_ENDED' || detail.eventName === 'CALL_PARTICIPANT_UPDATED') &&
+        selectedGroupId &&
+        eventGroupId === selectedGroupId
+      ) {
+        void loadGroupCalls(selectedGroupId);
+      }
+    }
+
+    window.addEventListener('circleup:call-event', onCallEvent);
+    return () => window.removeEventListener('circleup:call-event', onCallEvent);
+  }, [activeCall, selectedGroupId, exitEndedCall, loadGroupCalls]);
+
   const syncAllRemoteParticipants = useCallback((room: Room) => {
     if (!mountedRef.current) return;
     const next: RemoteMediaState[] = [];
@@ -426,19 +501,36 @@ export function CallsPage() {
 
   const connectToLiveKit = useCallback(
     async (joinResp: CallJoinResponse) => {
+      if (endedCallIdsRef.current.has(joinResp.call.id)) {
+        await exitEndedCall(joinResp.call.id, 'ALL_INVITEES_TERMINAL');
+        return;
+      }
       await detachAndDisconnectRoom();
+      if (endedCallIdsRef.current.has(joinResp.call.id)) {
+        await exitEndedCall(joinResp.call.id, 'ALL_INVITEES_TERMINAL');
+        return;
+      }
       setMediaWarning(null);
+      activeCallIdRef.current = joinResp.call.id;
+      activeGroupIdRef.current = joinResp.call.groupId;
       setActiveCall(joinResp.call);
       setIsConnecting(true);
 
+      const callId = joinResp.call.id;
       const room = new Room({ adaptiveStream: true, dynacast: true });
       roomRef.current = room;
 
-      const syncRemote = () => syncAllRemoteParticipants(room);
-      const syncLocal = () => syncLocalVideoTrack(room);
+      const syncRemote = () => {
+        if (roomRef.current === room) syncAllRemoteParticipants(room);
+      };
+      const syncLocal = () => {
+        if (roomRef.current === room) syncLocalVideoTrack(room);
+      };
 
       room.on(RoomEvent.ConnectionStateChanged, (state) => {
-        if (mountedRef.current) setConnState(state);
+        if (mountedRef.current && roomRef.current === room && activeCallIdRef.current === callId) {
+          setConnState(state);
+        }
       });
       room.on(RoomEvent.ParticipantConnected, syncRemote);
       room.on(RoomEvent.ParticipantDisconnected, syncRemote);
@@ -455,6 +547,7 @@ export function CallsPage() {
       room.on(RoomEvent.LocalTrackPublished, syncLocal);
       room.on(RoomEvent.LocalTrackUnpublished, syncLocal);
       room.on(RoomEvent.ActiveSpeakersChanged, (speakers: Participant[]) => {
+        if (roomRef.current !== room) return;
         const ids = new Set(speakers.map((s) => s.identity));
         speakersRef.current = ids;
         if (mountedRef.current) {
@@ -463,33 +556,57 @@ export function CallsPage() {
         }
       });
       room.on(RoomEvent.Disconnected, () => {
-        if (mountedRef.current && roomRef.current === room) {
-          setConnState(ConnectionState.Disconnected);
-          setRemoteParticipants([]);
-          setLocalVideoTrack(null);
+        if (!mountedRef.current || roomRef.current !== room) {
+          return;
         }
+        setConnState(ConnectionState.Disconnected);
+        setRemoteParticipants([]);
+        setLocalVideoTrack(null);
+        // Self-heal if server deleted the LiveKit room (auto-end / manual end) and SSE was delayed or missed.
+        if (endedCallIdsRef.current.has(callId)) {
+          void exitEndedCall(callId, 'ALL_INVITEES_TERMINAL');
+          return;
+        }
+        void callsApi
+          .getCall(callId)
+          .then((latest) => {
+            if (
+              mountedRef.current &&
+              activeCallIdRef.current === callId &&
+              latest.status === 'ENDED'
+            ) {
+              void exitEndedCall(callId, 'ALL_INVITEES_TERMINAL');
+            }
+          })
+          .catch(() => {
+            // Keep existing disconnected notice if API is temporarily unreachable
+          });
       });
 
       try {
         await room.connect(joinResp.livekitUrl, joinResp.livekitToken);
-        if (!mountedRef.current || roomRef.current !== room) {
+        if (
+          !mountedRef.current ||
+          roomRef.current !== room ||
+          endedCallIdsRef.current.has(callId)
+        ) {
           await room.disconnect();
           return;
         }
         syncAllRemoteParticipants(room);
         await acquireLocalMedia(room, joinResp.call.callType === 'VIDEO');
-        if (mountedRef.current) {
+        if (mountedRef.current && roomRef.current === room && activeCallIdRef.current === callId) {
           setStatusMessage(
             `Connected to ${joinResp.call.callType.toLowerCase()} room.`,
           );
         }
       } finally {
-        if (mountedRef.current) {
+        if (mountedRef.current && roomRef.current === room) {
           setIsConnecting(false);
         }
       }
     },
-    [acquireLocalMedia, detachAndDisconnectRoom, syncAllRemoteParticipants, syncLocalVideoTrack],
+    [acquireLocalMedia, detachAndDisconnectRoom, exitEndedCall, syncAllRemoteParticipants, syncLocalVideoTrack],
   );
 
   const handleStartCall = async (callType: CallType) => {
@@ -497,6 +614,7 @@ export function CallsPage() {
     setError(null);
     setMediaWarning(null);
     setStatusMessage(null);
+    setActiveGroupNameOverride(null);
     try {
       const resp = await callsApi.startCall({ groupId: selectedGroupId, callType });
       await connectToLiveKit(resp);
@@ -507,6 +625,37 @@ export function CallsPage() {
       setError(formatCallError(err));
     }
   };
+
+  // Auto-join LiveKit immediately when arriving from IncomingCallListener Accept
+  useEffect(() => {
+    const navState = location.state as AcceptedCallNavigationState | null;
+    if (!navState?.acceptedCall || typeof navState.acceptedNonce !== 'number') {
+      return;
+    }
+    if (consumedNonceRef.current === navState.acceptedNonce) {
+      return;
+    }
+    consumedNonceRef.current = navState.acceptedNonce;
+
+    const { acceptedCall, acceptedGroupName } = navState;
+    setSelectedGroupId(acceptedCall.call.groupId);
+    setActiveGroupNameOverride(acceptedGroupName ?? null);
+    setError(null);
+    setMediaWarning(null);
+    setStatusMessage(null);
+    navigate(location.pathname, { replace: true, state: null });
+
+    void connectToLiveKit(acceptedCall)
+      .then(() => loadGroupCalls(acceptedCall.call.groupId))
+      .catch(async (err) => {
+        await detachAndDisconnectRoom();
+        if (mountedRef.current) {
+          setActiveCall(null);
+          setActiveGroupNameOverride(null);
+          setError(formatCallError(err));
+        }
+      });
+  }, [location.state, location.pathname, navigate, connectToLiveKit, detachAndDisconnectRoom, loadGroupCalls]);
 
   const handleJoinCall = async (callId: string) => {
     if (isConnecting) return;
@@ -597,7 +746,10 @@ export function CallsPage() {
   };
 
   const isCreator = Boolean(activeCall && user?.id && activeCall.createdByUserId === user.id);
-  const selectedGroupName = groups.find((g) => g.groupId === selectedGroupId)?.name ?? 'Group Call';
+  const selectedGroupName =
+    activeGroupNameOverride?.trim() ||
+    groups.find((g) => g.groupId === (activeCall?.groupId ?? selectedGroupId))?.name ||
+    'Group Call';
   const isConnected = connState === ConnectionState.Connected;
   const connectedCount = (isConnected ? 1 : 0) + remoteParticipants.length;
   const localLabel = user?.email ? user.email.split('@')[0] : 'You';
@@ -675,7 +827,13 @@ export function CallsPage() {
       </div>
 
       {activeCall && (
-        <div className="cu-calls-stage" data-testid="active-call-panel">
+        <div
+          className="cu-calls-stage cu-calls-stage--fullscreen"
+          data-testid="active-call-panel"
+          role="dialog"
+          aria-modal="true"
+          aria-label={`${selectedGroupName} active ${activeCall.callType.toLowerCase()} call`}
+        >
           <div className="cu-calls-stage-header">
             <div className="cu-calls-stage-title">
               <span className="cu-calls-stage-group">{selectedGroupName}</span>
@@ -696,8 +854,14 @@ export function CallsPage() {
             </div>
           </div>
 
+          {mediaWarning && (
+            <div className="cu-calls-stage-notice" role="status">
+              {mediaWarning}
+            </div>
+          )}
+
           <div
-            className={`cu-calls-grid ${remoteParticipants.length === 0 ? 'cu-calls-grid--solo' : ''}`}
+            className={`cu-calls-grid cu-calls-grid--fullscreen ${remoteParticipants.length === 0 ? 'cu-calls-grid--solo' : ''}`}
           >
             <div
               className={`cu-calls-tile ${localIsSpeaking ? 'cu-calls-tile--speaking' : ''}`}
@@ -806,16 +970,24 @@ export function CallsPage() {
                     Started {new Date(c.startedAt).toLocaleString()} · {c.participants.length} joined (history)
                   </span>
                 </div>
-                {c.status === 'ACTIVE' && (!activeCall || activeCall.id !== c.id) && (
-                  <button
-                    type="button"
-                    className="cu-btn cu-btn-primary"
-                    disabled={isConnecting}
-                    onClick={() => void handleJoinCall(c.id)}
-                  >
-                    Join Call
-                  </button>
-                )}
+                {c.status === 'ACTIVE' &&
+                  (!activeCall || activeCall.id !== c.id) &&
+                  !c.participants.some(
+                    (p) =>
+                      p.userId === user?.id &&
+                      (p.status === 'DECLINED' ||
+                        p.status === 'CANCELLED' ||
+                        p.status === 'MISSED'),
+                  ) && (
+                    <button
+                      type="button"
+                      className="cu-btn cu-btn-primary"
+                      disabled={isConnecting}
+                      onClick={() => void handleJoinCall(c.id)}
+                    >
+                      Join Call
+                    </button>
+                  )}
               </div>
             ))}
           </div>

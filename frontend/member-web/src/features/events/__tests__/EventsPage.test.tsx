@@ -120,14 +120,13 @@ describe('EventsPage', () => {
     vi.restoreAllMocks();
   });
 
-  it('shows empty state before group selection, loads empty list for UUID, and handles Group Service fallback gracefully', async () => {
+  it('shows empty state before group selection, hides UUID input/load button, and handles Group Service fallback gracefully', async () => {
     vi.spyOn(eventApi, 'listGroupsForMember').mockRejectedValueOnce(
       new ApiClientError({
         status: 503,
         message: 'Group Service unavailable',
       }),
     );
-    const listSpy = vi.spyOn(eventApi, 'listByGroup').mockResolvedValueOnce([]);
 
     renderEventsPage({ authenticatedUserId: USER_1, passMembers: false });
 
@@ -139,21 +138,50 @@ describe('EventsPage', () => {
       await screen.findByText(/Group directory is currently unavailable/i),
     ).toBeInTheDocument();
 
-    fireEvent.change(screen.getByLabelText(/Group ID \(UUID\)/i), {
-      target: { value: 'invalid-id' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: 'Load Group Events' }));
+    expect(screen.queryByLabelText(/Group ID \(UUID\)/i)).not.toBeInTheDocument();
     expect(
-      screen.getByText('Group ID must be a valid UUID.'),
-    ).toBeInTheDocument();
+      screen.queryByRole('button', { name: 'Load Group Events' }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Select Group')).toBeDisabled();
+  });
 
-    fireEvent.change(screen.getByLabelText(/Group ID \(UUID\)/i), {
-      target: { value: GROUP_ID },
-    });
-    fireEvent.click(screen.getByRole('button', { name: 'Load Group Events' }));
+  it('automatically loads and refreshes events when switching selected groups', async () => {
+    const GROUP_ID_2 = '99999999-9999-4999-8999-999999999999';
+    vi.spyOn(eventApi, 'listGroupsForMember').mockResolvedValueOnce([
+      {
+        groupId: GROUP_ID,
+        name: 'Weekend Crew',
+        description: 'Social events',
+        createdByUserId: USER_1,
+        createdAt: null,
+      },
+      {
+        groupId: GROUP_ID_2,
+        name: 'Hiking Club',
+        description: 'Outdoor trips',
+        createdByUserId: USER_1,
+        createdAt: null,
+      },
+    ]);
+    const listSpy = vi
+      .spyOn(eventApi, 'listByGroup')
+      .mockResolvedValueOnce([SAMPLE_SUMMARY])
+      .mockResolvedValueOnce([]);
+
+    renderEventsPage({ authenticatedUserId: USER_1, passMembers: false });
+
+    const select = await screen.findByLabelText('Select Group');
+    fireEvent.change(select, { target: { value: GROUP_ID } });
 
     await waitFor(() => {
       expect(listSpy).toHaveBeenCalledWith(GROUP_ID);
+    });
+    expect(await screen.findByText('Board Game Evening')).toBeInTheDocument();
+
+    fireEvent.change(select, { target: { value: GROUP_ID_2 } });
+
+    await waitFor(() => {
+      expect(listSpy).toHaveBeenCalledWith(GROUP_ID_2);
     });
     await waitFor(() => {
       expect(

@@ -1,5 +1,6 @@
 import { Navigate, Route, Routes, useLocation, useSearchParams } from 'react-router-dom';
 import { ForgotPasswordPage } from '../features/auth/pages/ForgotPasswordPage';
+import { GuardianConsentConfirmPage } from '../features/auth/pages/GuardianConsentConfirmPage';
 import { LoginPage } from '../features/auth/pages/LoginPage';
 import { RegisterPage } from '../features/auth/pages/RegisterPage';
 import { ResetPasswordPage } from '../features/auth/pages/ResetPasswordPage';
@@ -12,6 +13,7 @@ import { AlbumDetailPage } from '../features/media/pages/AlbumDetailPage';
 import { MediaAlbumsPage } from '../features/media/pages/MediaAlbumsPage';
 import { CallsPage } from '../features/calls/pages/CallsPage';
 import { LocationPage } from '../features/location/pages/LocationPage';
+import { NotificationsPage } from '../features/notifications/pages/NotificationsPage';
 import { ReportsPage } from '../features/reports/pages/ReportsPage';
 import { ProfilePage } from '../features/profile/ProfilePage';
 import {
@@ -144,6 +146,7 @@ export function AppRoutes() {
       <Route path="/verify-email" element={<VerifyEmailPage />} />
       <Route path="/forgot-password" element={<ForgotPasswordPage />} />
       <Route path="/reset-password" element={<ResetPasswordPage />} />
+      <Route path="/guardian-consent/confirm" element={<GuardianConsentConfirmPage />} />
 
       <Route element={<AppLayout />}>
         <Route path="/unauthorized" element={<UnauthorizedPage />} />
@@ -162,6 +165,7 @@ export function AppRoutes() {
           <Route path="/media/albums/:albumId" element={<AlbumDetailPage />} />
           <Route path="/calls" element={<CallsPage />} />
           <Route path="/location" element={<LocationPage />} />
+          <Route path="/notifications" element={<NotificationsPage />} />
           <Route path="/reports" element={<ReportsPage />} />
         </Route>
 
