@@ -41,6 +41,11 @@ export default defineConfig(({ mode }) => {
           ws: true,
           changeOrigin: true,
         },
+        '/api/chat/ws': {
+          target: defaultTarget,
+          ws: true,
+          changeOrigin: true,
+        },
         '/api': {
           target: defaultTarget,
           changeOrigin: true,

@@ -34,6 +34,7 @@ export const REGISTERED_NAV_ITEMS: RegisteredNavItem[] = [
   { label: 'Media', to: '/media', icon: 'media' },
   { label: 'Expenses', to: '/expenses', icon: 'expenses' },
   { label: 'Events', to: '/events', icon: 'events' },
+  { label: 'Chat', to: '/chat', icon: 'groups' },
   { label: 'Calls', to: '/calls', icon: 'calls' },
   { label: 'Location', to: '/location', icon: 'location' },
   { label: 'Reports', to: '/reports', icon: 'reports' },

@@ -708,6 +708,55 @@ services:
       start_period: 45s
       retries: 3
 
+  chat-service:
+    build:
+      context: ./services/chat-service
+      dockerfile: Dockerfile
+    image: circleup-chat-service:1.0
+    container_name: circleup-chat
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 512m
+    depends_on:
+      valkey:
+        condition: service_healthy
+    environment:
+      SPRING_PROFILES_ACTIVE: ${CHAT_SPRING_PROFILES_ACTIVE:-prod}
+      CHAT_DB_URL: ${CHAT_DB_URL:-jdbc:postgresql://${DB_HOST}:${DB_PORT:-5432}/${DB_NAME:-circleup_wxgv}?currentSchema=chat_service&sslmode=${DB_SSL_MODE:-require}}
+      DB_HOST: ${DB_HOST}
+      DB_PORT: ${DB_PORT:-5432}
+      DB_NAME: ${DB_NAME:-circleup_wxgv}
+      DB_SSL_MODE: ${DB_SSL_MODE:-require}
+      CHAT_DB_USERNAME: ${CHAT_DB_USERNAME:-${MEDIA_DB_USERNAME}}
+      CHAT_DB_PASSWORD: ${CHAT_DB_PASSWORD:-${MEDIA_DB_PASSWORD}}
+      SPRING_FLYWAY_ENABLED: ${CHAT_FLYWAY_ENABLED:-false}
+      CHAT_FLYWAY_CREATE_SCHEMAS: ${CHAT_FLYWAY_CREATE_SCHEMAS:-false}
+      CIRCLEUP_JWT_SECRET: ${CIRCLEUP_JWT_SECRET}
+      JWT_ISSUER: ${JWT_ISSUER:-circleup-auth-service}
+      AUTH_TOKEN_VERSION_KEY_PREFIX: ${AUTH_TOKEN_VERSION_KEY_PREFIX:-circleup:auth}
+      VALKEY_HOST: ${VALKEY_HOST:-valkey}
+      VALKEY_PORT: ${VALKEY_PORT:-6379}
+      VALKEY_USERNAME: ${VALKEY_USERNAME:-}
+      VALKEY_PASSWORD: ${VALKEY_PASSWORD:-}
+      VALKEY_SSL_ENABLED: ${VALKEY_SSL_ENABLED:-false}
+      GROUP_SERVICE_URL: ${GROUP_SERVICE_URL:-http://circleup-group:8083}
+      USER_SERVICE_URL: ${USER_SERVICE_URL:-http://circleup-user:8081}
+      CHAT_WS_ALLOWED_ORIGINS: ${CHAT_WS_ALLOWED_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173}
+    networks:
+      - circleup-net
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8093/actuator/health | grep -q UP"]
+      interval: 30s
+      timeout: 5s
+      start_period: 45s
+      retries: 3
+
   gateway:
     build:
       context: ./gateway/nginx
@@ -738,6 +787,7 @@ services:
       REPORT_UPSTREAM_HOST: ${REPORT_UPSTREAM_HOST:-circleup-report}
       EVENT_UPSTREAM_HOST: ${EVENT_UPSTREAM_HOST:-circleup-event}
       LOCATION_UPSTREAM_HOST: ${LOCATION_UPSTREAM_HOST:-circleup-location}
+      CHAT_UPSTREAM_HOST: ${CHAT_UPSTREAM_HOST:-circleup-chat}
     networks:
       - circleup-net
     healthcheck:
