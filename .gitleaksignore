@@ -12,3 +12,7 @@ d69ddf472b1b6d3f93afa8d2f34313955beea110:services/auth-service/src/test/java/com
 
 # Historical test-only JWT key; the test now generates its key at runtime.
 46ac49a703e185fefe4880405bb4367163058627:services/location-service/src/test/java/com/circleup/location/websocket/StompAuthChannelInterceptorTest.java:generic-api-key:46
+
+# Dummy JWT key shared by chat-service test fixtures.
+3f35e757cfc97ffca1f2e74a10880950ca6a4c2c:services/chat-service/src/test/resources/application-test.properties:generic-api-key:13
+3f35e757cfc97ffca1f2e74a10880950ca6a4c2c:services/chat-service/src/test/java/com/circleup/chat/websocket/StompAuthChannelInterceptorTest.java:generic-api-key:43
