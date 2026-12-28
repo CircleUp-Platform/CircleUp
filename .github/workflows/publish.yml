@@ -44,6 +44,7 @@ jobs:
 
       - name: Scan release candidate with Trivy
         run: |
+          image_id=$(docker image inspect --format '{{.Id}}' "$IMAGE")
           docker save -o "$RUNNER_TEMP/media.tar" "$IMAGE"
           docker run --rm \
             -v "$RUNNER_TEMP/media.tar:/scan/image.tar:ro" \
@@ -51,11 +52,14 @@ jobs:
             image --input /scan/image.tar \
             --scanners vuln --severity HIGH,CRITICAL \
             --timeout 10m --exit-code 1 --no-progress
+          printf 'SCANNED_MEDIA_IMAGE_ID=%s\n' "$image_id" >> "$GITHUB_ENV"
+          printf 'Scanned Media candidate image ID: %s\n' "$image_id"
 
       - name: Publish approved image to GHCR
         env:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          test "$(docker image inspect --format '{{.Id}}' "$IMAGE")" = "$SCANNED_MEDIA_IMAGE_ID"
           trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
           printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
           docker push "$IMAGE"
