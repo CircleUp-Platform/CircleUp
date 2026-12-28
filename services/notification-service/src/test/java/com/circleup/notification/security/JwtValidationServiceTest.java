@@ -1,8 +1,7 @@
 package com.circleup.notification.security;
 
 import com.circleup.notification.config.JwtProperties;
-import io.jsonwebtoken.Claims;
-import io.jsonwebtoken.JwtException;
+import com.nimbusds.jwt.JWTClaimsSet;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
 import org.junit.jupiter.api.BeforeEach;
@@ -52,7 +51,7 @@ class JwtValidationServiceTest {
 				.signWith(key, Jwts.SIG.HS256)
 				.compact();
 
-		Claims claims = service.parseAndValidateToken(token);
+		JWTClaimsSet claims = service.parseAndValidateToken(token);
 		assertThat(service.extractUserId(claims)).isEqualTo(userId);
 		assertThat(JwtValidationService.extractTokenVersion(claims)).isEqualTo(2L);
 		assertThat(service.extractRoles(claims)).containsExactly("ROLE_USER");
@@ -81,8 +80,8 @@ class JwtValidationServiceTest {
 				.signWith(hs512Key, Jwts.SIG.HS512)
 				.compact();
 
-		assertThatThrownBy(() -> service.parseAndValidateToken(hs384Token)).isInstanceOf(JwtException.class);
-		assertThatThrownBy(() -> service.parseAndValidateToken(hs512Token)).isInstanceOf(JwtException.class);
+		assertThatThrownBy(() -> service.parseAndValidateToken(hs384Token)).isInstanceOf(IllegalArgumentException.class);
+		assertThatThrownBy(() -> service.parseAndValidateToken(hs512Token)).isInstanceOf(IllegalArgumentException.class);
 	}
 
 	@Test
@@ -102,11 +101,24 @@ class JwtValidationServiceTest {
 				.claim("ver", 1)
 				.signWith(key, Jwts.SIG.HS256)
 				.compact();
+		String notYetValid = Jwts.builder()
+				.subject(UUID.randomUUID().toString())
+				.issuer(ISSUER)
+				.expiration(Date.from(NOW.plusSeconds(900)))
+				.notBefore(Date.from(NOW.plusSeconds(60)))
+				.claim("tokenType", "ACCESS")
+				.claim("ver", 1)
+				.signWith(key, Jwts.SIG.HS256)
+				.compact();
 
 		assertThatThrownBy(() -> service.parseAndValidateToken(missingExp))
-				.isInstanceOf(JwtException.class)
+				.isInstanceOf(IllegalArgumentException.class)
 				.hasMessageContaining("exp");
-		assertThatThrownBy(() -> service.parseAndValidateToken(expired)).isInstanceOf(JwtException.class);
+		assertThatThrownBy(() -> service.parseAndValidateToken(expired))
+				.isInstanceOf(JwtValidationService.ExpiredTokenException.class);
+		assertThatThrownBy(() -> service.parseAndValidateToken(notYetValid))
+				.isInstanceOf(IllegalArgumentException.class)
+				.hasMessageContaining("nbf");
 	}
 
 	@Test
@@ -140,5 +152,6 @@ class JwtValidationServiceTest {
 		assertThat(service.isTokenValid(wrongType)).isFalse();
 		assertThat(service.isTokenValid(badSub)).isFalse();
 		assertThat(service.isTokenValid("malformed.jwt.token")).isFalse();
+		assertThat(service.isTokenValid("e30.e30.ZGVm.Zw.e30")).isFalse();
 	}
 }

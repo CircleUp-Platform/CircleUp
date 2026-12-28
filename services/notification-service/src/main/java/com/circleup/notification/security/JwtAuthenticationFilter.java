@@ -1,8 +1,6 @@
 package com.circleup.notification.security;
 
-import io.jsonwebtoken.Claims;
-import io.jsonwebtoken.ExpiredJwtException;
-import io.jsonwebtoken.JwtException;
+import com.nimbusds.jwt.JWTClaimsSet;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -69,7 +67,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 			return;
 		}
 		try {
-			Claims claims = jwtValidationService.parseAndValidateToken(token);
+			JWTClaimsSet claims = jwtValidationService.parseAndValidateToken(token);
 			UUID userId = jwtValidationService.extractUserId(claims);
 			Long tokenVersion = JwtValidationService.extractTokenVersion(claims);
 			if (tokenVersion == null) {
@@ -102,10 +100,10 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 				authentication.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
 				SecurityContextHolder.getContext().setAuthentication(authentication);
 			}
-		} catch (ExpiredJwtException ex) {
+		} catch (JwtValidationService.ExpiredTokenException ex) {
 			SecurityContextHolder.clearContext();
 			request.setAttribute(AUTH_ERROR_CODE_ATTRIBUTE, ERROR_CODE_TOKEN_EXPIRED);
-		} catch (JwtException | IllegalArgumentException ex) {
+		} catch (IllegalArgumentException ex) {
 			SecurityContextHolder.clearContext();
 			request.setAttribute(AUTH_ERROR_CODE_ATTRIBUTE, ERROR_CODE_INVALID_TOKEN);
 		}
