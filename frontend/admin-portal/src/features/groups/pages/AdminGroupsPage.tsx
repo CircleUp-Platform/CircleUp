@@ -1,6 +1,12 @@
-import { type FormEvent, useCallback, useEffect, useState } from 'react';
+import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { normalizeApiError } from '../../../shared/api/apiError';
+import { LayersIcon, RefreshIcon } from '../../../shared/components/AdminIcons';
+import { PageHeader } from '../../../shared/components/PageHeader';
+import { RowActionsMenu } from '../../../shared/components/RowActionsMenu';
+import { ShortId } from '../../../shared/components/ShortId';
 import { StatusNotice } from '../../../shared/components/StatusNotice';
+import { EmptyState, ErrorState, TableSkeleton } from '../../../shared/components/TableStates';
+import { formatDisplayDate } from '../../../shared/utils/formatters';
 import { adminGroupsApi } from '../api/adminGroupsApi';
 import {
   GROUP_STATUS_OPTIONS,
@@ -11,13 +17,6 @@ import {
 } from '../types/groupTypes';
 
 const PAGE_SIZE = 20;
-
-function formatTimestamp(value: string | null): string {
-  if (!value) return '—';
-  const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) return value;
-  return parsed.toLocaleString();
-}
 
 function formatGroupError(error: unknown, fallback: string): string {
   const normalized = normalizeApiError(error);
@@ -55,6 +54,14 @@ export function AdminGroupsPage() {
   const [selectedGroup, setSelectedGroup] = useState<GroupResponseDTO | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
+  const [creatorNames, setCreatorNames] = useState<Record<string, string>>({});
+
+  const closeButtonRef = useRef<HTMLButtonElement | null>(null);
+
+  const resolveCreatorName = useCallback(
+    (userId: string) => creatorNames[userId] || 'Unknown User',
+    [creatorNames],
+  );
 
   const fetchGroups = useCallback(async () => {
     return adminGroupsApi.listGroups({
@@ -72,6 +79,9 @@ export function AdminGroupsPage() {
     try {
       const response = await fetchGroups();
       setData(response);
+      const ids = response.items.map((item) => item.createdByUserId);
+      const resolved = await adminGroupsApi.lookupUserNames(ids);
+      setCreatorNames((prev) => ({ ...prev, ...resolved }));
     } catch (err) {
       setError(formatGroupError(err, 'Failed to load groups.'));
     } finally {
@@ -82,10 +92,14 @@ export function AdminGroupsPage() {
   useEffect(() => {
     let active = true;
     fetchGroups()
-      .then((response) => {
+      .then(async (response) => {
         if (!active) return;
         setData(response);
         setError(null);
+        const ids = response.items.map((item) => item.createdByUserId);
+        const resolved = await adminGroupsApi.lookupUserNames(ids);
+        if (!active) return;
+        setCreatorNames((prev) => ({ ...prev, ...resolved }));
       })
       .catch((err) => {
         if (!active) return;
@@ -109,6 +123,16 @@ export function AdminGroupsPage() {
     try {
       const detail = await adminGroupsApi.getGroup(groupId);
       setSelectedGroup(detail);
+      const idsToLookup = [
+        detail.createdByUserId,
+        ...detail.members.map((member) => member.userId),
+      ].filter((id) => Boolean(id) && !creatorNames[id]);
+      if (idsToLookup.length > 0) {
+        const resolved = await adminGroupsApi.lookupUserNames(idsToLookup);
+        if (Object.keys(resolved).length > 0) {
+          setCreatorNames((prev) => ({ ...prev, ...resolved }));
+        }
+      }
     } catch (err) {
       setDetailError(formatGroupError(err, 'Failed to load group details.'));
     } finally {
@@ -116,11 +140,32 @@ export function AdminGroupsPage() {
     }
   }
 
-  function closeDetails() {
+  const closeDetails = useCallback(() => {
     setSelectedGroupId(null);
     setSelectedGroup(null);
     setDetailError(null);
-  }
+  }, []);
+
+  useEffect(() => {
+    if (!selectedGroupId) return;
+
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    closeButtonRef.current?.focus();
+
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        closeDetails();
+      }
+    }
+
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [selectedGroupId, closeDetails]);
 
   function handleSearchSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -141,28 +186,33 @@ export function AdminGroupsPage() {
 
   return (
     <div className="cu-stack">
-      <section className="cu-overview-hero" aria-labelledby="admin-groups-heading">
-        <div className="cu-overview-copy">
-          <div className="cu-overview-kicker">
-            <span className="cu-badge cu-badge--primary">Domain Oversight</span>
-          </div>
-          <h1 id="admin-groups-heading" className="cu-overview-title">
-            Group Management
-          </h1>
-          <p className="cu-overview-subtitle">
-            Read-only platform-wide oversight of CircleUp groups, status, and membership across all
-            accounts.
-          </p>
-        </div>
-      </section>
+      <PageHeader
+        id="admin-groups-heading"
+        title="Groups"
+        description="Read-only oversight of groups, lifecycle status, and member rosters."
+        actions={
+          <button
+            type="button"
+            className="cu-btn cu-btn--sm"
+            onClick={() => void refreshGroups()}
+            disabled={loading}
+          >
+            <RefreshIcon size={14} />
+            <span>Refresh</span>
+          </button>
+        }
+      />
 
-      {error ? <StatusNotice tone="danger" title="Unable to load groups" message={error} /> : null}
+      {error ? (
+        <ErrorState
+          title="Unable to load groups"
+          message={error}
+          onRetry={() => void refreshGroups()}
+        />
+      ) : null}
 
       <section className="cu-card" aria-label="Group search and filters">
-        <form
-          onSubmit={handleSearchSubmit}
-          className="cu-filter-grid"
-        >
+        <form onSubmit={handleSearchSubmit} className="cu-filter-grid">
           <div className="cu-field">
             <label htmlFor="groups-search-name" className="cu-label">
               Search by group name
@@ -217,124 +267,127 @@ export function AdminGroupsPage() {
             </select>
           </div>
 
-          <button type="submit" className="cu-btn cu-btn--primary">
-            Search
-          </button>
-          <button type="button" className="cu-btn cu-btn--ghost" onClick={handleReset}>
-            Reset
-          </button>
+          <div className="cu-filter-actions">
+            <button type="submit" className="cu-btn cu-btn--primary">
+              Search
+            </button>
+            <button type="button" className="cu-btn cu-btn--ghost" onClick={handleReset}>
+              Reset
+            </button>
+          </div>
         </form>
       </section>
 
-      <div className={selectedGroupId ? 'cu-master-detail cu-master-detail--open' : 'cu-master-detail'}>
-        <section className="cu-card" aria-labelledby="groups-table-heading">
-          <div className="cu-panel-header">
-            <div>
-              <h2 id="groups-table-heading" className="cu-panel-title">
-                Platform Groups
-              </h2>
-              <p className="cu-panel-subtitle">
-                {data ? `${data.totalElements} group(s) matched` : 'Loading groups...'}
-              </p>
-            </div>
-            <button
-              type="button"
-              className="cu-btn cu-btn--sm"
-              onClick={() => void refreshGroups()}
-              disabled={loading}
-            >
-              Refresh
-            </button>
+      <section className="cu-card" aria-labelledby="groups-table-heading">
+        <div className="cu-panel-header">
+          <div>
+            <h2 id="groups-table-heading" className="cu-panel-title">
+              Platform Groups
+            </h2>
+            <p className="cu-panel-subtitle cu-tabular">
+              {data ? `${data.totalElements} group(s) matched` : 'Loading groups...'}
+            </p>
           </div>
+        </div>
 
-          {loading ? (
-            <p className="cu-muted">Loading groups...</p>
-          ) : items.length === 0 ? (
-            <p className="cu-muted">No groups match the current filters.</p>
-          ) : (
-            <div className="cu-table-wrap">
-              <table className="cu-table">
-                <thead>
-                  <tr style={{ textAlign: 'left', borderBottom: '1px solid var(--border)' }}>
-                    <th style={{ padding: '0.6rem 0.5rem' }}>Name</th>
-                    <th style={{ padding: '0.6rem 0.5rem' }}>Group ID</th>
-                    <th style={{ padding: '0.6rem 0.5rem' }}>Creator ID</th>
-                    <th style={{ padding: '0.6rem 0.5rem' }}>Status</th>
-                    <th style={{ padding: '0.6rem 0.5rem' }}>Members</th>
-                    <th style={{ padding: '0.6rem 0.5rem' }}>Created</th>
-                    <th style={{ padding: '0.6rem 0.5rem', textAlign: 'right' }}>Actions</th>
+        {loading ? (
+          <TableSkeleton rows={6} columns={7} />
+        ) : items.length === 0 ? (
+          <EmptyState
+            icon={<LayersIcon size={20} />}
+            title="No groups found"
+            description="No groups match the current filters."
+          />
+        ) : (
+          <div className="cu-table-wrap cu-table-wrap--sticky">
+            <table className="cu-table">
+              <thead>
+                <tr>
+                  <th>Name</th>
+                  <th>Group ID</th>
+                  <th>Created By</th>
+                  <th>Status</th>
+                  <th>Members</th>
+                  <th>Created</th>
+                  <th style={{ textAlign: 'right' }}>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {items.map((group) => (
+                  <tr key={group.groupId}>
+                    <td style={{ fontWeight: 500 }}>{group.name}</td>
+                    <td>
+                      <ShortId value={group.groupId} label="Group ID" />
+                    </td>
+                    <td>{resolveCreatorName(group.createdByUserId)}</td>
+                    <td>
+                      <span className={statusBadgeClass(group.status)}>{group.status}</span>
+                    </td>
+                    <td className="cu-tabular">{group.memberCount}</td>
+                    <td style={{ fontSize: '0.84rem', whiteSpace: 'nowrap' }}>
+                      {formatDisplayDate(group.createdAt)}
+                    </td>
+                    <td style={{ textAlign: 'right' }}>
+                      <RowActionsMenu
+                        label={`Actions for ${group.name}`}
+                        items={[
+                          {
+                            label: 'View details',
+                            onClick: () => void openGroupDetails(group.groupId),
+                          },
+                        ]}
+                      />
+                    </td>
                   </tr>
-                </thead>
-                <tbody>
-                  {items.map((group) => (
-                    <tr key={group.groupId} style={{ borderBottom: '1px solid var(--border)' }}>
-                      <td style={{ padding: '0.7rem 0.5rem', fontWeight: 500 }}>{group.name}</td>
-                      <td style={{ padding: '0.7rem 0.5rem', fontSize: '0.8rem' }}>
-                        <code>{group.groupId}</code>
-                      </td>
-                      <td style={{ padding: '0.7rem 0.5rem', fontSize: '0.8rem' }}>
-                        <code>{group.createdByUserId}</code>
-                      </td>
-                      <td style={{ padding: '0.7rem 0.5rem' }}>
-                        <span className={statusBadgeClass(group.status)}>{group.status}</span>
-                      </td>
-                      <td style={{ padding: '0.7rem 0.5rem' }}>{group.memberCount}</td>
-                      <td style={{ padding: '0.7rem 0.5rem', fontSize: '0.85rem' }}>
-                        {formatTimestamp(group.createdAt)}
-                      </td>
-                      <td style={{ padding: '0.7rem 0.5rem', textAlign: 'right' }}>
-                        <button
-                          type="button"
-                          className="cu-btn cu-btn--sm"
-                          onClick={() => void openGroupDetails(group.groupId)}
-                        >
-                          View details
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
 
-          {data && data.totalElements > 0 ? (
-            <div
-              style={{
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-                marginTop: '1rem',
-                gap: '0.75rem',
-              }}
-            >
-              <span className="cu-muted" style={{ fontSize: '0.875rem' }}>
-                Page {data.page + 1} of {totalPages}
-              </span>
-              <div style={{ display: 'flex', gap: '0.5rem' }}>
-                <button
-                  type="button"
-                  className="cu-btn cu-btn--sm"
-                  disabled={!data.hasPrevious || loading}
-                  onClick={() => setPage((prev) => Math.max(prev - 1, 0))}
-                >
-                  Previous
-                </button>
-                <button
-                  type="button"
-                  className="cu-btn cu-btn--sm"
-                  disabled={!data.hasNext || loading}
-                  onClick={() => setPage((prev) => prev + 1)}
-                >
-                  Next
-                </button>
-              </div>
+        {data && data.totalElements > 0 ? (
+          <div className="cu-pagination">
+            <span className="cu-muted cu-tabular" style={{ fontSize: '0.84rem' }}>
+              Page {data.page + 1} of {totalPages}
+            </span>
+            <div className="cu-filter-actions">
+              <button
+                type="button"
+                className="cu-btn cu-btn--sm"
+                disabled={!data.hasPrevious || loading}
+                onClick={() => setPage((prev) => Math.max(prev - 1, 0))}
+              >
+                Previous
+              </button>
+              <button
+                type="button"
+                className="cu-btn cu-btn--sm"
+                disabled={!data.hasNext || loading}
+                onClick={() => setPage((prev) => prev + 1)}
+              >
+                Next
+              </button>
             </div>
-          ) : null}
-        </section>
+          </div>
+        ) : null}
+      </section>
 
-        {selectedGroupId ? (
-          <section className="cu-card" aria-labelledby="group-detail-heading">
+      {selectedGroupId ? (
+        <div
+          className="cu-modal-backdrop"
+          data-testid="group-details-backdrop"
+          onClick={(event) => {
+            if (event.target === event.currentTarget) {
+              closeDetails();
+            }
+          }}
+        >
+          <section
+            className="cu-card cu-modal-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="group-detail-heading"
+          >
             <div className="cu-panel-header">
               <div>
                 <h2 id="group-detail-heading" className="cu-panel-title">
@@ -343,6 +396,7 @@ export function AdminGroupsPage() {
                 <p className="cu-panel-subtitle">Read-only group metadata and membership.</p>
               </div>
               <button
+                ref={closeButtonRef}
                 type="button"
                 className="cu-btn cu-btn--ghost cu-btn--sm"
                 onClick={closeDetails}
@@ -352,63 +406,59 @@ export function AdminGroupsPage() {
             </div>
 
             {detailError ? (
-              <StatusNotice tone="danger" title="Unable to load group details" message={detailError} />
+              <StatusNotice
+                tone="danger"
+                title="Unable to load group details"
+                message={detailError}
+              />
             ) : null}
 
             {detailLoading ? (
-              <p className="cu-muted">Loading group details...</p>
+              <TableSkeleton rows={5} columns={2} />
             ) : selectedGroup ? (
               <div className="cu-stack">
-                <dl
-                  style={{
-                    display: 'grid',
-                    gridTemplateColumns: 'auto 1fr',
-                    gap: '0.5rem 1rem',
-                    margin: 0,
-                    fontSize: '0.875rem',
-                  }}
-                >
-                  <dt className="cu-muted">Name</dt>
-                  <dd style={{ margin: 0, fontWeight: 600 }}>{selectedGroup.name}</dd>
+                <dl className="cu-detail-list">
+                  <dt>Name</dt>
+                  <dd style={{ fontWeight: 600 }}>{selectedGroup.name}</dd>
 
-                  <dt className="cu-muted">Group ID</dt>
-                  <dd style={{ margin: 0, wordBreak: 'break-all' }}>
-                    <code>{selectedGroup.groupId}</code>
+                  <dt>Group ID</dt>
+                  <dd>
+                    <ShortId value={selectedGroup.groupId} label="Group ID" />
                   </dd>
 
-                  <dt className="cu-muted">Description</dt>
-                  <dd style={{ margin: 0 }}>{selectedGroup.description || '—'}</dd>
+                  <dt>Description</dt>
+                  <dd>{selectedGroup.description || '—'}</dd>
 
-                  <dt className="cu-muted">Status</dt>
-                  <dd style={{ margin: 0 }}>
+                  <dt>Status</dt>
+                  <dd>
                     <span className={statusBadgeClass(selectedGroup.status)}>
                       {selectedGroup.status}
                     </span>
                   </dd>
 
-                  <dt className="cu-muted">Creator ID</dt>
-                  <dd style={{ margin: 0, wordBreak: 'break-all' }}>
-                    <code>{selectedGroup.createdByUserId}</code>
+                  <dt>Created By</dt>
+                  <dd style={{ fontWeight: 500 }}>
+                    {resolveCreatorName(selectedGroup.createdByUserId)}
                   </dd>
 
-                  <dt className="cu-muted">Created</dt>
-                  <dd style={{ margin: 0 }}>{formatTimestamp(selectedGroup.createdAt)}</dd>
+                  <dt>Created</dt>
+                  <dd className="cu-tabular">{formatDisplayDate(selectedGroup.createdAt)}</dd>
 
-                  <dt className="cu-muted">Updated</dt>
-                  <dd style={{ margin: 0 }}>{formatTimestamp(selectedGroup.updatedAt)}</dd>
+                  <dt>Updated</dt>
+                  <dd className="cu-tabular">{formatDisplayDate(selectedGroup.updatedAt)}</dd>
 
                   {selectedGroup.archivedAt ? (
                     <>
-                      <dt className="cu-muted">Archived</dt>
-                      <dd style={{ margin: 0 }}>{formatTimestamp(selectedGroup.archivedAt)}</dd>
+                      <dt>Archived</dt>
+                      <dd className="cu-tabular">{formatDisplayDate(selectedGroup.archivedAt)}</dd>
                     </>
                   ) : null}
                 </dl>
 
-                <hr style={{ border: 0, borderTop: '1px solid var(--border)', margin: '0.25rem 0' }} />
+                <hr className="cu-divider" />
 
                 <div>
-                  <h3 className="cu-panel-title" style={{ fontSize: '0.95rem', marginBottom: '0.5rem' }}>
+                  <h3 className="cu-panel-title" style={{ fontSize: '0.9rem', marginBottom: '0.5rem' }}>
                     Members ({selectedGroup.members.length})
                   </h3>
                   {selectedGroup.members.length === 0 ? (
@@ -419,10 +469,10 @@ export function AdminGroupsPage() {
                         <li key={member.userId} className="cu-service-row">
                           <div className="cu-service-meta">
                             <div className="cu-service-name">
-                              <code>{member.userId}</code>
+                              {resolveCreatorName(member.userId)}
                             </div>
-                            <p className="cu-service-detail">
-                              Joined {formatTimestamp(member.memberSince)}
+                            <p className="cu-service-detail cu-tabular">
+                              Joined {formatDisplayDate(member.memberSince)}
                             </p>
                           </div>
                           <span
@@ -442,8 +492,8 @@ export function AdminGroupsPage() {
               </div>
             ) : null}
           </section>
-        ) : null}
-      </div>
+        </div>
+      ) : null}
     </div>
   );
 }

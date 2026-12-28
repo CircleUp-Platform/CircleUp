@@ -3,6 +3,7 @@ import { StatusNotice } from '../../../shared/components/StatusNotice';
 import type {
   CreateEventRequest,
   EventResponse,
+  GroupSummaryOption,
   UpdateEventRequest,
 } from '../types/event';
 import { formatIsoToLocalDateTimeInput } from '../utils/datetime';
@@ -17,6 +18,10 @@ interface EventFormModalProps {
   mode: 'create' | 'edit';
   initialGroupId: string;
   initialEvent: EventResponse | null;
+  availableGroups?: readonly GroupSummaryOption[];
+  isLoadingGroups?: boolean;
+  groupsUnavailable?: boolean;
+  selectedGroupName?: string;
   isLoadingInitial: boolean;
   loadError: string | null;
   submitError: string | null;
@@ -65,6 +70,10 @@ interface EventFormBodyProps {
   initialEventId?: string;
   isCancelledEvent: boolean;
   hasFixedGroupId: boolean;
+  availableGroups: readonly GroupSummaryOption[];
+  isLoadingGroups: boolean;
+  groupsUnavailable: boolean;
+  selectedGroupName?: string;
   submitError: string | null;
   isSubmitting: boolean;
   onClose: () => void;
@@ -78,6 +87,10 @@ function EventFormBody({
   initialEventId,
   isCancelledEvent,
   hasFixedGroupId,
+  availableGroups,
+  isLoadingGroups,
+  groupsUnavailable,
+  selectedGroupName,
   submitError,
   isSubmitting,
   onClose,
@@ -142,18 +155,74 @@ function EventFormBody({
       <div className="cu-events-form-grid">
         <div className="cu-events-field cu-events-form-full">
           <label className="cu-events-label" htmlFor="event-group-id">
-            Group ID (UUID)
+            Group
             {mode === 'create' && <span className="cu-events-required">*</span>}
           </label>
-          <input
-            id="event-group-id"
-            type="text"
-            className={`cu-events-input cu-mono${errors.groupId ? ' cu-events-input--error' : ''}`}
-            value={values.groupId}
-            disabled={mode === 'edit' || hasFixedGroupId || isSubmitting}
-            onChange={(e) => handleFieldChange('groupId', e.target.value)}
-            placeholder="e.g. 11111111-1111-4111-8111-111111111111"
-          />
+          {mode === 'edit' ? (
+            <input
+              id="event-group-id"
+              type="text"
+              className="cu-events-input"
+              value={
+                selectedGroupName ||
+                availableGroups.find((g) => g.groupId === values.groupId)?.name ||
+                'Selected group'
+              }
+              disabled
+              readOnly
+            />
+          ) : isLoadingGroups ? (
+            <select
+              id="event-group-id"
+              className="cu-events-select"
+              value=""
+              disabled
+            >
+              <option value="">Loading your groups...</option>
+            </select>
+          ) : groupsUnavailable ? (
+            <>
+              <select
+                id="event-group-id"
+                className="cu-events-select cu-events-input--error"
+                value=""
+                disabled
+              >
+                <option value="">Groups are temporarily unavailable</option>
+              </select>
+              <p className="cu-events-error-text" role="alert">
+                Unable to load your groups right now. Please try again later.
+              </p>
+            </>
+          ) : availableGroups.length === 0 && !hasFixedGroupId ? (
+            <StatusNotice
+              title="No Eligible Groups"
+              message="You don't belong to any groups yet. Create or join a group before creating an event."
+              tone="warning"
+            />
+          ) : (
+            <select
+              id="event-group-id"
+              className={`cu-events-select${errors.groupId ? ' cu-events-input--error' : ''}`}
+              value={values.groupId}
+              disabled={hasFixedGroupId || isSubmitting}
+              onChange={(e) => handleFieldChange('groupId', e.target.value)}
+            >
+              <option value="">Select a group...</option>
+              {hasFixedGroupId &&
+              values.groupId &&
+              !availableGroups.some((g) => g.groupId === values.groupId) ? (
+                <option value={values.groupId}>
+                  {selectedGroupName || 'Selected group'}
+                </option>
+              ) : null}
+              {availableGroups.map((group) => (
+                <option key={group.groupId} value={group.groupId}>
+                  {group.name}
+                </option>
+              ))}
+            </select>
+          )}
           {errors.groupId && (
             <p className="cu-events-error-text" role="alert">
               {errors.groupId}
@@ -224,16 +293,20 @@ function EventFormBody({
 
         <div className="cu-events-field">
           <label className="cu-events-label" htmlFor="event-rsvp-deadline">
-            RSVP Deadline
+            RSVP Response Deadline
           </label>
           <input
             id="event-rsvp-deadline"
             type="datetime-local"
             className={`cu-events-input${errors.rsvpDeadline ? ' cu-events-input--error' : ''}`}
             value={values.rsvpDeadline}
+            aria-describedby="event-rsvp-deadline-hint"
             disabled={isCancelledEvent || isSubmitting}
             onChange={(e) => handleFieldChange('rsvpDeadline', e.target.value)}
           />
+          <p id="event-rsvp-deadline-hint" className="cu-events-hint">
+            Members must confirm whether they will attend before this date and time.
+          </p>
           {errors.rsvpDeadline && (
             <p className="cu-events-error-text" role="alert">
               {errors.rsvpDeadline}
@@ -312,7 +385,12 @@ function EventFormBody({
           <button
             type="submit"
             className="cu-btn cu-btn--primary"
-            disabled={isSubmitting}
+            disabled={
+              isSubmitting ||
+              (mode === 'create' &&
+                !hasFixedGroupId &&
+                (isLoadingGroups || groupsUnavailable || availableGroups.length === 0))
+            }
           >
             {isSubmitting
               ? mode === 'edit'
@@ -333,6 +411,10 @@ export function EventFormModal({
   mode,
   initialGroupId,
   initialEvent,
+  availableGroups = [],
+  isLoadingGroups = false,
+  groupsUnavailable = false,
+  selectedGroupName,
   isLoadingInitial,
   loadError,
   submitError,
@@ -393,6 +475,10 @@ export function EventFormModal({
             initialEventId={initialEvent?.id}
             isCancelledEvent={initialEvent?.status === 'CANCELLED'}
             hasFixedGroupId={Boolean(initialGroupId)}
+            availableGroups={availableGroups}
+            isLoadingGroups={isLoadingGroups}
+            groupsUnavailable={groupsUnavailable}
+            selectedGroupName={selectedGroupName}
             submitError={submitError}
             isSubmitting={isSubmitting}
             onClose={onClose}

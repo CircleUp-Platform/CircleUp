@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { AxiosError, AxiosHeaders } from 'axios';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -14,6 +14,9 @@ vi.mock('../api/adminMediaApi', () => ({
     listMedia: vi.fn(),
     getMedia: vi.fn(),
     getSummary: vi.fn(),
+    lookupUserNames: vi.fn(),
+    searchUsersByNameOrEmail: vi.fn(),
+    lookupGroupsByName: vi.fn(),
   },
 }));
 
@@ -82,6 +85,17 @@ describe('AdminMediaPage', () => {
       videoCount: 2,
       totalStorageBytes: 5120,
     });
+    vi.mocked(adminMediaApi.lookupUserNames).mockResolvedValue({
+      'usr-1111': 'Alice Sharma',
+    });
+    vi.mocked(adminMediaApi.searchUsersByNameOrEmail).mockResolvedValue({
+      ids: ['usr-1111'],
+      names: { 'usr-1111': 'Alice Sharma' },
+    });
+    vi.mocked(adminMediaApi.lookupGroupsByName).mockResolvedValue({
+      ids: ['grp-1111'],
+      names: { 'grp-1111': 'CircleUp Team' },
+    });
   });
 
   it('loads summary, paginated list, and details without exposing forbidden storage fields', async () => {
@@ -98,18 +112,34 @@ describe('AdminMediaPage', () => {
     expect(screen.getByText('5.0 KB')).toBeInTheDocument();
     expect(screen.getByText('Page 1 of 2')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'View details' }));
-    expect(await screen.findByText('Sunset view')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for ooty-sunset.png' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'View details' }));
+    const modal = await screen.findByRole('dialog', { name: 'Media Details' });
+    expect(modal).toHaveAttribute('aria-modal', 'true');
+    expect(await within(modal).findByText('Sunset view')).toBeInTheDocument();
+    expect(within(modal).getByText('CircleUp Team')).toBeInTheDocument();
+    expect(within(modal).getByText('Alice Sharma')).toBeInTheDocument();
+    expect(within(modal).getByText('grp-1111')).toBeInTheDocument();
     expect(screen.queryByText(/storageBucket/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/storageKey/i)).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /delete/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /download/i })).not.toBeInTheDocument();
+    // Table remains rendered in background
+    expect(screen.getByRole('table')).toBeInTheDocument();
+
+    // Clicking inside modal does not close it
+    fireEvent.click(modal);
+    expect(screen.getByRole('dialog', { name: 'Media Details' })).toBeInTheDocument();
+
+    // Close via Close button
+    fireEvent.click(within(modal).getByRole('button', { name: 'Close' }));
+    expect(screen.queryByRole('dialog', { name: 'Media Details' })).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Next' }));
     expect(await screen.findByText('trip-clip.mp4')).toBeInTheDocument();
   });
 
-  it('supports search, filters, date ranges, and sorting', async () => {
+  it('supports search, group name, uploader name/email, filters, date ranges, and sorting', async () => {
     vi.mocked(adminMediaApi.listMedia).mockResolvedValue({
       ...PAGE_ZERO,
       totalElements: 1,
@@ -121,13 +151,15 @@ describe('AdminMediaPage', () => {
     expect(await screen.findByText('ooty-sunset.png')).toBeInTheDocument();
 
     fireEvent.change(screen.getByLabelText('Filename / caption'), { target: { value: 'sunset' } });
-    fireEvent.change(screen.getByLabelText('Group ID'), { target: { value: 'grp-1111' } });
-    fireEvent.change(screen.getByLabelText('Uploaded by'), { target: { value: 'usr-1111' } });
+    fireEvent.change(screen.getByLabelText('Group Name'), { target: { value: 'CircleUp' } });
+    fireEvent.change(screen.getByLabelText('Uploaded by (name or email)'), { target: { value: 'alice' } });
     fireEvent.change(screen.getByLabelText('From date'), { target: { value: '2026-12-01' } });
     fireEvent.change(screen.getByLabelText('To date'), { target: { value: '2026-12-31' } });
     fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
 
     await waitFor(() => {
+      expect(adminMediaApi.lookupGroupsByName).toHaveBeenCalledWith('CircleUp');
+      expect(adminMediaApi.searchUsersByNameOrEmail).toHaveBeenCalledWith('alice');
       expect(adminMediaApi.listMedia).toHaveBeenLastCalledWith(
         expect.objectContaining({
           search: 'sunset',
@@ -149,6 +181,39 @@ describe('AdminMediaPage', () => {
         expect.objectContaining({ mediaType: 'VIDEO', uploadStatus: 'FAILED', sort: 'asc' }),
       );
     });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Reset' }));
+    expect(screen.getByLabelText('Group Name')).toHaveValue('');
+    expect(screen.getByLabelText('Uploaded by (name or email)')).toHaveValue('');
+  });
+
+  it('closes modal via backdrop and Escape and falls back when names are unavailable', async () => {
+    vi.mocked(adminMediaApi.lookupUserNames).mockResolvedValue({});
+    vi.mocked(adminMediaApi.lookupGroupsByName).mockResolvedValue({ ids: [], names: {} });
+    vi.mocked(adminMediaApi.listMedia).mockResolvedValueOnce({
+      ...PAGE_ZERO,
+      totalElements: 1,
+      totalPages: 1,
+      hasNext: false,
+    });
+    vi.mocked(adminMediaApi.getMedia).mockResolvedValue(MEDIA_ONE);
+
+    render(<AdminMediaPage />);
+    expect(await screen.findByText('ooty-sunset.png')).toBeInTheDocument();
+    expect(screen.getByText('Group unavailable')).toBeInTheDocument();
+    expect(screen.getByText('Unknown user')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for ooty-sunset.png' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'View details' }));
+    expect(await screen.findByRole('dialog', { name: 'Media Details' })).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('media-details-backdrop'));
+    expect(screen.queryByRole('dialog', { name: 'Media Details' })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for ooty-sunset.png' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'View details' }));
+    expect(await screen.findByRole('dialog', { name: 'Media Details' })).toBeInTheDocument();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.queryByRole('dialog', { name: 'Media Details' })).not.toBeInTheDocument();
   });
 
   it('handles empty, 400, 401, 403, and 404 states cleanly', async () => {
@@ -191,7 +256,8 @@ describe('AdminMediaPage', () => {
     vi.mocked(adminMediaApi.getMedia).mockRejectedValueOnce(axiosStatus(404));
     render(<AdminMediaPage />);
     expect(await screen.findByText('ooty-sunset.png')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'View details' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for ooty-sunset.png' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'View details' }));
     expect(await screen.findByText('The requested media item was not found.')).toBeInTheDocument();
   });
 

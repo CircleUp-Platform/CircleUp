@@ -7,6 +7,10 @@ import java.util.UUID;
  */
 public record MediaCleanupCandidate(
 		UUID id,
-		String storageKey
+		String storageKey,
+		String thumbnailKey
 ) {
+	public MediaCleanupCandidate(UUID id, String storageKey) {
+		this(id, storageKey, null);
+	}
 }

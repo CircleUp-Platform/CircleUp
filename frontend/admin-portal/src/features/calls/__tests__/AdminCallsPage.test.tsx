@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { AxiosError, AxiosHeaders } from 'axios';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -18,6 +18,8 @@ vi.mock('../api/adminCallsApi', () => ({
     listCalls: vi.fn(),
     getCall: vi.fn(),
     getSummary: vi.fn(),
+    lookupUserNames: vi.fn(),
+    lookupGroupsByName: vi.fn(),
   },
 }));
 
@@ -91,6 +93,14 @@ describe('AdminCallsPage', () => {
       audioCalls: 6,
       videoCalls: 8,
     });
+    vi.mocked(adminCallsApi.lookupUserNames).mockResolvedValue({
+      'usr-1111': 'Alice Sharma',
+      'usr-2222': 'Rohan Verma',
+    });
+    vi.mocked(adminCallsApi.lookupGroupsByName).mockResolvedValue({
+      ids: ['grp-1111'],
+      names: { 'grp-1111': 'CircleUp Team' },
+    });
   });
 
   it('loads summary, paginated list, and aggregate detail without forbidden fields or actions', async () => {
@@ -106,20 +116,43 @@ describe('AdminCallsPage', () => {
     expect(screen.getByText('2')).toBeInTheDocument();
     expect(screen.getByText('Page 1 of 2')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'View details' }));
-    expect(await screen.findByText('Participant Summary')).toBeInTheDocument();
-    expect(screen.getByText('3')).toBeInTheDocument();
-    expect(screen.getByText('5')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for call call-1111' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'View details' }));
+    const modal = await screen.findByRole('dialog', { name: 'Call Details' });
+    expect(modal).toHaveAttribute('aria-modal', 'true');
+    expect(await within(modal).findByText('Participant Summary')).toBeInTheDocument();
+    expect(within(modal).getByText('CircleUp Team')).toBeInTheDocument();
+    expect(within(modal).getByText('Alice Sharma')).toBeInTheDocument();
+    expect(within(modal).queryByText('Group ID')).not.toBeInTheDocument();
+    expect(within(modal).queryByText('grp-1111')).not.toBeInTheDocument();
+    expect(within(modal).getByText('Joined')).toBeInTheDocument();
+    expect(within(modal).getByText('Left')).toBeInTheDocument();
+    expect(within(modal).getByText('Total')).toBeInTheDocument();
+    expect(within(modal).getByText('3')).toBeInTheDocument();
+    expect(within(modal).getByText('2')).toBeInTheDocument();
+    expect(within(modal).getByText('5')).toBeInTheDocument();
+    expect(within(modal).queryByText('Active')).not.toBeInTheDocument();
+    expect(within(modal).queryByText('Peak')).not.toBeInTheDocument();
     expect(screen.queryByText(/roomName/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/livekitToken/i)).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /join/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /end call/i })).not.toBeInTheDocument();
+    // Table remains rendered in background
+    expect(screen.getByRole('table')).toBeInTheDocument();
+
+    // Clicking inside modal does not close it
+    fireEvent.click(modal);
+    expect(screen.getByRole('dialog', { name: 'Call Details' })).toBeInTheDocument();
+
+    // Close via Close button
+    fireEvent.click(within(modal).getByRole('button', { name: 'Close' }));
+    expect(screen.queryByRole('dialog', { name: 'Call Details' })).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Next' }));
     expect(await screen.findByText('call-2222')).toBeInTheDocument();
   });
 
-  it('supports filters, date ranges, and sorting', async () => {
+  it('supports group name search, filters, date ranges, and sorting', async () => {
     vi.mocked(adminCallsApi.listCalls).mockResolvedValue({
       ...PAGE_ZERO,
       totalElements: 1,
@@ -130,12 +163,13 @@ describe('AdminCallsPage', () => {
     render(<AdminCallsPage />);
     expect(await screen.findByText('call-1111')).toBeInTheDocument();
 
-    fireEvent.change(screen.getByLabelText('Group ID'), { target: { value: 'grp-1111' } });
+    fireEvent.change(screen.getByLabelText('Group Name'), { target: { value: 'CircleUp' } });
     fireEvent.change(screen.getByLabelText('From date'), { target: { value: '2026-12-01' } });
     fireEvent.change(screen.getByLabelText('To date'), { target: { value: '2026-12-31' } });
     fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
 
     await waitFor(() => {
+      expect(adminCallsApi.lookupGroupsByName).toHaveBeenCalledWith('CircleUp');
       expect(adminCallsApi.listCalls).toHaveBeenLastCalledWith(
         expect.objectContaining({
           groupId: 'grp-1111',
@@ -155,6 +189,42 @@ describe('AdminCallsPage', () => {
         expect.objectContaining({ callType: 'AUDIO', status: 'ENDED', sort: 'asc' }),
       );
     });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Reset' }));
+    expect(screen.getByLabelText('Group Name')).toHaveValue('');
+  });
+
+  it('closes modal via backdrop and Escape and displays Ended By name with fallbacks', async () => {
+    vi.mocked(adminCallsApi.lookupUserNames).mockResolvedValue({});
+    vi.mocked(adminCallsApi.lookupGroupsByName).mockResolvedValue({ ids: [], names: {} });
+    vi.mocked(adminCallsApi.listCalls).mockResolvedValueOnce({
+      ...PAGE_ZERO,
+      totalElements: 1,
+      totalPages: 1,
+      hasNext: false,
+    });
+    vi.mocked(adminCallsApi.getCall).mockResolvedValue({
+      ...CALL_DETAIL,
+      status: 'ENDED',
+      endedByUserId: 'usr-2222',
+    });
+
+    render(<AdminCallsPage />);
+    expect(await screen.findByText('call-1111')).toBeInTheDocument();
+    expect(screen.getByText('Group unavailable')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for call call-1111' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'View details' }));
+    const modal = await screen.findByRole('dialog', { name: 'Call Details' });
+    expect(within(modal).getAllByText('Unknown user').length).toBe(2);
+    fireEvent.click(screen.getByTestId('call-details-backdrop'));
+    expect(screen.queryByRole('dialog', { name: 'Call Details' })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for call call-1111' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'View details' }));
+    expect(await screen.findByRole('dialog', { name: 'Call Details' })).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByRole('dialog', { name: 'Call Details' })).not.toBeInTheDocument();
   });
 
   it('handles empty, 400, 401, 403, and 404 states cleanly', async () => {
@@ -197,7 +267,8 @@ describe('AdminCallsPage', () => {
     vi.mocked(adminCallsApi.getCall).mockRejectedValueOnce(axiosStatus(404));
     render(<AdminCallsPage />);
     expect(await screen.findByText('call-1111')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'View details' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for call call-1111' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'View details' }));
     expect(await screen.findByText('The requested call session was not found.')).toBeInTheDocument();
   });
 

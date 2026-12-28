@@ -37,6 +37,9 @@ public class NotificationPreference {
 	@Column(name = "security_events_enabled", nullable = false)
 	private boolean securityEventsEnabled = true;
 
+	@Column(name = "location_events_enabled", nullable = false)
+	private boolean locationEventsEnabled = true;
+
 	@Column(name = "updated_at", nullable = false)
 	private Instant updatedAt;
 
@@ -52,6 +55,7 @@ public class NotificationPreference {
 		this.reportEventsEnabled = true;
 		this.eventEventsEnabled = true;
 		this.securityEventsEnabled = true;
+		this.locationEventsEnabled = true;
 		this.updatedAt = updatedAt;
 	}
 
@@ -66,6 +70,7 @@ public class NotificationPreference {
 			case REPORT -> reportEventsEnabled;
 			case EVENT -> eventEventsEnabled;
 			case SECURITY -> securityEventsEnabled;
+			case LOCATION -> locationEventsEnabled;
 		};
 	}
 
@@ -85,6 +90,7 @@ public class NotificationPreference {
 				reportEventsEnabled,
 				this.eventEventsEnabled,
 				this.securityEventsEnabled,
+				this.locationEventsEnabled,
 				now
 		);
 	}
@@ -99,6 +105,30 @@ public class NotificationPreference {
 			boolean securityEventsEnabled,
 			Instant now
 	) {
+		update(
+				inAppEnabled,
+				groupEventsEnabled,
+				expenseEventsEnabled,
+				callEventsEnabled,
+				reportEventsEnabled,
+				eventEventsEnabled,
+				securityEventsEnabled,
+				this.locationEventsEnabled,
+				now
+		);
+	}
+
+	public void update(
+			boolean inAppEnabled,
+			boolean groupEventsEnabled,
+			boolean expenseEventsEnabled,
+			boolean callEventsEnabled,
+			boolean reportEventsEnabled,
+			boolean eventEventsEnabled,
+			boolean securityEventsEnabled,
+			boolean locationEventsEnabled,
+			Instant now
+	) {
 		this.inAppEnabled = inAppEnabled;
 		this.groupEventsEnabled = groupEventsEnabled;
 		this.expenseEventsEnabled = expenseEventsEnabled;
@@ -106,6 +136,7 @@ public class NotificationPreference {
 		this.reportEventsEnabled = reportEventsEnabled;
 		this.eventEventsEnabled = eventEventsEnabled;
 		this.securityEventsEnabled = securityEventsEnabled;
+		this.locationEventsEnabled = locationEventsEnabled;
 		this.updatedAt = now;
 	}
 
@@ -139,6 +170,10 @@ public class NotificationPreference {
 
 	public boolean isSecurityEventsEnabled() {
 		return securityEventsEnabled;
+	}
+
+	public boolean isLocationEventsEnabled() {
+		return locationEventsEnabled;
 	}
 
 	public Instant getUpdatedAt() {

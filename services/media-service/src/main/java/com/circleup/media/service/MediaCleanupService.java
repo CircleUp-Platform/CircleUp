@@ -101,6 +101,9 @@ public class MediaCleanupService {
 			for (MediaCleanupCandidate candidate : candidates) {
 				try {
 					mediaStorageClient.deleteObject(candidate.storageKey());
+					if (candidate.thumbnailKey() != null && !candidate.thumbnailKey().isBlank()) {
+						mediaStorageClient.deleteObject(candidate.thumbnailKey());
+					}
 					int deleted = mediaRepository.deleteFailedByMediaId(candidate.id());
 					if (deleted > 0) {
 						deletedCount += deleted;

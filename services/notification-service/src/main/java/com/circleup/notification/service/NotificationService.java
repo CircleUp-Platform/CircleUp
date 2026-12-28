@@ -137,6 +137,7 @@ public class NotificationService {
 				Boolean.TRUE.equals(request.reportEventsEnabled()),
 				request.eventEventsEnabled() != null ? request.eventEventsEnabled() : pref.isEventEventsEnabled(),
 				request.securityEventsEnabled() != null ? request.securityEventsEnabled() : pref.isSecurityEventsEnabled(),
+				request.locationEventsEnabled() != null ? request.locationEventsEnabled() : pref.isLocationEventsEnabled(),
 				now
 		);
 		return NotificationPreferenceResponse.from(preferenceRepository.save(pref));

@@ -160,8 +160,9 @@ describe('AdminUsersPage', () => {
     render(<AdminUsersPage />);
     expect(await screen.findByText('alice@circleup.test')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'View details' }));
-    expect(await screen.findByText(USER_ONE.id)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for alice@circleup.test' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'View details' }));
+    expect(await screen.findByText('11111111…1111')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Disable user' }));
     const dialog = screen.getByRole('alertdialog');
@@ -191,7 +192,8 @@ describe('AdminUsersPage', () => {
     render(<AdminUsersPage />);
     expect(await screen.findByText('alice@circleup.test')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'View details' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for alice@circleup.test' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'View details' }));
     expect(await screen.findByLabelText('Platform Role')).toBeInTheDocument();
 
     fireEvent.change(screen.getByLabelText('Platform Role'), {
@@ -201,12 +203,12 @@ describe('AdminUsersPage', () => {
 
     const dialog = screen.getByRole('alertdialog');
     expect(
-      within(dialog).getByText(/from ROLE_USER to ROLE_ADMIN/i),
+      within(dialog).getByText(/from User to Admin/i),
     ).toBeInTheDocument();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm' }));
 
     expect(
-      await screen.findByText('Role for alice@circleup.test updated to ROLE_ADMIN.'),
+      await screen.findByText('Role for alice@circleup.test updated to Admin.'),
     ).toBeInTheDocument();
     expect(adminUsersApi.updateRole).toHaveBeenCalledWith(USER_ONE.id, 'ROLE_ADMIN');
   });
@@ -227,7 +229,8 @@ describe('AdminUsersPage', () => {
     render(<AdminUsersPage />);
     expect(await screen.findByText('admin@circleup.test')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'View details' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for admin@circleup.test' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'View details' }));
     expect(await screen.findByRole('button', { name: 'Disable user' })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Disable user' }));
@@ -245,5 +248,50 @@ describe('AdminUsersPage', () => {
     expect(
       await screen.findByText(/Administrator privileges are required to manage users/i),
     ).toBeInTheDocument();
+  });
+
+  it('opens user details in a centered accessible modal and closes via button, backdrop, and Escape', async () => {
+    vi.mocked(adminUsersApi.listUsers).mockResolvedValueOnce({
+      ...PAGE_ZERO,
+      items: [USER_ONE],
+      totalElements: 1,
+      totalPages: 1,
+      hasNext: false,
+    });
+    vi.mocked(adminUsersApi.getUser).mockResolvedValue(USER_ONE);
+
+    render(<AdminUsersPage />);
+    expect(await screen.findByText('alice@circleup.test')).toBeInTheDocument();
+
+    // Open modal
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for alice@circleup.test' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'View details' }));
+    const modal = await screen.findByRole('dialog', { name: 'User Details' });
+    expect(modal).toHaveAttribute('aria-modal', 'true');
+    expect(within(modal).getByText('11111111…1111')).toBeInTheDocument();
+    // Table remains rendered in background
+    expect(screen.getByRole('table')).toBeInTheDocument();
+
+    // Clicking inside modal does not close it
+    fireEvent.click(modal);
+    expect(screen.getByRole('dialog', { name: 'User Details' })).toBeInTheDocument();
+
+    // Clicking Close button closes it
+    fireEvent.click(within(modal).getByRole('button', { name: 'Close' }));
+    expect(screen.queryByRole('dialog', { name: 'User Details' })).not.toBeInTheDocument();
+
+    // Reopen and close via backdrop click
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for alice@circleup.test' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'View details' }));
+    expect(await screen.findByRole('dialog', { name: 'User Details' })).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('user-details-backdrop'));
+    expect(screen.queryByRole('dialog', { name: 'User Details' })).not.toBeInTheDocument();
+
+    // Reopen and close via Escape key
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for alice@circleup.test' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'View details' }));
+    expect(await screen.findByRole('dialog', { name: 'User Details' })).toBeInTheDocument();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.queryByRole('dialog', { name: 'User Details' })).not.toBeInTheDocument();
   });
 });

@@ -30,6 +30,8 @@ enum NotificationType {
   EVENT_CANCELLED = 14;
   AUTH_PASSWORD_CHANGED = 15;
   AUTH_ROLE_CHANGED = 16;
+  LOCATION_SHARING_STARTED = 17;
+  LOCATION_SHARING_STOPPED = 18;
 }
 
 enum NotificationReferenceType {
@@ -42,6 +44,7 @@ enum NotificationReferenceType {
   REPORT = 6;
   EVENT = 7;
   AUTH = 8;
+  LOCATION = 9;
 }
 
 enum CreateNotificationOutcome {

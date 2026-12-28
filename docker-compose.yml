@@ -309,7 +309,7 @@ services:
       GRPC_SERVER_ENABLED: ${GRPC_SERVER_ENABLED:-false}
       GRPC_SERVER_PORT: ${GRPC_SERVER_PORT:-9093}
       GRPC_TLS_ENABLED: ${GRPC_TLS_ENABLED:-true}
-      GRPC_ALLOWED_CLIENTS: ${GRPC_ALLOWED_CLIENTS:-circleup-expense,circleup-media,circleup-call}
+      GRPC_ALLOWED_CLIENTS: ${GRPC_ALLOWED_CLIENTS:-circleup-expense,circleup-media,circleup-call,circleup-location}
       GRPC_SERVER_CERT_CHAIN_PATH: ${GRPC_SERVER_CERT_CHAIN_PATH:-/run/secrets/grpc/group-server.crt}
       GRPC_SERVER_PRIVATE_KEY_PATH: ${GRPC_SERVER_PRIVATE_KEY_PATH:-/run/secrets/grpc/group-server.key}
       GRPC_TRUST_CERT_PATH: ${GRPC_TRUST_CERT_PATH:-/run/secrets/grpc/ca.crt}
@@ -680,7 +680,7 @@ services:
       NOTIFICATION_GRPC_SERVER_CERT_CHAIN_PATH: ${NOTIFICATION_GRPC_SERVER_CERT_CHAIN_PATH:-/run/secrets/grpc/notification-server.crt}
       NOTIFICATION_GRPC_SERVER_PRIVATE_KEY_PATH: ${NOTIFICATION_GRPC_SERVER_PRIVATE_KEY_PATH:-/run/secrets/grpc/notification-server.key}
       NOTIFICATION_GRPC_TRUST_CERT_PATH: ${NOTIFICATION_GRPC_TRUST_CERT_PATH:-/run/secrets/grpc/ca.crt}
-      NOTIFICATION_GRPC_ALLOWED_CLIENTS: ${NOTIFICATION_GRPC_ALLOWED_CLIENTS:-circleup-group,circleup-expense,circleup-call,circleup-report,circleup-event,circleup-auth}
+      NOTIFICATION_GRPC_ALLOWED_CLIENTS: ${NOTIFICATION_GRPC_ALLOWED_CLIENTS:-circleup-group,circleup-expense,circleup-call,circleup-report,circleup-event,circleup-auth,circleup-location}
     volumes:
       - ${GRPC_CERTS_DIR:-./infrastructure/certs/generated}/ca.crt:/run/secrets/grpc/ca.crt:ro
       - ${GRPC_CERTS_DIR:-./infrastructure/certs/generated}/notification-server.crt:/run/secrets/grpc/notification-server.crt:ro
@@ -806,9 +806,14 @@ services:
       GROUP_SERVICE_GRPC_TARGET: ${GROUP_SERVICE_GRPC_TARGET:-circleup-group:9093}
       GROUP_SERVICE_GRPC_DEADLINE: ${GROUP_SERVICE_GRPC_DEADLINE:-3s}
       GRPC_TLS_ENABLED: ${GRPC_TLS_ENABLED:-true}
-      GRPC_CLIENT_CERT_CHAIN_PATH: ${GRPC_CLIENT_CERT_CHAIN_PATH:-/run/secrets/grpc/media-client.crt}
-      GRPC_CLIENT_PRIVATE_KEY_PATH: ${GRPC_CLIENT_PRIVATE_KEY_PATH:-/run/secrets/grpc/media-client.key}
+      GRPC_CLIENT_CERT_CHAIN_PATH: ${LOCATION_GRPC_CLIENT_CERT_CHAIN_PATH:-/run/secrets/grpc/location-client.crt}
+      GRPC_CLIENT_PRIVATE_KEY_PATH: ${LOCATION_GRPC_CLIENT_PRIVATE_KEY_PATH:-/run/secrets/grpc/location-client.key}
       GRPC_TRUST_CERT_PATH: ${GRPC_TRUST_CERT_PATH:-/run/secrets/grpc/ca.crt}
+      # Notification Service gRPC + mTLS producer (post-commit, fail-open)
+      NOTIFICATION_GRPC_ENABLED: ${NOTIFICATION_GRPC_ENABLED:-false}
+      NOTIFICATION_GRPC_TARGET: ${NOTIFICATION_GRPC_TARGET:-circleup-notification:9092}
+      NOTIFICATION_GRPC_DEADLINE: ${NOTIFICATION_GRPC_DEADLINE:-1500ms}
+      NOTIFICATION_GRPC_TLS_ENABLED: ${NOTIFICATION_GRPC_TLS_ENABLED:-true}
       # Location sharing session limits & WebSocket origin allowlist (wildcard '*' is rejected at startup)
       LOCATION_WS_ALLOWED_ORIGINS: ${LOCATION_WS_ALLOWED_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173}
       LOCATION_DEFAULT_DURATION: ${LOCATION_DEFAULT_DURATION:-60m}
@@ -820,8 +825,13 @@ services:
       LOCATION_CLEANUP_ENABLED: ${LOCATION_CLEANUP_ENABLED:-true}
       LOCATION_CLEANUP_INTERVAL: ${LOCATION_CLEANUP_INTERVAL:-1m}
       LOCATION_CLEANUP_BATCH_SIZE: ${LOCATION_CLEANUP_BATCH_SIZE:-100}
+    volumes:
+      - ${GRPC_CERTS_DIR:-./infrastructure/certs/generated}/ca.crt:/run/secrets/grpc/ca.crt:ro
+      - ${GRPC_CERTS_DIR:-./infrastructure/certs/generated}/location-client.crt:/run/secrets/grpc/location-client.crt:ro
+      - ${GRPC_CERTS_DIR:-./infrastructure/certs/generated}/location-client.key:/run/secrets/grpc/location-client.key:ro
     networks:
       - circleup-net
+      - circleup-grpc-net
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://localhost:8088/actuator/health | grep -q UP"]
       interval: 30s

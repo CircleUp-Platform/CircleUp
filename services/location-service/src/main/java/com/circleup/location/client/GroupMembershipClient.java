@@ -1,5 +1,6 @@
 package com.circleup.location.client;
 
+import java.util.List;
 import java.util.UUID;
 
 /**
@@ -15,5 +16,13 @@ public interface GroupMembershipClient {
 	 */
 	default boolean isGroupMember(UUID groupId, UUID userId, String authorizationHeader) {
 		return isGroupMember(groupId, userId);
+	}
+
+	/**
+	 * Best-effort list of active group member IDs for post-commit notifications.
+	 * Returns an empty list if unavailable or unsupported by the active transport.
+	 */
+	default List<UUID> listGroupMemberIds(UUID groupId) {
+		return List.of();
 	}
 }

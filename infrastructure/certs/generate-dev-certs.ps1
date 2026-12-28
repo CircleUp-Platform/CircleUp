@@ -196,6 +196,26 @@ subjectAltName=DNS:circleup-event
         -extfile $eventExt
 }
 
+# 11. Location Service client certificate (PKCS#8 key for Group gRPC mTLS)
+if (-not (Test-Path (Join-Path $OutDir "location-client.crt"))) {
+    $locationExt = Join-Path $OutDir "location-client.ext"
+@"
+basicConstraints=CA:FALSE
+keyUsage=critical,digitalSignature,keyEncipherment
+extendedKeyUsage=clientAuth
+subjectAltName=DNS:circleup-location
+"@ | Set-Content -Path $locationExt -Encoding ascii
+
+    & $openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out (Join-Path $OutDir "location-client.key")
+    & $openssl req -new -key (Join-Path $OutDir "location-client.key") `
+        -subj "/CN=circleup-location/O=CircleUp" `
+        -out (Join-Path $OutDir "location-client.csr")
+    & $openssl x509 -req -in (Join-Path $OutDir "location-client.csr") `
+        -CA (Join-Path $OutDir "ca.crt") -CAkey (Join-Path $OutDir "ca.key") -CAcreateserial `
+        -out (Join-Path $OutDir "location-client.crt") -days $Days -sha256 `
+        -extfile $locationExt
+}
+
 # Note for Docker Desktop / WSL2: if any *.key is generated inside Linux with mode 0600 root:root,
 # containers running as non-root appuser (UID 10001) cannot read the bind-mounted key.
 # Ensure generated dev client keys are readable by UID 10001 (e.g., chmod 644 in local dev only).

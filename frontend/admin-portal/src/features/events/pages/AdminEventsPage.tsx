@@ -1,6 +1,12 @@
-import { type FormEvent, useCallback, useEffect, useState } from 'react';
+import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { normalizeApiError } from '../../../shared/api/apiError';
+import { CalendarIcon, RefreshIcon } from '../../../shared/components/AdminIcons';
+import { PageHeader } from '../../../shared/components/PageHeader';
+import { RowActionsMenu } from '../../../shared/components/RowActionsMenu';
+import { ShortId } from '../../../shared/components/ShortId';
 import { StatusNotice } from '../../../shared/components/StatusNotice';
+import { EmptyState, ErrorState, TableSkeleton } from '../../../shared/components/TableStates';
+import { formatDisplayDate } from '../../../shared/utils/formatters';
 import { adminEventsApi } from '../api/adminEventsApi';
 import {
   EVENT_STATUS_OPTIONS,
@@ -11,13 +17,6 @@ import {
 } from '../types/eventTypes';
 
 const PAGE_SIZE = 20;
-
-function formatTimestamp(value: string | null): string {
-  if (!value) return '—';
-  const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) return value;
-  return parsed.toLocaleString();
-}
 
 function toIsoBoundary(dateValue: string, endOfDay: boolean): string | undefined {
   const trimmed = dateValue.trim();
@@ -49,8 +48,8 @@ function statusBadgeClass(status: string): string {
 export function AdminEventsPage() {
   const [searchInput, setSearchInput] = useState('');
   const [searchFilter, setSearchFilter] = useState('');
-  const [groupIdInput, setGroupIdInput] = useState('');
-  const [groupIdFilter, setGroupIdFilter] = useState('');
+  const [groupNameInput, setGroupNameInput] = useState('');
+  const [groupNameFilter, setGroupNameFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState<EventStatus | ''>('');
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
@@ -66,25 +65,132 @@ export function AdminEventsPage() {
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
 
-  const fetchEvents = useCallback(async () => {
-    return adminEventsApi.listEvents({
+  const [creatorNames, setCreatorNames] = useState<Record<string, string>>({});
+  const [groupNames, setGroupNames] = useState<Record<string, string>>({});
+
+  const closeButtonRef = useRef<HTMLButtonElement | null>(null);
+
+  const resolveCreatorName = useCallback(
+    (userId: string) => creatorNames[userId] || 'Unknown User',
+    [creatorNames],
+  );
+
+  const resolveGroupName = useCallback(
+    (groupId: string) => groupNames[groupId] || 'Unknown Group',
+    [groupNames],
+  );
+
+  const hydrateNames = useCallback(
+    async (
+      events: { createdByUserId: string; groupId: string }[],
+      extraGroupNames: Record<string, string> = {},
+    ) => {
+      const userIds = events.map((e) => e.createdByUserId);
+      const missingGroupIds = events.map((e) => e.groupId).filter((id) => !extraGroupNames[id]);
+
+      const [resolvedUsers, groupLookup] = await Promise.all([
+        adminEventsApi.lookupUserNames(userIds),
+        missingGroupIds.length > 0
+          ? adminEventsApi.lookupGroupsByName()
+          : Promise.resolve({ ids: [], names: {} }),
+      ]);
+
+      if (Object.keys(resolvedUsers).length > 0) {
+        setCreatorNames((prev) => ({ ...prev, ...resolvedUsers }));
+      }
+      const mergedGroups = { ...groupLookup.names, ...extraGroupNames };
+      if (Object.keys(mergedGroups).length > 0) {
+        setGroupNames((prev) => ({ ...prev, ...mergedGroups }));
+      }
+    },
+    [],
+  );
+
+  const fetchEvents = useCallback(async (): Promise<{
+    response: AdminEventPageResponse;
+    matchedGroupNames: Record<string, string>;
+  }> => {
+    const baseParams = {
       search: searchFilter || undefined,
-      groupId: groupIdFilter || undefined,
       status: statusFilter || undefined,
       from: toIsoBoundary(fromDate, false),
       to: toIsoBoundary(toDate, true),
       sort: sortDirection,
-      page,
-      size: PAGE_SIZE,
+    };
+
+    const trimmedGroupName = groupNameFilter.trim();
+    if (!trimmedGroupName) {
+      const response = await adminEventsApi.listEvents({
+        ...baseParams,
+        page,
+        size: PAGE_SIZE,
+      });
+      return { response, matchedGroupNames: {} };
+    }
+
+    const groupLookup = await adminEventsApi.lookupGroupsByName(trimmedGroupName);
+    if (groupLookup.ids.length === 0) {
+      return {
+        response: {
+          items: [],
+          page: 0,
+          size: PAGE_SIZE,
+          totalElements: 0,
+          totalPages: 0,
+          hasNext: false,
+          hasPrevious: false,
+        },
+        matchedGroupNames: {},
+      };
+    }
+
+    if (groupLookup.ids.length === 1) {
+      const response = await adminEventsApi.listEvents({
+        ...baseParams,
+        groupId: groupLookup.ids[0],
+        page,
+        size: PAGE_SIZE,
+      });
+      return { response, matchedGroupNames: groupLookup.names };
+    }
+
+    const pages = await Promise.all(
+      groupLookup.ids.map((id) =>
+        adminEventsApi.listEvents({ ...baseParams, groupId: id, page: 0, size: 100 }),
+      ),
+    );
+    const mergedMap = new Map<string, AdminEventPageResponse['items'][number]>();
+    for (const p of pages) {
+      for (const item of p.items) mergedMap.set(item.id, item);
+    }
+    const merged = Array.from(mergedMap.values()).sort((a, b) => {
+      const diff = new Date(a.startTime).getTime() - new Date(b.startTime).getTime();
+      return sortDirection === 'asc' ? diff : -diff;
     });
-  }, [searchFilter, groupIdFilter, statusFilter, fromDate, toDate, sortDirection, page]);
+    const totalElements = merged.length;
+    const totalPages = Math.ceil(totalElements / PAGE_SIZE);
+    const start = page * PAGE_SIZE;
+    return {
+      response: {
+        items: merged.slice(start, start + PAGE_SIZE),
+        page,
+        size: PAGE_SIZE,
+        totalElements,
+        totalPages,
+        hasNext: start + PAGE_SIZE < totalElements,
+        hasPrevious: page > 0,
+      },
+      matchedGroupNames: groupLookup.names,
+    };
+  }, [searchFilter, groupNameFilter, statusFilter, fromDate, toDate, sortDirection, page]);
 
   async function refreshEvents() {
     setLoading(true);
     setError(null);
     try {
-      const response = await fetchEvents();
+      const { response, matchedGroupNames } = await fetchEvents();
       setData(response);
+      void hydrateNames(response.items, matchedGroupNames);
     } catch (err) {
       setError(formatEventError(err, 'Failed to load events.'));
     } finally {
@@ -95,10 +201,11 @@ export function AdminEventsPage() {
   useEffect(() => {
     let active = true;
     fetchEvents()
-      .then((response) => {
+      .then(({ response, matchedGroupNames }) => {
         if (!active) return;
         setData(response);
         setError(null);
+        void hydrateNames(response.items, matchedGroupNames);
       })
       .catch((err) => {
         if (!active) return;
@@ -112,7 +219,7 @@ export function AdminEventsPage() {
     return () => {
       active = false;
     };
-  }, [fetchEvents]);
+  }, [fetchEvents, hydrateNames]);
 
   async function openEventDetails(eventId: string) {
     setSelectedEventId(eventId);
@@ -122,6 +229,7 @@ export function AdminEventsPage() {
     try {
       const detail = await adminEventsApi.getEvent(eventId);
       setSelectedEvent(detail);
+      void hydrateNames([detail]);
     } catch (err) {
       setDetailError(formatEventError(err, 'Failed to load event details.'));
     } finally {
@@ -129,24 +237,45 @@ export function AdminEventsPage() {
     }
   }
 
-  function closeDetails() {
+  const closeDetails = useCallback(() => {
     setSelectedEventId(null);
     setSelectedEvent(null);
     setDetailError(null);
-  }
+  }, []);
+
+  useEffect(() => {
+    if (!selectedEventId) return;
+
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    closeButtonRef.current?.focus();
+
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        closeDetails();
+      }
+    }
+
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [selectedEventId, closeDetails]);
 
   function handleSearchSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setPage(0);
     setSearchFilter(searchInput.trim());
-    setGroupIdFilter(groupIdInput.trim());
+    setGroupNameFilter(groupNameInput.trim());
   }
 
   function handleReset() {
     setSearchInput('');
     setSearchFilter('');
-    setGroupIdInput('');
-    setGroupIdFilter('');
+    setGroupNameInput('');
+    setGroupNameFilter('');
     setStatusFilter('');
     setFromDate('');
     setToDate('');
@@ -160,27 +289,33 @@ export function AdminEventsPage() {
 
   return (
     <div className="cu-stack">
-      <section className="cu-overview-hero" aria-labelledby="admin-events-heading">
-        <div className="cu-overview-copy">
-          <div className="cu-overview-kicker">
-            <span className="cu-badge cu-badge--primary">Domain Oversight</span>
-          </div>
-          <h1 id="admin-events-heading" className="cu-overview-title">
-            Event Management
-          </h1>
-          <p className="cu-overview-subtitle">
-            Read-only platform-wide oversight of CircleUp events and aggregate RSVP participation.
-          </p>
-        </div>
-      </section>
+      <PageHeader
+        id="admin-events-heading"
+        title="Events"
+        description="Read-only oversight of scheduled events and aggregate RSVP counts."
+        actions={
+          <button
+            type="button"
+            className="cu-btn cu-btn--sm"
+            onClick={() => void refreshEvents()}
+            disabled={loading}
+          >
+            <RefreshIcon size={14} />
+            <span>Refresh</span>
+          </button>
+        }
+      />
 
-      {error ? <StatusNotice tone="danger" title="Unable to load events" message={error} /> : null}
+      {error ? (
+        <ErrorState
+          title="Unable to load events"
+          message={error}
+          onRetry={() => void refreshEvents()}
+        />
+      ) : null}
 
       <section className="cu-card" aria-label="Event search and filters">
-        <form
-          onSubmit={handleSearchSubmit}
-          className="cu-filter-grid"
-        >
+        <form onSubmit={handleSearchSubmit} className="cu-filter-grid">
           <div className="cu-field">
             <label htmlFor="events-search-title" className="cu-label">
               Search by title
@@ -197,15 +332,15 @@ export function AdminEventsPage() {
 
           <div className="cu-field">
             <label htmlFor="events-filter-group" className="cu-label">
-              Group ID
+              Group Name
             </label>
             <input
               id="events-filter-group"
               type="text"
               className="cu-input"
-              placeholder="UUID"
-              value={groupIdInput}
-              onChange={(event) => setGroupIdInput(event.target.value)}
+              placeholder="e.g. CircleUp Team"
+              value={groupNameInput}
+              onChange={(event) => setGroupNameInput(event.target.value)}
             />
           </div>
 
@@ -292,125 +427,120 @@ export function AdminEventsPage() {
         </form>
       </section>
 
-      <div className={selectedEventId ? 'cu-master-detail cu-master-detail--open' : 'cu-master-detail'}>
-        <section className="cu-card" aria-labelledby="events-table-heading">
-          <div className="cu-panel-header">
-            <div>
-              <h2 id="events-table-heading" className="cu-panel-title">
-                Platform Events
-              </h2>
-              <p className="cu-panel-subtitle">
-                {data ? `${data.totalElements} event(s) matched` : 'Loading events...'}
-              </p>
-            </div>
-            <button
-              type="button"
-              className="cu-btn cu-btn--sm"
-              onClick={() => void refreshEvents()}
-              disabled={loading}
-            >
-              Refresh
-            </button>
+      <section className="cu-card" aria-labelledby="events-table-heading">
+        <div className="cu-panel-header">
+          <div>
+            <h2 id="events-table-heading" className="cu-panel-title">
+              Platform Events
+            </h2>
+            <p className="cu-panel-subtitle cu-tabular">
+              {data ? `${data.totalElements} event(s) matched` : 'Loading events...'}
+            </p>
           </div>
+        </div>
 
-          {loading ? (
-            <p className="cu-muted">Loading events...</p>
-          ) : items.length === 0 ? (
-            <p className="cu-muted">No events match the current filters.</p>
-          ) : (
-            <div className="cu-table-wrap">
-              <table className="cu-table">
-                <thead>
-                  <tr style={{ textAlign: 'left', borderBottom: '1px solid var(--border)' }}>
-                    <th style={{ padding: '0.6rem 0.5rem' }}>Title</th>
-                    <th style={{ padding: '0.6rem 0.5rem' }}>Event ID</th>
-                    <th style={{ padding: '0.6rem 0.5rem' }}>Group ID</th>
-                    <th style={{ padding: '0.6rem 0.5rem' }}>Creator ID</th>
-                    <th style={{ padding: '0.6rem 0.5rem' }}>Status</th>
-                    <th style={{ padding: '0.6rem 0.5rem' }}>Start</th>
-                    <th style={{ padding: '0.6rem 0.5rem' }}>Capacity</th>
-                    <th style={{ padding: '0.6rem 0.5rem', textAlign: 'right' }}>Actions</th>
+        {loading ? (
+          <TableSkeleton rows={6} columns={8} />
+        ) : items.length === 0 ? (
+          <EmptyState
+            icon={<CalendarIcon size={20} />}
+            title="No events found"
+            description="No events match the current filters."
+          />
+        ) : (
+          <div className="cu-table-wrap cu-table-wrap--sticky">
+            <table className="cu-table">
+              <thead>
+                <tr>
+                  <th>Title</th>
+                  <th>Event ID</th>
+                  <th>Group Name</th>
+                  <th>Created By</th>
+                  <th>Status</th>
+                  <th>Start</th>
+                  <th>Capacity</th>
+                  <th style={{ textAlign: 'right' }}>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {items.map((eventItem) => (
+                  <tr key={eventItem.id}>
+                    <td style={{ fontWeight: 500 }}>{eventItem.title}</td>
+                    <td>
+                      <ShortId value={eventItem.id} label="Event ID" />
+                    </td>
+                    <td>{resolveGroupName(eventItem.groupId)}</td>
+                    <td>{resolveCreatorName(eventItem.createdByUserId)}</td>
+                    <td>
+                      <span className={statusBadgeClass(eventItem.status)}>
+                        {eventItem.status}
+                      </span>
+                    </td>
+                    <td style={{ fontSize: '0.84rem', whiteSpace: 'nowrap' }}>
+                      {formatDisplayDate(eventItem.startTime)}
+                    </td>
+                    <td className="cu-tabular">{eventItem.maxAttendees ?? '—'}</td>
+                    <td style={{ textAlign: 'right' }}>
+                      <RowActionsMenu
+                        label={`Actions for ${eventItem.title}`}
+                        items={[
+                          {
+                            label: 'View details',
+                            onClick: () => void openEventDetails(eventItem.id),
+                          },
+                        ]}
+                      />
+                    </td>
                   </tr>
-                </thead>
-                <tbody>
-                  {items.map((eventItem) => (
-                    <tr key={eventItem.id} style={{ borderBottom: '1px solid var(--border)' }}>
-                      <td style={{ padding: '0.7rem 0.5rem', fontWeight: 500 }}>
-                        {eventItem.title}
-                      </td>
-                      <td style={{ padding: '0.7rem 0.5rem', fontSize: '0.8rem' }}>
-                        <code>{eventItem.id}</code>
-                      </td>
-                      <td style={{ padding: '0.7rem 0.5rem', fontSize: '0.8rem' }}>
-                        <code>{eventItem.groupId}</code>
-                      </td>
-                      <td style={{ padding: '0.7rem 0.5rem', fontSize: '0.8rem' }}>
-                        <code>{eventItem.createdByUserId}</code>
-                      </td>
-                      <td style={{ padding: '0.7rem 0.5rem' }}>
-                        <span className={statusBadgeClass(eventItem.status)}>
-                          {eventItem.status}
-                        </span>
-                      </td>
-                      <td style={{ padding: '0.7rem 0.5rem', fontSize: '0.85rem' }}>
-                        {formatTimestamp(eventItem.startTime)}
-                      </td>
-                      <td style={{ padding: '0.7rem 0.5rem' }}>
-                        {eventItem.maxAttendees ?? '—'}
-                      </td>
-                      <td style={{ padding: '0.7rem 0.5rem', textAlign: 'right' }}>
-                        <button
-                          type="button"
-                          className="cu-btn cu-btn--sm"
-                          onClick={() => void openEventDetails(eventItem.id)}
-                        >
-                          View details
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
 
-          {data && data.totalElements > 0 ? (
-            <div
-              style={{
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-                marginTop: '1rem',
-                gap: '0.75rem',
-              }}
-            >
-              <span className="cu-muted" style={{ fontSize: '0.875rem' }}>
-                Page {data.page + 1} of {totalPages}
-              </span>
-              <div className="cu-filter-actions">
-                <button
-                  type="button"
-                  className="cu-btn cu-btn--sm"
-                  disabled={!data.hasPrevious || loading}
-                  onClick={() => setPage((prev) => Math.max(prev - 1, 0))}
-                >
-                  Previous
-                </button>
-                <button
-                  type="button"
-                  className="cu-btn cu-btn--sm"
-                  disabled={!data.hasNext || loading}
-                  onClick={() => setPage((prev) => prev + 1)}
-                >
-                  Next
-                </button>
-              </div>
+        {data && data.totalElements > 0 ? (
+          <div className="cu-pagination">
+            <span className="cu-muted cu-tabular" style={{ fontSize: '0.84rem' }}>
+              Page {data.page + 1} of {totalPages}
+            </span>
+            <div className="cu-filter-actions">
+              <button
+                type="button"
+                className="cu-btn cu-btn--sm"
+                disabled={!data.hasPrevious || loading}
+                onClick={() => setPage((prev) => Math.max(prev - 1, 0))}
+              >
+                Previous
+              </button>
+              <button
+                type="button"
+                className="cu-btn cu-btn--sm"
+                disabled={!data.hasNext || loading}
+                onClick={() => setPage((prev) => prev + 1)}
+              >
+                Next
+              </button>
             </div>
-          ) : null}
-        </section>
+          </div>
+        ) : null}
+      </section>
 
-        {selectedEventId ? (
-          <section className="cu-card" aria-labelledby="event-detail-heading">
+      {selectedEventId ? (
+        <div
+          className="cu-modal-backdrop"
+          data-testid="event-details-backdrop"
+          onClick={(event) => {
+            if (event.target === event.currentTarget) {
+              closeDetails();
+            }
+          }}
+        >
+          <section
+            className="cu-card cu-modal-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="event-detail-heading"
+          >
             <div className="cu-panel-header">
               <div>
                 <h2 id="event-detail-heading" className="cu-panel-title">
@@ -419,6 +549,7 @@ export function AdminEventsPage() {
                 <p className="cu-panel-subtitle">Read-only event metadata and RSVP summary.</p>
               </div>
               <button
+                ref={closeButtonRef}
                 type="button"
                 className="cu-btn cu-btn--ghost cu-btn--sm"
                 onClick={closeDetails}
@@ -436,113 +567,95 @@ export function AdminEventsPage() {
             ) : null}
 
             {detailLoading ? (
-              <p className="cu-muted">Loading event details...</p>
+              <TableSkeleton rows={5} columns={2} />
             ) : selectedEvent ? (
               <div className="cu-stack">
-                <dl
-                  style={{
-                    display: 'grid',
-                    gridTemplateColumns: 'auto 1fr',
-                    gap: '0.5rem 1rem',
-                    margin: 0,
-                    fontSize: '0.875rem',
-                  }}
-                >
-                  <dt className="cu-muted">Title</dt>
-                  <dd style={{ margin: 0, fontWeight: 600 }}>{selectedEvent.title}</dd>
+                <dl className="cu-detail-list">
+                  <dt>Title</dt>
+                  <dd style={{ fontWeight: 600 }}>{selectedEvent.title}</dd>
 
-                  <dt className="cu-muted">Event ID</dt>
-                  <dd style={{ margin: 0, wordBreak: 'break-all' }}>
-                    <code>{selectedEvent.id}</code>
+                  <dt>Event ID</dt>
+                  <dd>
+                    <ShortId value={selectedEvent.id} label="Event ID" />
                   </dd>
 
-                  <dt className="cu-muted">Description</dt>
-                  <dd style={{ margin: 0 }}>{selectedEvent.description || '—'}</dd>
+                  <dt>Description</dt>
+                  <dd>{selectedEvent.description || '—'}</dd>
 
-                  <dt className="cu-muted">Location</dt>
-                  <dd style={{ margin: 0 }}>{selectedEvent.location || '—'}</dd>
+                  <dt>Location</dt>
+                  <dd>{selectedEvent.location || '—'}</dd>
 
-                  <dt className="cu-muted">Status</dt>
-                  <dd style={{ margin: 0 }}>
+                  <dt>Status</dt>
+                  <dd>
                     <span className={statusBadgeClass(selectedEvent.status)}>
                       {selectedEvent.status}
                     </span>
                   </dd>
 
-                  <dt className="cu-muted">Group ID</dt>
-                  <dd style={{ margin: 0, wordBreak: 'break-all' }}>
-                    <code>{selectedEvent.groupId}</code>
+                  <dt>Group Name</dt>
+                  <dd style={{ fontWeight: 500 }}>{resolveGroupName(selectedEvent.groupId)}</dd>
+
+                  <dt>Group ID</dt>
+                  <dd>
+                    <ShortId value={selectedEvent.groupId} label="Group ID" />
                   </dd>
 
-                  <dt className="cu-muted">Creator ID</dt>
-                  <dd style={{ margin: 0, wordBreak: 'break-all' }}>
-                    <code>{selectedEvent.createdByUserId}</code>
+                  <dt>Created By</dt>
+                  <dd style={{ fontWeight: 500 }}>
+                    {resolveCreatorName(selectedEvent.createdByUserId)}
                   </dd>
 
-                  <dt className="cu-muted">Start Time</dt>
-                  <dd style={{ margin: 0 }}>{formatTimestamp(selectedEvent.startTime)}</dd>
+                  <dt>Start Time</dt>
+                  <dd className="cu-tabular">{formatDisplayDate(selectedEvent.startTime)}</dd>
 
-                  <dt className="cu-muted">End Time</dt>
-                  <dd style={{ margin: 0 }}>{formatTimestamp(selectedEvent.endTime)}</dd>
+                  <dt>End Time</dt>
+                  <dd className="cu-tabular">{formatDisplayDate(selectedEvent.endTime)}</dd>
 
-                  <dt className="cu-muted">RSVP Deadline</dt>
-                  <dd style={{ margin: 0 }}>{formatTimestamp(selectedEvent.rsvpDeadline)}</dd>
+                  <dt>RSVP Deadline</dt>
+                  <dd className="cu-tabular">{formatDisplayDate(selectedEvent.rsvpDeadline)}</dd>
 
-                  <dt className="cu-muted">Max Attendees</dt>
-                  <dd style={{ margin: 0 }}>{selectedEvent.maxAttendees ?? '—'}</dd>
+                  <dt>Max Attendees</dt>
+                  <dd className="cu-tabular">{selectedEvent.maxAttendees ?? '—'}</dd>
                 </dl>
 
-                <hr
-                  style={{ border: 0, borderTop: '1px solid var(--border)', margin: '0.25rem 0' }}
-                />
+                <hr className="cu-divider" />
 
                 <div>
-                  <h3
-                    className="cu-panel-title"
-                    style={{ fontSize: '0.95rem', marginBottom: '0.5rem' }}
-                  >
+                  <h3 className="cu-panel-title" style={{ fontSize: '0.9rem', marginBottom: '0.75rem' }}>
                     RSVP Summary
                   </h3>
-                  <dl
-                    style={{
-                      display: 'grid',
-                      gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
-                      gap: '0.5rem 1rem',
-                      margin: 0,
-                      fontSize: '0.875rem',
-                    }}
-                  >
-                    <div>
-                      <dt className="cu-muted">Going</dt>
-                      <dd style={{ margin: 0, fontWeight: 600 }}>
+                  <div className="cu-drawer-metric-grid" style={{ gridTemplateColumns: 'repeat(4, minmax(0, 1fr))' }}>
+                    <div className="cu-drawer-metric-box">
+                      <span className="cu-drawer-metric-label">Going</span>
+                      <span className="cu-drawer-metric-value">
                         {selectedEvent.rsvpSummary.goingCount}
-                      </dd>
+                      </span>
                     </div>
-                    <div>
-                      <dt className="cu-muted">Maybe</dt>
-                      <dd style={{ margin: 0, fontWeight: 600 }}>
+                    <div className="cu-drawer-metric-box">
+                      <span className="cu-drawer-metric-label">Maybe</span>
+                      <span className="cu-drawer-metric-value">
                         {selectedEvent.rsvpSummary.maybeCount}
-                      </dd>
+                      </span>
                     </div>
-                    <div>
-                      <dt className="cu-muted">Not Going</dt>
-                      <dd style={{ margin: 0, fontWeight: 600 }}>
+                    <div className="cu-drawer-metric-box">
+                      <span className="cu-drawer-metric-label">Not Going</span>
+                      <span className="cu-drawer-metric-value">
                         {selectedEvent.rsvpSummary.notGoingCount}
-                      </dd>
+                      </span>
                     </div>
-                    <div>
-                      <dt className="cu-muted">Total</dt>
-                      <dd style={{ margin: 0, fontWeight: 600 }}>
+                    <div className="cu-drawer-metric-box">
+                      <span className="cu-drawer-metric-label">Total</span>
+                      <span className="cu-drawer-metric-value">
                         {selectedEvent.rsvpSummary.totalCount}
-                      </dd>
+                      </span>
                     </div>
-                  </dl>
+                  </div>
                 </div>
               </div>
             ) : null}
           </section>
-        ) : null}
-      </div>
+        </div>
+      ) : null}
     </div>
   );
 }

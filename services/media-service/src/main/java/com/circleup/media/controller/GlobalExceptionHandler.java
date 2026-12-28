@@ -18,6 +18,7 @@ import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
 
 import java.time.Instant;
 import java.util.Collections;
@@ -185,6 +186,20 @@ public class GlobalExceptionHandler {
 				HttpStatus.SERVICE_UNAVAILABLE,
 				"MEDIA_STORAGE_UNAVAILABLE",
 				ex.getMessage(),
+				request,
+				Collections.emptyList()
+		);
+	}
+
+	@ExceptionHandler(MaxUploadSizeExceededException.class)
+	public ResponseEntity<ApiErrorResponse> handleMaxUploadSizeExceeded(
+			MaxUploadSizeExceededException ex,
+			HttpServletRequest request
+	) {
+		return buildResponse(
+				HttpStatus.PAYLOAD_TOO_LARGE,
+				"FILE_TOO_LARGE",
+				"Uploaded file exceeds the maximum allowed request size.",
 				request,
 				Collections.emptyList()
 		);

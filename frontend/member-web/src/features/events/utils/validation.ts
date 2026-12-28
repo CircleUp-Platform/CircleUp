@@ -56,9 +56,9 @@ export function validateEventForm(
   const trimmedGroupId = values.groupId.trim();
   if (options.mode === 'create') {
     if (!trimmedGroupId) {
-      errors.groupId = 'Group ID is required.';
+      errors.groupId = 'Please select a group.';
     } else if (!isValidUuid(trimmedGroupId)) {
-      errors.groupId = 'Group ID must be a valid UUID.';
+      errors.groupId = 'Please select a valid group.';
     }
   }
 
@@ -100,12 +100,13 @@ export function validateEventForm(
   if (values.rsvpDeadline.trim()) {
     deadlineIso = parseLocalDateTimeInputToIso(values.rsvpDeadline);
     if (!deadlineIso) {
-      errors.rsvpDeadline = 'Enter a valid RSVP deadline.';
+      errors.rsvpDeadline = 'Enter a valid RSVP response deadline.';
     } else if (
       startIso &&
       new Date(deadlineIso).getTime() >= new Date(startIso).getTime()
     ) {
-      errors.rsvpDeadline = 'RSVP deadline must be before the event start time.';
+      errors.rsvpDeadline =
+        'RSVP Response Deadline must be before the event start time.';
     }
   }
 

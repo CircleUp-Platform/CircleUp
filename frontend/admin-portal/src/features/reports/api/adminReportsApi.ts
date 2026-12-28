@@ -14,6 +14,21 @@ export interface ListReportsParams {
   size?: number;
 }
 
+interface UserProfileItem {
+  userId: string;
+  fullName?: string | null;
+  email?: string | null;
+}
+
+interface AdminGroupLookupItem {
+  groupId: string;
+  name?: string | null;
+}
+
+interface AdminGroupLookupPage {
+  items?: AdminGroupLookupItem[];
+}
+
 export const adminReportsApi = {
   async listQueue(params: ListReportsParams = {}): Promise<PageResponse<ReportResponse>> {
     const query: Record<string, string | number> = {
@@ -47,5 +62,44 @@ export const adminReportsApi = {
       payload,
     );
     return response.data;
+  },
+
+  async lookupUserNames(userIds: string[]): Promise<Record<string, string>> {
+    const uniqueIds = Array.from(new Set(userIds.filter((id) => Boolean(id && id.trim()))));
+    if (uniqueIds.length === 0) return {};
+
+    try {
+      const response = await httpClient.post<UserProfileItem[]>('/users/batch', {
+        userIds: uniqueIds.slice(0, 100),
+      });
+      const names: Record<string, string> = {};
+      for (const profile of response.data ?? []) {
+        const label = profile.fullName?.trim() || profile.email?.trim();
+        if (profile.userId && label) {
+          names[profile.userId] = label;
+        }
+      }
+      return names;
+    } catch {
+      return {};
+    }
+  },
+
+  async lookupGroupNames(): Promise<Record<string, string>> {
+    try {
+      const response = await httpClient.get<AdminGroupLookupPage>('/groups/admin', {
+        params: { page: 0, size: 100, sort: 'desc' },
+      });
+      const names: Record<string, string> = {};
+      for (const item of response.data?.items ?? []) {
+        const name = item.name?.trim();
+        if (item.groupId && name) {
+          names[item.groupId] = name;
+        }
+      }
+      return names;
+    } catch {
+      return {};
+    }
   },
 };

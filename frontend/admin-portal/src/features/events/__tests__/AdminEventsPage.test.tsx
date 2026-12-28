@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { AxiosError, AxiosHeaders } from 'axios';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -18,6 +18,8 @@ vi.mock('../api/adminEventsApi', () => ({
     listEvents: vi.fn(),
     getEvent: vi.fn(),
     getSummary: vi.fn(),
+    lookupUserNames: vi.fn(),
+    lookupGroupsByName: vi.fn(),
   },
 }));
 
@@ -87,6 +89,13 @@ function axiosStatus(status: number, message = 'Request failed'): AxiosError {
 describe('AdminEventsPage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(adminEventsApi.lookupUserNames).mockResolvedValue({
+      'usr-creator-1': 'Priya Nair',
+    });
+    vi.mocked(adminEventsApi.lookupGroupsByName).mockResolvedValue({
+      ids: ['grp-1111'],
+      names: { 'grp-1111': 'CircleUp Team' },
+    });
   });
 
   it('loads paginated events list and supports pagination', async () => {
@@ -107,7 +116,7 @@ describe('AdminEventsPage', () => {
     );
   });
 
-  it('supports title search, groupId, status, date range, and sort filters', async () => {
+  it('supports title search, group name search, status, date range, and sort filters', async () => {
     vi.mocked(adminEventsApi.listEvents).mockResolvedValue({
       ...PAGE_ZERO,
       totalElements: 1,
@@ -117,12 +126,14 @@ describe('AdminEventsPage', () => {
 
     render(<AdminEventsPage />);
     expect(await screen.findByText('Ooty Meetup')).toBeInTheDocument();
+    expect(await screen.findByText('CircleUp Team')).toBeInTheDocument();
+    expect(await screen.findByText('Priya Nair')).toBeInTheDocument();
 
     fireEvent.change(screen.getByLabelText('Search by title'), {
       target: { value: '  Meetup  ' },
     });
-    fireEvent.change(screen.getByLabelText('Group ID'), {
-      target: { value: '  grp-1111  ' },
+    fireEvent.change(screen.getByLabelText('Group Name'), {
+      target: { value: '  CircleUp  ' },
     });
     fireEvent.change(screen.getByLabelText('From date'), {
       target: { value: '2026-12-01' },
@@ -133,6 +144,7 @@ describe('AdminEventsPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
 
     await waitFor(() => {
+      expect(adminEventsApi.lookupGroupsByName).toHaveBeenCalledWith('CircleUp');
       expect(adminEventsApi.listEvents).toHaveBeenLastCalledWith(
         expect.objectContaining({
           search: 'Meetup',
@@ -161,9 +173,12 @@ describe('AdminEventsPage', () => {
         expect.objectContaining({ sort: 'asc', page: 0 }),
       );
     });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Reset' }));
+    expect(screen.getByLabelText('Group Name')).toHaveValue('');
   });
 
-  it('loads event details with aggregate RSVP summary and handles 404 errors', async () => {
+  it('loads event details in centered modal with RSVP summary, names, and close controls', async () => {
     vi.mocked(adminEventsApi.listEvents).mockResolvedValueOnce({
       ...PAGE_ZERO,
       totalElements: 1,
@@ -175,17 +190,65 @@ describe('AdminEventsPage', () => {
     render(<AdminEventsPage />);
     expect(await screen.findByText('Ooty Meetup')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'View details' }));
-    expect(await screen.findByText('Annual meetup description')).toBeInTheDocument();
-    expect(screen.getByText('RSVP Summary')).toBeInTheDocument();
-    expect(screen.getByText('12')).toBeInTheDocument();
-    expect(screen.getByText('3')).toBeInTheDocument();
-    expect(screen.getByText('2')).toBeInTheDocument();
-    expect(screen.getByText('17')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for Ooty Meetup' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'View details' }));
+    const modal = await screen.findByRole('dialog', { name: 'Event Details' });
+    expect(modal).toHaveAttribute('aria-modal', 'true');
+    expect(await within(modal).findByText('Annual meetup description')).toBeInTheDocument();
+    expect(within(modal).getByText('Group Name')).toBeInTheDocument();
+    expect(within(modal).getByText('CircleUp Team')).toBeInTheDocument();
+    expect(within(modal).getByText('Created By')).toBeInTheDocument();
+    expect(within(modal).getByText('Priya Nair')).toBeInTheDocument();
+    expect(within(modal).getByText('RSVP Summary')).toBeInTheDocument();
+    expect(within(modal).getByText('12')).toBeInTheDocument();
+    expect(within(modal).getByText('3')).toBeInTheDocument();
+    expect(within(modal).getByText('2')).toBeInTheDocument();
+    expect(within(modal).getByText('17')).toBeInTheDocument();
+    // Table remains rendered in background
+    expect(screen.getByRole('table')).toBeInTheDocument();
 
+    // Clicking inside modal does not close it
+    fireEvent.click(modal);
+    expect(screen.getByRole('dialog', { name: 'Event Details' })).toBeInTheDocument();
+
+    // Close via Close button
+    fireEvent.click(within(modal).getByRole('button', { name: 'Close' }));
+    expect(screen.queryByRole('dialog', { name: 'Event Details' })).not.toBeInTheDocument();
+
+    // 404 inside modal + close via backdrop
     vi.mocked(adminEventsApi.getEvent).mockRejectedValueOnce(axiosStatus(404));
-    fireEvent.click(screen.getByRole('button', { name: 'View details' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for Ooty Meetup' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'View details' }));
     expect(await screen.findByText('The requested event was not found.')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('event-details-backdrop'));
+    expect(screen.queryByRole('dialog', { name: 'Event Details' })).not.toBeInTheDocument();
+
+    // Reopen and close via Escape
+    vi.mocked(adminEventsApi.getEvent).mockResolvedValueOnce(EVENT_DETAIL);
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for Ooty Meetup' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'View details' }));
+    expect(await screen.findByRole('dialog', { name: 'Event Details' })).toBeInTheDocument();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.queryByRole('dialog', { name: 'Event Details' })).not.toBeInTheDocument();
+  });
+
+  it('falls back gracefully when group and creator names are unavailable', async () => {
+    vi.mocked(adminEventsApi.lookupUserNames).mockResolvedValue({});
+    vi.mocked(adminEventsApi.lookupGroupsByName).mockResolvedValue({ ids: [], names: {} });
+    vi.mocked(adminEventsApi.listEvents).mockResolvedValueOnce({
+      ...PAGE_ZERO,
+      totalElements: 1,
+      totalPages: 1,
+      hasNext: false,
+    });
+    vi.mocked(adminEventsApi.getEvent).mockResolvedValueOnce(EVENT_DETAIL);
+
+    render(<AdminEventsPage />);
+    expect(await screen.findByText('Ooty Meetup')).toBeInTheDocument();
+    expect(screen.getByText('Unknown Group')).toBeInTheDocument();
+    expect(screen.getByText('Unknown User')).toBeInTheDocument();
+    expect(screen.queryByText('grp-1111')).not.toBeInTheDocument();
+    expect(screen.queryByText('usr-creator-1')).not.toBeInTheDocument();
   });
 
   it('handles empty state, 401, and 403 errors cleanly', async () => {

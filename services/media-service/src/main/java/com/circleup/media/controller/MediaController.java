@@ -7,6 +7,7 @@ import com.circleup.media.dto.MediaItemResponse;
 import com.circleup.media.dto.PageResponse;
 import com.circleup.media.dto.PagedResponse;
 import com.circleup.media.dto.UploadUrlResponse;
+import com.circleup.media.service.GroupStorageQuotaService.GroupStorageUsage;
 import com.circleup.media.service.MediaService;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
@@ -101,6 +102,25 @@ public class MediaController {
 		UUID authenticatedUserId = extractAuthenticatedUserId(authentication);
 		boolean isAdmin = hasRole(authentication, ROLE_ADMIN);
 		return ResponseEntity.ok(mediaService.generateDownloadUrl(mediaId, authenticatedUserId, isAdmin));
+	}
+
+	@GetMapping("/{mediaId}/thumbnail-url")
+	public ResponseEntity<DownloadUrlResponse> generateThumbnailUrl(
+			@PathVariable UUID mediaId,
+			Authentication authentication
+	) {
+		UUID authenticatedUserId = extractAuthenticatedUserId(authentication);
+		boolean isAdmin = hasRole(authentication, ROLE_ADMIN);
+		return ResponseEntity.ok(mediaService.generateThumbnailUrl(mediaId, authenticatedUserId, isAdmin));
+	}
+
+	@GetMapping("/groups/{groupId}/storage-usage")
+	public ResponseEntity<GroupStorageUsage> getGroupStorageUsage(
+			@PathVariable UUID groupId,
+			Authentication authentication
+	) {
+		UUID authenticatedUserId = extractAuthenticatedUserId(authentication);
+		return ResponseEntity.ok(mediaService.getGroupStorageUsage(groupId, authenticatedUserId));
 	}
 
 	@GetMapping("/items/{mediaId}")

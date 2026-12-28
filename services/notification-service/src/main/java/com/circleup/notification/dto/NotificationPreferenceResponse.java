@@ -14,6 +14,7 @@ public record NotificationPreferenceResponse(
 		boolean reportEventsEnabled,
 		boolean eventEventsEnabled,
 		boolean securityEventsEnabled,
+		boolean locationEventsEnabled,
 		Instant updatedAt
 ) {
 	public static NotificationPreferenceResponse from(NotificationPreference pref) {
@@ -26,6 +27,7 @@ public record NotificationPreferenceResponse(
 				pref.isReportEventsEnabled(),
 				pref.isEventEventsEnabled(),
 				pref.isSecurityEventsEnabled(),
+				pref.isLocationEventsEnabled(),
 				pref.getUpdatedAt()
 		);
 	}

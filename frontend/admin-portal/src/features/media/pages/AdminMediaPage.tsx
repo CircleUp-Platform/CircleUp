@@ -1,8 +1,12 @@
-import { type FormEvent, useCallback, useEffect, useState } from 'react';
+import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { normalizeApiError } from '../../../shared/api/apiError';
-import { DatabaseIcon } from '../../../shared/components/AdminIcons';
+import { DatabaseIcon, ImageIcon, RefreshIcon } from '../../../shared/components/AdminIcons';
+import { PageHeader } from '../../../shared/components/PageHeader';
+import { RowActionsMenu } from '../../../shared/components/RowActionsMenu';
+import { ShortId } from '../../../shared/components/ShortId';
 import { StatusNotice } from '../../../shared/components/StatusNotice';
-import { DashboardStatCard } from '../../dashboard/components/DashboardStatCard';
+import { EmptyState, ErrorState, TableSkeleton } from '../../../shared/components/TableStates';
+import { formatDisplayDate } from '../../../shared/utils/formatters';
 import { adminMediaApi } from '../api/adminMediaApi';
 import {
   MEDIA_TYPE_OPTIONS,
@@ -16,13 +20,6 @@ import {
 } from '../types/mediaTypes';
 
 const PAGE_SIZE = 20;
-
-function formatTimestamp(value: string | null): string {
-  if (!value) return '—';
-  const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) return value;
-  return parsed.toLocaleString();
-}
 
 function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
@@ -66,8 +63,8 @@ function statusBadgeClass(status: string): string {
 export function AdminMediaPage() {
   const [searchInput, setSearchInput] = useState('');
   const [searchFilter, setSearchFilter] = useState('');
-  const [groupIdInput, setGroupIdInput] = useState('');
-  const [groupIdFilter, setGroupIdFilter] = useState('');
+  const [groupNameInput, setGroupNameInput] = useState('');
+  const [groupNameFilter, setGroupNameFilter] = useState('');
   const [uploadedByInput, setUploadedByInput] = useState('');
   const [uploadedByFilter, setUploadedByFilter] = useState('');
   const [mediaTypeFilter, setMediaTypeFilter] = useState<MediaType | ''>('');
@@ -89,22 +86,141 @@ export function AdminMediaPage() {
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
 
-  const fetchMedia = useCallback(async () => {
-    return adminMediaApi.listMedia({
+  const [groupNames, setGroupNames] = useState<Record<string, string>>({});
+  const [uploaderNames, setUploaderNames] = useState<Record<string, string>>({});
+
+  const closeButtonRef = useRef<HTMLButtonElement | null>(null);
+
+  const resolveGroupName = useCallback(
+    (groupId: string) => groupNames[groupId] || 'Group unavailable',
+    [groupNames],
+  );
+
+  const resolveUploaderName = useCallback(
+    (userId: string) => uploaderNames[userId] || 'Unknown user',
+    [uploaderNames],
+  );
+
+  const hydrateNames = useCallback(
+    async (
+      items: { groupId: string; uploadedBy: string }[],
+      extraGroups: Record<string, string> = {},
+      extraUsers: Record<string, string> = {},
+    ) => {
+      const missingUserIds = items.map((i) => i.uploadedBy).filter((id) => !extraUsers[id]);
+      const missingGroupIds = items.map((i) => i.groupId).filter((id) => !extraGroups[id]);
+
+      const [userRes, groupRes] = await Promise.all([
+        missingUserIds.length > 0 ? adminMediaApi.lookupUserNames(missingUserIds) : Promise.resolve({}),
+        missingGroupIds.length > 0 ? adminMediaApi.lookupGroupsByName() : Promise.resolve({ ids: [], names: {} }),
+      ]);
+
+      const mergedUsers = { ...userRes, ...extraUsers };
+      if (Object.keys(mergedUsers).length > 0) {
+        setUploaderNames((prev) => ({ ...prev, ...mergedUsers }));
+      }
+      const mergedGroups = { ...groupRes.names, ...extraGroups };
+      if (Object.keys(mergedGroups).length > 0) {
+        setGroupNames((prev) => ({ ...prev, ...mergedGroups }));
+      }
+    },
+    [],
+  );
+
+  const fetchMedia = useCallback(async (): Promise<{
+    response: AdminMediaPageResponse;
+    extraGroups: Record<string, string>;
+    extraUsers: Record<string, string>;
+  }> => {
+    const baseParams = {
       search: searchFilter || undefined,
-      groupId: groupIdFilter || undefined,
-      uploadedBy: uploadedByFilter || undefined,
       mediaType: mediaTypeFilter || undefined,
       uploadStatus: uploadStatusFilter || undefined,
       from: toIsoBoundary(fromDate, false),
       to: toIsoBoundary(toDate, true),
       sort: sortDirection,
-      page,
-      size: PAGE_SIZE,
+    };
+
+    const trimmedGroup = groupNameFilter.trim();
+    const trimmedUser = uploadedByFilter.trim();
+
+    const [groupLookup, userLookup] = await Promise.all([
+      trimmedGroup ? adminMediaApi.lookupGroupsByName(trimmedGroup) : Promise.resolve(null),
+      trimmedUser ? adminMediaApi.searchUsersByNameOrEmail(trimmedUser) : Promise.resolve(null),
+    ]);
+
+    if ((groupLookup && groupLookup.ids.length === 0) || (userLookup && userLookup.ids.length === 0)) {
+      return {
+        response: {
+          items: [],
+          page: 0,
+          size: PAGE_SIZE,
+          totalElements: 0,
+          totalPages: 0,
+          hasNext: false,
+          hasPrevious: false,
+        },
+        extraGroups: groupLookup?.names ?? {},
+        extraUsers: userLookup?.names ?? {},
+      };
+    }
+
+    const groupIds = groupLookup ? groupLookup.ids : [undefined];
+    const userIds = userLookup ? userLookup.ids : [undefined];
+
+    if (groupIds.length === 1 && userIds.length === 1) {
+      const response = await adminMediaApi.listMedia({
+        ...baseParams,
+        groupId: groupIds[0],
+        uploadedBy: userIds[0],
+        page,
+        size: PAGE_SIZE,
+      });
+      return {
+        response,
+        extraGroups: groupLookup?.names ?? {},
+        extraUsers: userLookup?.names ?? {},
+      };
+    }
+
+    const combinations: Array<{ groupId?: string; uploadedBy?: string }> = [];
+    for (const gId of groupIds) {
+      for (const uId of userIds) {
+        combinations.push({ groupId: gId, uploadedBy: uId });
+      }
+    }
+    const pages = await Promise.all(
+      combinations.slice(0, 25).map((combo) =>
+        adminMediaApi.listMedia({ ...baseParams, ...combo, page: 0, size: 100 }),
+      ),
+    );
+    const mergedMap = new Map<string, AdminMediaPageResponse['items'][number]>();
+    for (const p of pages) {
+      for (const item of p.items) mergedMap.set(item.id, item);
+    }
+    const merged = Array.from(mergedMap.values()).sort((a, b) => {
+      const diff = new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime();
+      return sortDirection === 'asc' ? diff : -diff;
     });
+    const totalElements = merged.length;
+    const totalPages = Math.ceil(totalElements / PAGE_SIZE);
+    const start = page * PAGE_SIZE;
+    return {
+      response: {
+        items: merged.slice(start, start + PAGE_SIZE),
+        page,
+        size: PAGE_SIZE,
+        totalElements,
+        totalPages,
+        hasNext: start + PAGE_SIZE < totalElements,
+        hasPrevious: page > 0,
+      },
+      extraGroups: groupLookup?.names ?? {},
+      extraUsers: userLookup?.names ?? {},
+    };
   }, [
     searchFilter,
-    groupIdFilter,
+    groupNameFilter,
     uploadedByFilter,
     mediaTypeFilter,
     uploadStatusFilter,
@@ -118,8 +234,9 @@ export function AdminMediaPage() {
     setLoading(true);
     setError(null);
     try {
-      const response = await fetchMedia();
+      const { response, extraGroups, extraUsers } = await fetchMedia();
       setData(response);
+      void hydrateNames(response.items, extraGroups, extraUsers);
     } catch (err) {
       setError(formatMediaError(err, 'Failed to load media metadata.'));
     } finally {
@@ -151,10 +268,11 @@ export function AdminMediaPage() {
   useEffect(() => {
     let active = true;
     fetchMedia()
-      .then((response) => {
+      .then(({ response, extraGroups, extraUsers }) => {
         if (!active) return;
         setData(response);
         setError(null);
+        void hydrateNames(response.items, extraGroups, extraUsers);
       })
       .catch((err) => {
         if (!active) return;
@@ -168,7 +286,7 @@ export function AdminMediaPage() {
     return () => {
       active = false;
     };
-  }, [fetchMedia]);
+  }, [fetchMedia, hydrateNames]);
 
   async function openMediaDetails(mediaId: string) {
     setSelectedMediaId(mediaId);
@@ -178,6 +296,7 @@ export function AdminMediaPage() {
     try {
       const detail = await adminMediaApi.getMedia(mediaId);
       setSelectedMedia(detail);
+      void hydrateNames([detail]);
     } catch (err) {
       setDetailError(formatMediaError(err, 'Failed to load media details.'));
     } finally {
@@ -185,25 +304,46 @@ export function AdminMediaPage() {
     }
   }
 
-  function closeDetails() {
+  const closeDetails = useCallback(() => {
     setSelectedMediaId(null);
     setSelectedMedia(null);
     setDetailError(null);
-  }
+  }, []);
+
+  useEffect(() => {
+    if (!selectedMediaId) return;
+
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    closeButtonRef.current?.focus();
+
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        closeDetails();
+      }
+    }
+
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [selectedMediaId, closeDetails]);
 
   function handleFilterSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setPage(0);
     setSearchFilter(searchInput.trim());
-    setGroupIdFilter(groupIdInput.trim());
+    setGroupNameFilter(groupNameInput.trim());
     setUploadedByFilter(uploadedByInput.trim());
   }
 
   function handleReset() {
     setSearchInput('');
     setSearchFilter('');
-    setGroupIdInput('');
-    setGroupIdFilter('');
+    setGroupNameInput('');
+    setGroupNameFilter('');
     setUploadedByInput('');
     setUploadedByFilter('');
     setMediaTypeFilter('');
@@ -220,65 +360,80 @@ export function AdminMediaPage() {
 
   return (
     <div className="cu-stack">
-      <section className="cu-overview-hero" aria-labelledby="admin-media-heading">
-        <div className="cu-overview-copy">
-          <div className="cu-overview-kicker">
-            <span className="cu-badge cu-badge--primary">Domain Oversight</span>
+      <PageHeader
+        id="admin-media-heading"
+        title="Media"
+        description="Read-only media metadata and aggregate storage usage."
+        actions={
+          <button
+            type="button"
+            className="cu-btn cu-btn--sm"
+            onClick={() => void refreshMedia()}
+            disabled={loading}
+          >
+            <RefreshIcon size={14} />
+            <span>Refresh</span>
+          </button>
+        }
+      />
+
+      <div className="cu-stats-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))' }}>
+        <div className="cu-stat-card">
+          <div className="cu-stat-top">
+            <span className="cu-stat-label">Total Media Items</span>
+            <span className="cu-stat-icon" aria-hidden="true">
+              <ImageIcon size={17} />
+            </span>
           </div>
-          <h1 id="admin-media-heading" className="cu-overview-title">
-            Media Oversight
-          </h1>
-          <p className="cu-overview-subtitle">
-            Read-only platform-wide media metadata inspection. Private storage keys, download URLs,
-            and file streams are never exposed.
+          <div className={summary ? 'cu-stat-value' : 'cu-stat-value cu-stat-value--unavailable'}>
+            {summary ? summary.totalItems : summaryLoading ? '—' : 'Unavailable'}
+          </div>
+          <p className="cu-stat-desc cu-tabular">
+            {summary ? `${summary.imageCount} images · ${summary.videoCount} videos` : 'All tracked items'}
           </p>
         </div>
-      </section>
 
-      <section aria-label="Media summary metrics">
-        <div className="cu-stats-grid">
-          <DashboardStatCard
-            label="Total Media Items"
-            value={summary ? String(summary.totalItems) : summaryLoading ? 'Loading...' : 'Unavailable'}
-            statusLabel={summary ? 'Live Data' : summaryLoading ? 'Loading' : 'Unavailable'}
-            description={
-              summary ? `${summary.imageCount} images • ${summary.videoCount} videos` : 'All tracked items.'
-            }
-            icon={<DatabaseIcon size={18} />}
-            availability={summary ? 'connected' : 'unavailable'}
-          />
-          <DashboardStatCard
-            label="Upload Status"
-            value={
-              summary
-                ? `${summary.readyItems} / ${summary.pendingItems} / ${summary.failedItems}`
-                : summaryLoading
-                  ? 'Loading...'
-                  : 'Unavailable'
-            }
-            statusLabel={summary ? 'Live Data' : summaryLoading ? 'Loading' : 'Unavailable'}
-            description="Ready / Pending / Failed items."
-            icon={<DatabaseIcon size={18} />}
-            availability={summary ? 'connected' : 'unavailable'}
-          />
-          <DashboardStatCard
-            label="Total Storage"
-            value={summary ? formatBytes(summary.totalStorageBytes) : summaryLoading ? 'Loading...' : 'Unavailable'}
-            statusLabel={summary ? 'Live Data' : summaryLoading ? 'Loading' : 'Unavailable'}
-            description="Aggregate stored file bytes."
-            icon={<DatabaseIcon size={18} />}
-            availability={summary ? 'connected' : 'unavailable'}
-          />
+        <div className="cu-stat-card">
+          <div className="cu-stat-top">
+            <span className="cu-stat-label">Upload Status</span>
+            <span className="cu-stat-icon" aria-hidden="true">
+              <ImageIcon size={17} />
+            </span>
+          </div>
+          <div className={summary ? 'cu-stat-value' : 'cu-stat-value cu-stat-value--unavailable'}>
+            {summary
+              ? `${summary.readyItems} / ${summary.pendingItems} / ${summary.failedItems}`
+              : summaryLoading
+                ? '—'
+                : 'Unavailable'}
+          </div>
+          <p className="cu-stat-desc">Ready / Pending / Failed</p>
         </div>
-      </section>
 
-      {error ? <StatusNotice tone="danger" title="Unable to load media" message={error} /> : null}
+        <div className="cu-stat-card">
+          <div className="cu-stat-top">
+            <span className="cu-stat-label">Total Storage</span>
+            <span className="cu-stat-icon" aria-hidden="true">
+              <DatabaseIcon size={17} />
+            </span>
+          </div>
+          <div className={summary ? 'cu-stat-value' : 'cu-stat-value cu-stat-value--unavailable'}>
+            {summary ? formatBytes(summary.totalStorageBytes) : summaryLoading ? '—' : 'Unavailable'}
+          </div>
+          <p className="cu-stat-desc">Aggregate stored file bytes</p>
+        </div>
+      </div>
+
+      {error ? (
+        <ErrorState
+          title="Unable to load media"
+          message={error}
+          onRetry={() => void refreshMedia()}
+        />
+      ) : null}
 
       <section className="cu-card" aria-label="Media search and filters">
-        <form
-          onSubmit={handleFilterSubmit}
-          className="cu-filter-grid"
-        >
+        <form onSubmit={handleFilterSubmit} className="cu-filter-grid">
           <div className="cu-field">
             <label htmlFor="media-search" className="cu-label">
               Filename / caption
@@ -295,27 +450,27 @@ export function AdminMediaPage() {
 
           <div className="cu-field">
             <label htmlFor="media-filter-group" className="cu-label">
-              Group ID
+              Group Name
             </label>
             <input
               id="media-filter-group"
               type="text"
               className="cu-input"
-              placeholder="UUID"
-              value={groupIdInput}
-              onChange={(event) => setGroupIdInput(event.target.value)}
+              placeholder="e.g. CircleUp Team"
+              value={groupNameInput}
+              onChange={(event) => setGroupNameInput(event.target.value)}
             />
           </div>
 
           <div className="cu-field">
             <label htmlFor="media-filter-uploader" className="cu-label">
-              Uploaded by
+              Uploaded by (name or email)
             </label>
             <input
               id="media-filter-uploader"
               type="text"
               className="cu-input"
-              placeholder="UUID"
+              placeholder="e.g. alice@example.com"
               value={uploadedByInput}
               onChange={(event) => setUploadedByInput(event.target.value)}
             />
@@ -426,121 +581,122 @@ export function AdminMediaPage() {
         </form>
       </section>
 
-      <div className={selectedMediaId ? 'cu-master-detail cu-master-detail--open' : 'cu-master-detail'}>
-        <section className="cu-card" aria-labelledby="media-table-heading">
-          <div className="cu-panel-header">
-            <div>
-              <h2 id="media-table-heading" className="cu-panel-title">
-                Media Metadata
-              </h2>
-              <p className="cu-panel-subtitle">
-                {data ? `${data.totalElements} item(s) matched` : 'Loading media items...'}
-              </p>
-            </div>
-            <button
-              type="button"
-              className="cu-btn cu-btn--sm"
-              onClick={() => void refreshMedia()}
-              disabled={loading}
-            >
-              Refresh
-            </button>
+      <section className="cu-card" aria-labelledby="media-table-heading">
+        <div className="cu-panel-header">
+          <div>
+            <h2 id="media-table-heading" className="cu-panel-title">
+              Media Metadata
+            </h2>
+            <p className="cu-panel-subtitle cu-tabular">
+              {data ? `${data.totalElements} item(s) matched` : 'Loading media items...'}
+            </p>
           </div>
+        </div>
 
-          {loading ? (
-            <p className="cu-muted">Loading media items...</p>
-          ) : items.length === 0 ? (
-            <p className="cu-muted">No media items match the current filters.</p>
-          ) : (
-            <div className="cu-table-wrap">
-              <table className="cu-table">
-                <thead>
-                  <tr style={{ textAlign: 'left', borderBottom: '1px solid var(--border)' }}>
-                    <th style={{ padding: '0.6rem 0.5rem' }}>Filename</th>
-                    <th style={{ padding: '0.6rem 0.5rem' }}>Type</th>
-                    <th style={{ padding: '0.6rem 0.5rem' }}>Status</th>
-                    <th style={{ padding: '0.6rem 0.5rem' }}>Size</th>
-                    <th style={{ padding: '0.6rem 0.5rem' }}>Group ID</th>
-                    <th style={{ padding: '0.6rem 0.5rem' }}>Created</th>
-                    <th style={{ padding: '0.6rem 0.5rem', textAlign: 'right' }}>Actions</th>
+        {loading ? (
+          <TableSkeleton rows={6} columns={8} />
+        ) : items.length === 0 ? (
+          <EmptyState
+            icon={<ImageIcon size={20} />}
+            title="No media items found"
+            description="No media items match the current filters."
+          />
+        ) : (
+          <div className="cu-table-wrap cu-table-wrap--sticky">
+            <table className="cu-table">
+              <thead>
+                <tr>
+                  <th>Filename</th>
+                  <th>Type</th>
+                  <th>Status</th>
+                  <th>Size</th>
+                  <th>Group Name</th>
+                  <th>Uploaded By</th>
+                  <th>Created</th>
+                  <th style={{ textAlign: 'right' }}>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {items.map((item) => (
+                  <tr key={item.id}>
+                    <td style={{ fontWeight: 500 }}>{item.originalFilename}</td>
+                    <td>
+                      <span className="cu-badge cu-badge--muted">{item.mediaType}</span>
+                    </td>
+                    <td>
+                      <span className={statusBadgeClass(item.uploadStatus)}>
+                        {item.uploadStatus}
+                      </span>
+                    </td>
+                    <td className="cu-tabular" style={{ whiteSpace: 'nowrap' }}>
+                      {formatBytes(item.fileSizeBytes)}
+                    </td>
+                    <td>{resolveGroupName(item.groupId)}</td>
+                    <td>{resolveUploaderName(item.uploadedBy)}</td>
+                    <td style={{ fontSize: '0.84rem', whiteSpace: 'nowrap' }}>
+                      {formatDisplayDate(item.createdAt)}
+                    </td>
+                    <td style={{ textAlign: 'right' }}>
+                      <RowActionsMenu
+                        label={`Actions for ${item.originalFilename}`}
+                        items={[
+                          {
+                            label: 'View details',
+                            onClick: () => void openMediaDetails(item.id),
+                          },
+                        ]}
+                      />
+                    </td>
                   </tr>
-                </thead>
-                <tbody>
-                  {items.map((item) => (
-                    <tr key={item.id} style={{ borderBottom: '1px solid var(--border)' }}>
-                      <td style={{ padding: '0.7rem 0.5rem', fontWeight: 500 }}>
-                        {item.originalFilename}
-                      </td>
-                      <td style={{ padding: '0.7rem 0.5rem' }}>
-                        <span className="cu-badge cu-badge--muted">{item.mediaType}</span>
-                      </td>
-                      <td style={{ padding: '0.7rem 0.5rem' }}>
-                        <span className={statusBadgeClass(item.uploadStatus)}>
-                          {item.uploadStatus}
-                        </span>
-                      </td>
-                      <td style={{ padding: '0.7rem 0.5rem', fontSize: '0.85rem' }}>
-                        {formatBytes(item.fileSizeBytes)}
-                      </td>
-                      <td style={{ padding: '0.7rem 0.5rem', fontSize: '0.8rem' }}>
-                        <code>{item.groupId}</code>
-                      </td>
-                      <td style={{ padding: '0.7rem 0.5rem', fontSize: '0.85rem' }}>
-                        {formatTimestamp(item.createdAt)}
-                      </td>
-                      <td style={{ padding: '0.7rem 0.5rem', textAlign: 'right' }}>
-                        <button
-                          type="button"
-                          className="cu-btn cu-btn--sm"
-                          onClick={() => void openMediaDetails(item.id)}
-                        >
-                          View details
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
 
-          {data && data.totalElements > 0 ? (
-            <div
-              style={{
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-                marginTop: '1rem',
-                gap: '0.75rem',
-              }}
-            >
-              <span className="cu-muted" style={{ fontSize: '0.875rem' }}>
-                Page {data.page + 1} of {totalPages}
-              </span>
-              <div className="cu-filter-actions">
-                <button
-                  type="button"
-                  className="cu-btn cu-btn--sm"
-                  disabled={!data.hasPrevious || loading}
-                  onClick={() => setPage((prev) => Math.max(prev - 1, 0))}
-                >
-                  Previous
-                </button>
-                <button
-                  type="button"
-                  className="cu-btn cu-btn--sm"
-                  disabled={!data.hasNext || loading}
-                  onClick={() => setPage((prev) => prev + 1)}
-                >
-                  Next
-                </button>
-              </div>
+        {data && data.totalElements > 0 ? (
+          <div className="cu-pagination">
+            <span className="cu-muted cu-tabular" style={{ fontSize: '0.84rem' }}>
+              Page {data.page + 1} of {totalPages}
+            </span>
+            <div className="cu-filter-actions">
+              <button
+                type="button"
+                className="cu-btn cu-btn--sm"
+                disabled={!data.hasPrevious || loading}
+                onClick={() => setPage((prev) => Math.max(prev - 1, 0))}
+              >
+                Previous
+              </button>
+              <button
+                type="button"
+                className="cu-btn cu-btn--sm"
+                disabled={!data.hasNext || loading}
+                onClick={() => setPage((prev) => prev + 1)}
+              >
+                Next
+              </button>
             </div>
-          ) : null}
-        </section>
+          </div>
+        ) : null}
+      </section>
 
-        {selectedMediaId ? (
-          <section className="cu-card" aria-labelledby="media-detail-heading">
+      {selectedMediaId ? (
+        <div
+          className="cu-modal-backdrop"
+          data-testid="media-details-backdrop"
+          onClick={(event) => {
+            if (event.target === event.currentTarget) {
+              closeDetails();
+            }
+          }}
+        >
+          <section
+            className="cu-card cu-modal-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="media-detail-heading"
+          >
             <div className="cu-panel-header">
               <div>
                 <h2 id="media-detail-heading" className="cu-panel-title">
@@ -549,6 +705,7 @@ export function AdminMediaPage() {
                 <p className="cu-panel-subtitle">Read-only metadata (no storage keys or downloads).</p>
               </div>
               <button
+                ref={closeButtonRef}
                 type="button"
                 className="cu-btn cu-btn--ghost cu-btn--sm"
                 onClick={closeDetails}
@@ -566,69 +723,68 @@ export function AdminMediaPage() {
             ) : null}
 
             {detailLoading ? (
-              <p className="cu-muted">Loading media details...</p>
+              <TableSkeleton rows={5} columns={2} />
             ) : selectedMedia ? (
-              <dl
-                style={{
-                  display: 'grid',
-                  gridTemplateColumns: 'auto 1fr',
-                  gap: '0.5rem 1rem',
-                  margin: 0,
-                  fontSize: '0.875rem',
-                }}
-              >
-                <dt className="cu-muted">Media ID</dt>
-                <dd style={{ margin: 0, wordBreak: 'break-all' }}>
-                  <code>{selectedMedia.id}</code>
+              <dl className="cu-detail-list">
+                <dt>Media ID</dt>
+                <dd>
+                  <ShortId value={selectedMedia.id} label="Media ID" />
                 </dd>
 
-                <dt className="cu-muted">Filename</dt>
-                <dd style={{ margin: 0, fontWeight: 600 }}>{selectedMedia.originalFilename}</dd>
+                <dt>Filename</dt>
+                <dd style={{ fontWeight: 600 }}>{selectedMedia.originalFilename}</dd>
 
-                <dt className="cu-muted">Caption</dt>
-                <dd style={{ margin: 0 }}>{selectedMedia.caption || '—'}</dd>
+                <dt>Caption</dt>
+                <dd>{selectedMedia.caption || '—'}</dd>
 
-                <dt className="cu-muted">Type</dt>
-                <dd style={{ margin: 0 }}>{selectedMedia.mediaType}</dd>
+                <dt>Type</dt>
+                <dd>{selectedMedia.mediaType}</dd>
 
-                <dt className="cu-muted">Content Type</dt>
-                <dd style={{ margin: 0 }}>{selectedMedia.contentType}</dd>
+                <dt>Content Type</dt>
+                <dd>{selectedMedia.contentType}</dd>
 
-                <dt className="cu-muted">Upload Status</dt>
-                <dd style={{ margin: 0 }}>
+                <dt>Upload Status</dt>
+                <dd>
                   <span className={statusBadgeClass(selectedMedia.uploadStatus)}>
                     {selectedMedia.uploadStatus}
                   </span>
                 </dd>
 
-                <dt className="cu-muted">File Size</dt>
-                <dd style={{ margin: 0 }}>{formatBytes(selectedMedia.fileSizeBytes)}</dd>
+                <dt>File Size</dt>
+                <dd className="cu-tabular">{formatBytes(selectedMedia.fileSizeBytes)}</dd>
 
-                <dt className="cu-muted">Group ID</dt>
-                <dd style={{ margin: 0, wordBreak: 'break-all' }}>
-                  <code>{selectedMedia.groupId}</code>
+                <dt>Group Name</dt>
+                <dd style={{ fontWeight: 500 }}>{resolveGroupName(selectedMedia.groupId)}</dd>
+
+                <dt>Group ID</dt>
+                <dd>
+                  <ShortId value={selectedMedia.groupId} label="Group ID" />
                 </dd>
 
-                <dt className="cu-muted">Album ID</dt>
-                <dd style={{ margin: 0, wordBreak: 'break-all' }}>
-                  {selectedMedia.albumId ? <code>{selectedMedia.albumId}</code> : '—'}
+                <dt>Album ID</dt>
+                <dd>
+                  {selectedMedia.albumId ? (
+                    <ShortId value={selectedMedia.albumId} label="Album ID" />
+                  ) : (
+                    '—'
+                  )}
                 </dd>
 
-                <dt className="cu-muted">Uploaded By</dt>
-                <dd style={{ margin: 0, wordBreak: 'break-all' }}>
-                  <code>{selectedMedia.uploadedBy}</code>
+                <dt>Uploaded By</dt>
+                <dd style={{ fontWeight: 500 }}>
+                  {resolveUploaderName(selectedMedia.uploadedBy)}
                 </dd>
 
-                <dt className="cu-muted">Created</dt>
-                <dd style={{ margin: 0 }}>{formatTimestamp(selectedMedia.createdAt)}</dd>
+                <dt>Created</dt>
+                <dd className="cu-tabular">{formatDisplayDate(selectedMedia.createdAt)}</dd>
 
-                <dt className="cu-muted">Updated</dt>
-                <dd style={{ margin: 0 }}>{formatTimestamp(selectedMedia.updatedAt)}</dd>
+                <dt>Updated</dt>
+                <dd className="cu-tabular">{formatDisplayDate(selectedMedia.updatedAt)}</dd>
               </dl>
             ) : null}
           </section>
-        ) : null}
-      </div>
+        </div>
+      ) : null}
     </div>
   );
 }

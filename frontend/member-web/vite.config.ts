@@ -16,7 +16,7 @@ export default defineConfig(({ mode }) => {
       strictPort: true,
 
       allowedHosts: [
-        'iqpum-110-172-151-105.free.pinggy.net',
+        'fvtah-14-102-13-146.run.pinggy-free.link',
       ],
 
       proxy: {
