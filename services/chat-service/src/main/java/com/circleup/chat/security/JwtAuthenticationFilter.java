@@ -1,0 +1,103 @@
+package com.circleup.chat.security;
+
+import jakarta.servlet.FilterChain;
+import jakarta.servlet.ServletException;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.http.HttpHeaders;
+import org.springframework.lang.NonNull;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.jwt.JwtException;
+import org.springframework.security.web.authentication.WebAuthenticationDetailsSource;
+import org.springframework.stereotype.Component;
+import org.springframework.web.filter.OncePerRequestFilter;
+
+import java.io.IOException;
+import java.util.List;
+import java.util.Objects;
+import java.util.UUID;
+
+@Component
+public class JwtAuthenticationFilter extends OncePerRequestFilter {
+
+	public static final String AUTH_ERROR_CODE_ATTRIBUTE = "circleup.auth.error_code";
+	public static final String ERROR_CODE_UNAUTHORIZED = "UNAUTHORIZED";
+	public static final String ERROR_CODE_TOKEN_EXPIRED = "TOKEN_EXPIRED";
+	public static final String ERROR_CODE_INVALID_TOKEN = "INVALID_TOKEN";
+	public static final String ERROR_CODE_TOKEN_REVOKED = "TOKEN_REVOKED";
+	public static final String ERROR_CODE_REVOCATION_UNAVAILABLE = "AUTH_REVOCATION_UNAVAILABLE";
+
+	private static final String BEARER_PREFIX = "Bearer ";
+
+	private final JwtValidationService jwtValidationService;
+	private final AccessTokenVersionStore tokenVersionStore;
+
+	public JwtAuthenticationFilter(JwtValidationService jwtValidationService, AccessTokenVersionStore tokenVersionStore) {
+		this.jwtValidationService = Objects.requireNonNull(jwtValidationService);
+		this.tokenVersionStore = Objects.requireNonNull(tokenVersionStore);
+	}
+
+	@Override
+	protected void doFilterInternal(
+			@NonNull HttpServletRequest request,
+			@NonNull HttpServletResponse response,
+			@NonNull FilterChain filterChain
+	) throws ServletException, IOException {
+		String authHeader = request.getHeader(HttpHeaders.AUTHORIZATION);
+		if (authHeader == null || !authHeader.startsWith(BEARER_PREFIX)) {
+			filterChain.doFilter(request, response);
+			return;
+		}
+		String token = authHeader.substring(BEARER_PREFIX.length()).trim();
+		if (token.isEmpty()) {
+			SecurityContextHolder.clearContext();
+			request.setAttribute(AUTH_ERROR_CODE_ATTRIBUTE, ERROR_CODE_INVALID_TOKEN);
+			filterChain.doFilter(request, response);
+			return;
+		}
+		try {
+			Jwt claims = jwtValidationService.parseAndValidateToken(token);
+			UUID userId = jwtValidationService.extractUserId(claims);
+			Long tokenVersion = JwtValidationService.extractTokenVersion(claims);
+			if (tokenVersion == null) {
+				SecurityContextHolder.clearContext();
+				request.setAttribute(AUTH_ERROR_CODE_ATTRIBUTE, ERROR_CODE_INVALID_TOKEN);
+				filterChain.doFilter(request, response);
+				return;
+			}
+			AccessTokenVersionStore.ValidationStatus status =
+					tokenVersionStore.validateTokenVersion(userId, tokenVersion);
+			if (status == AccessTokenVersionStore.ValidationStatus.UNAVAILABLE) {
+				SecurityContextHolder.clearContext();
+				request.setAttribute(AUTH_ERROR_CODE_ATTRIBUTE, ERROR_CODE_REVOCATION_UNAVAILABLE);
+				filterChain.doFilter(request, response);
+				return;
+			}
+			if (status != AccessTokenVersionStore.ValidationStatus.VALID) {
+				SecurityContextHolder.clearContext();
+				request.setAttribute(AUTH_ERROR_CODE_ATTRIBUTE, ERROR_CODE_TOKEN_REVOKED);
+				filterChain.doFilter(request, response);
+				return;
+			}
+			if (SecurityContextHolder.getContext().getAuthentication() == null) {
+				List<SimpleGrantedAuthority> authorities = jwtValidationService.extractRoles(claims).stream()
+						.map(SimpleGrantedAuthority::new)
+						.toList();
+				UsernamePasswordAuthenticationToken auth =
+						new UsernamePasswordAuthenticationToken(userId.toString(), null, authorities);
+				auth.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
+				SecurityContextHolder.getContext().setAuthentication(auth);
+			}
+		} catch (JwtValidationService.ExpiredTokenException ex) {
+			SecurityContextHolder.clearContext();
+			request.setAttribute(AUTH_ERROR_CODE_ATTRIBUTE, ERROR_CODE_TOKEN_EXPIRED);
+		} catch (JwtException | IllegalArgumentException ex) {
+			SecurityContextHolder.clearContext();
+			request.setAttribute(AUTH_ERROR_CODE_ATTRIBUTE, ERROR_CODE_INVALID_TOKEN);
+		}
+		filterChain.doFilter(request, response);
+	}
+}

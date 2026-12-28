@@ -1,0 +1,122 @@
+package com.circleup.chat.controller;
+
+import com.circleup.chat.dto.ChatDtos.ConversationResponse;
+import com.circleup.chat.dto.ChatDtos.CreateDirectConversationRequest;
+import com.circleup.chat.dto.ChatDtos.MessagePageResponse;
+import com.circleup.chat.dto.ChatDtos.MessageResponse;
+import com.circleup.chat.dto.ChatDtos.ParticipantResponse;
+import com.circleup.chat.dto.ChatDtos.SendMessageRequest;
+import com.circleup.chat.dto.ChatDtos.UpdateReadPositionRequest;
+import com.circleup.chat.dto.ChatDtos.UserSearchResult;
+import com.circleup.chat.service.ChatService;
+import jakarta.validation.Valid;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.authentication.InsufficientAuthenticationException;
+import org.springframework.security.core.Authentication;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.util.List;
+import java.util.UUID;
+
+@RestController
+@RequestMapping("/api/chat")
+public class ChatController {
+
+	private final ChatService chatService;
+
+	public ChatController(ChatService chatService) {
+		this.chatService = chatService;
+	}
+
+	@PostMapping("/conversations/direct")
+	public ResponseEntity<ConversationResponse> createOrGetDirect(
+			@Valid @RequestBody CreateDirectConversationRequest request,
+			Authentication authentication
+	) {
+		UUID callerId = extractUserId(authentication);
+		return ResponseEntity.ok(chatService.getOrCreateDirectConversation(callerId, request.targetUserId()));
+	}
+
+	@PostMapping("/conversations/group/{groupId}")
+	public ResponseEntity<ConversationResponse> createOrGetGroup(
+			@PathVariable UUID groupId,
+			Authentication authentication
+	) {
+		UUID callerId = extractUserId(authentication);
+		return ResponseEntity.ok(chatService.getOrCreateGroupConversation(callerId, groupId));
+	}
+
+	@GetMapping("/conversations")
+	public ResponseEntity<List<ConversationResponse>> listMyConversations(Authentication authentication) {
+		UUID callerId = extractUserId(authentication);
+		return ResponseEntity.ok(chatService.listMyConversations(callerId));
+	}
+
+	@GetMapping("/conversations/{conversationId}")
+	public ResponseEntity<ConversationResponse> getConversation(
+			@PathVariable UUID conversationId,
+			Authentication authentication
+	) {
+		UUID callerId = extractUserId(authentication);
+		return ResponseEntity.ok(chatService.getConversationDetails(callerId, conversationId));
+	}
+
+	@GetMapping("/conversations/{conversationId}/messages")
+	public ResponseEntity<MessagePageResponse> getMessages(
+			@PathVariable UUID conversationId,
+			@RequestParam(defaultValue = "0") int page,
+			@RequestParam(defaultValue = "30") int size,
+			Authentication authentication
+	) {
+		UUID callerId = extractUserId(authentication);
+		return ResponseEntity.ok(chatService.getMessages(callerId, conversationId, page, size));
+	}
+
+	@PostMapping("/conversations/{conversationId}/messages")
+	public ResponseEntity<MessageResponse> sendMessage(
+			@PathVariable UUID conversationId,
+			@Valid @RequestBody SendMessageRequest request,
+			Authentication authentication
+	) {
+		UUID callerId = extractUserId(authentication);
+		return ResponseEntity.status(HttpStatus.CREATED)
+				.body(chatService.sendMessage(callerId, conversationId, request));
+	}
+
+	@PutMapping("/conversations/{conversationId}/read")
+	public ResponseEntity<ParticipantResponse> updateReadPosition(
+			@PathVariable UUID conversationId,
+			@Valid @RequestBody UpdateReadPositionRequest request,
+			Authentication authentication
+	) {
+		UUID callerId = extractUserId(authentication);
+		return ResponseEntity.ok(chatService.updateReadPosition(callerId, conversationId, request.lastReadMessageId()));
+	}
+
+	@GetMapping("/users/search")
+	public ResponseEntity<List<UserSearchResult>> searchUsers(
+			@RequestParam("q") String query,
+			@RequestParam(defaultValue = "10") int limit
+	) {
+		return ResponseEntity.ok(chatService.searchUsers(query, limit));
+	}
+
+	private static UUID extractUserId(Authentication authentication) {
+		if (authentication == null || authentication.getName() == null || authentication.getName().isBlank()) {
+			throw new InsufficientAuthenticationException("Authenticated user identity is missing.");
+		}
+		try {
+			return UUID.fromString(authentication.getName());
+		} catch (IllegalArgumentException ex) {
+			throw new InsufficientAuthenticationException("Authenticated user subject must be a valid UUID.");
+		}
+	}
+}
