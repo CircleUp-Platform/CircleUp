@@ -74,53 +74,52 @@ export function ChatPage() {
     [groupNameById, profiles, user?.id],
   );
 
-  const loadInitial = useCallback(async () => {
-    if (!user?.id) return;
-    setLoading(true);
-    setNotice(null);
-    const [convRes, groupRes] = await Promise.allSettled([
-      chatApi.listConversations(),
-      groupsApi.listGroupsForMember(user.id),
-    ]);
-    if (convRes.status === 'fulfilled') {
-      setConversations(convRes.value);
-      setSelectedId((prev) => prev ?? convRes.value[0]?.conversationId ?? null);
-    } else {
-      setNotice('Chat Service is not reachable yet. Confirm chat-service is started and migrated.');
-    }
-    if (groupRes.status === 'fulfilled') {
-      setGroups(groupRes.value);
-    }
-    setLoading(false);
+  useEffect(() => {
+    const userId = user?.id;
+    if (!userId) return;
+    let cancelled = false;
+    void (async () => {
+      const [convRes, groupRes] = await Promise.allSettled([
+        chatApi.listConversations(),
+        groupsApi.listGroupsForMember(userId),
+      ]);
+      if (cancelled) return;
+      setNotice(null);
+      if (convRes.status === 'fulfilled') {
+        setConversations(convRes.value);
+        setSelectedId((prev) => prev ?? convRes.value[0]?.conversationId ?? null);
+      } else {
+        setNotice('Chat Service is not reachable yet. Confirm chat-service is started and migrated.');
+      }
+      if (groupRes.status === 'fulfilled') {
+        setGroups(groupRes.value);
+      }
+      setLoading(false);
+    })();
+    return () => {
+      cancelled = true;
+    };
   }, [user?.id]);
 
   useEffect(() => {
-    void loadInitial();
-  }, [loadInitial]);
-
-  useEffect(() => {
-    if (!selectedId) {
-      setMessages([]);
-      setHasMore(false);
-      return;
-    }
+    if (!selectedId) return;
     let cancelled = false;
-    setPage(0);
-    void chatApi
-      .getMessages(selectedId, 0, 30)
-      .then((res) => {
+    void (async () => {
+      try {
+        const res = await chatApi.getMessages(selectedId, 0, 30);
         if (cancelled) return;
         const chronological = [...res.items].reverse();
         setMessages(chronological);
+        setPage(0);
         setHasMore(res.hasNext);
         const last = chronological[chronological.length - 1];
         if (last) {
           void chatApi.updateReadPosition(selectedId, last.messageId).catch(() => {});
         }
-      })
-      .catch(() => {
+      } catch {
         if (!cancelled) setNotice('Failed to load messages for this conversation.');
-      });
+      }
+    })();
 
     const client = createChatStompClient({
       onConnectionChange: (isUp) => {
@@ -151,6 +150,13 @@ export function ChatPage() {
     };
   }, [selectedId]);
 
+  const selectConversation = (conversationId: string) => {
+    setPage(0);
+    setMessages([]);
+    setHasMore(false);
+    setSelectedId(conversationId);
+  };
+
   useEffect(() => {
     if (typeof bottomRef.current?.scrollIntoView === 'function') {
       bottomRef.current.scrollIntoView({ behavior: 'smooth' });
@@ -178,7 +184,7 @@ export function ChatPage() {
       setConversations((prev) =>
         prev.some((c) => c.conversationId === conv.conversationId) ? prev : [conv, ...prev],
       );
-      setSelectedId(conv.conversationId);
+      selectConversation(conv.conversationId);
       setSearchResults([]);
       setSearchQuery('');
     } catch {
@@ -193,7 +199,7 @@ export function ChatPage() {
       setConversations((prev) =>
         prev.some((c) => c.conversationId === conv.conversationId) ? prev : [conv, ...prev],
       );
-      setSelectedId(conv.conversationId);
+      selectConversation(conv.conversationId);
     } catch {
       setNotice('Could not open group conversation.');
     }
@@ -236,7 +242,7 @@ export function ChatPage() {
       return;
     }
     try {
-      await callsApi.startCall({ groupId: selected.groupId, type });
+      await callsApi.startCall({ groupId: selected.groupId, callType: type });
       setNotice(`${type === 'VIDEO' ? 'Video' : 'Voice'} call started. Open Calls to join the LiveKit room.`);
     } catch {
       setNotice('Unable to start call. Confirm Call Service and LiveKit are configured.');
@@ -300,7 +306,7 @@ export function ChatPage() {
                     key={c.conversationId}
                     type="button"
                     className={`cu-chat__item${c.conversationId === selectedId ? ' cu-chat__item--active' : ''}`}
-                    onClick={() => setSelectedId(c.conversationId)}
+                    onClick={() => selectConversation(c.conversationId)}
                   >
                     <div style={{ display: 'flex', justifyContent: 'space-between', gap: '0.5rem' }}>
                       <strong>{getConversationTitle(c)}</strong>
@@ -336,6 +342,7 @@ export function ChatPage() {
           {!selected ? (
             <div style={{ padding: '2rem' }}>
               <EmptyState
+                icon={<span aria-hidden="true">💬</span>}
                 title="Select a conversation"
                 description="Choose a conversation on the left, search for a member, or open one of your groups."
               />
