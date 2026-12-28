@@ -1,5 +1,9 @@
 package com.circleup.report.service;
 
+import com.circleup.grpc.notification.v1.NotificationReferenceType;
+import com.circleup.grpc.notification.v1.NotificationType;
+import com.circleup.report.client.NotificationEventPublisher;
+import com.circleup.report.client.NotificationEventPublisher.NotificationPayload;
 import com.circleup.report.dto.CreateReportRequest;
 import com.circleup.report.dto.ModerationActionResponse;
 import com.circleup.report.dto.ModerationDecisionRequest;
@@ -38,22 +42,28 @@ public class ReportService {
 	private final ReportRepository reportRepository;
 	private final ModerationActionRepository moderationActionRepository;
 	private final MeterRegistry meterRegistry;
+	private final NotificationEventPublisher notificationPublisher;
+	private final List<UUID> moderationRecipientIds;
 
 	public ReportService(
 			ReportRepository reportRepository,
 			ModerationActionRepository moderationActionRepository
 	) {
-		this(reportRepository, moderationActionRepository, (MeterRegistry) null);
+		this(reportRepository, moderationActionRepository, (MeterRegistry) null, null, List.of());
 	}
 
 	@Autowired
 	public ReportService(
 			ReportRepository reportRepository,
 			ModerationActionRepository moderationActionRepository,
-			ObjectProvider<MeterRegistry> meterRegistryProvider
+			ObjectProvider<MeterRegistry> meterRegistryProvider,
+			ObjectProvider<NotificationEventPublisher> notificationPublisherProvider,
+			@org.springframework.beans.factory.annotation.Value("${circleup.report.moderation-recipient-ids:}") String recipientIdsConfig
 	) {
 		this(reportRepository, moderationActionRepository,
-				meterRegistryProvider != null ? meterRegistryProvider.getIfAvailable() : null);
+				meterRegistryProvider != null ? meterRegistryProvider.getIfAvailable() : null,
+				notificationPublisherProvider != null ? notificationPublisherProvider.getIfAvailable() : null,
+				parseUuidList(recipientIdsConfig));
 	}
 
 	ReportService(
@@ -61,9 +71,30 @@ public class ReportService {
 			ModerationActionRepository moderationActionRepository,
 			MeterRegistry meterRegistry
 	) {
+		this(reportRepository, moderationActionRepository, meterRegistry, null, List.of());
+	}
+
+	ReportService(
+			ReportRepository reportRepository,
+			ModerationActionRepository moderationActionRepository,
+			MeterRegistry meterRegistry,
+			NotificationEventPublisher notificationPublisher
+	) {
+		this(reportRepository, moderationActionRepository, meterRegistry, notificationPublisher, List.of());
+	}
+
+	ReportService(
+			ReportRepository reportRepository,
+			ModerationActionRepository moderationActionRepository,
+			MeterRegistry meterRegistry,
+			NotificationEventPublisher notificationPublisher,
+			List<UUID> moderationRecipientIds
+	) {
 		this.reportRepository = reportRepository;
 		this.moderationActionRepository = moderationActionRepository;
 		this.meterRegistry = meterRegistry;
+		this.notificationPublisher = notificationPublisher;
+		this.moderationRecipientIds = moderationRecipientIds != null ? List.copyOf(moderationRecipientIds) : List.of();
 	}
 
 	@Transactional
@@ -93,6 +124,26 @@ public class ReportService {
 			Report saved = reportRepository.saveAndFlush(report);
 			if (meterRegistry != null) {
 				meterRegistry.counter(METRIC_REPORTS_CREATED, "target_type", saved.getTargetType().name()).increment();
+			}
+			// Notify configured authorized moderation recipients post-commit with minimal PII-free payload
+			if (notificationPublisher != null && !moderationRecipientIds.isEmpty()) {
+				String targetLabel = saved.getTargetType().name().toLowerCase();
+				for (UUID recipientId : moderationRecipientIds) {
+					if (recipientId == null || recipientId.equals(reporterUserId)) {
+						continue;
+					}
+					notificationPublisher.publishAfterCommit(new NotificationPayload(
+							recipientId.toString(),
+							reporterUserId.toString(),
+							NotificationType.REPORT_SUBMITTED,
+							"New report submitted",
+							"A new " + targetLabel + " report is awaiting moderation review.",
+							NotificationReferenceType.REPORT,
+							saved.getId().toString(),
+							null,
+							"REPORT_SUBMITTED:" + saved.getId() + ":" + recipientId
+					));
+				}
 			}
 			return ReportResponse.from(saved, Collections.emptyList());
 		} catch (DataIntegrityViolationException ex) {
@@ -208,6 +259,26 @@ public class ReportService {
 		));
 		recordModerationAction(actionType);
 
+		if (notificationPublisher != null) {
+			String reportIdStr = saved.getId().toString();
+			String recipientIdStr = saved.getReporterUserId().toString();
+			String groupIdStr = saved.getTargetType() == ReportTargetType.GROUP
+					? saved.getTargetId().toString()
+					: null;
+			String dedupKey = "REPORT_DECISION:" + reportIdStr + ":" + decision.name() + ":" + recipientIdStr;
+			notificationPublisher.publishAfterCommit(new NotificationPayload(
+					recipientIdStr,
+					adminUserId.toString(),
+					NotificationType.REPORT_DECISION,
+					"Report decision",
+					"Your report has been marked as " + decision.name() + ".",
+					NotificationReferenceType.REPORT,
+					reportIdStr,
+					groupIdStr,
+					dedupKey
+			));
+		}
+
 		return toAdminResponse(saved);
 	}
 
@@ -229,6 +300,25 @@ public class ReportService {
 		if (!isAdmin) {
 			throw new ReportAccessDeniedException("Administrator privileges are required.");
 		}
+	}
+
+	private static List<UUID> parseUuidList(String raw) {
+		if (raw == null || raw.isBlank()) {
+			return List.of();
+		}
+		return java.util.Arrays.stream(raw.split(","))
+				.map(String::trim)
+				.filter(s -> !s.isEmpty())
+				.map(s -> {
+					try {
+						return UUID.fromString(s);
+					} catch (IllegalArgumentException ex) {
+						return null;
+					}
+				})
+				.filter(java.util.Objects::nonNull)
+				.distinct()
+				.toList();
 	}
 
 	private static String trimToNull(String value) {

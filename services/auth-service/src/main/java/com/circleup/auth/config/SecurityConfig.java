@@ -95,7 +95,15 @@ public class SecurityConfig {
 							"/api/auth/verify-email",
 							"/api/auth/resend-verification",
 							"/api/auth/forgot-password",
-							"/api/auth/reset-password"
+							"/api/auth/reset-password",
+							"/api/auth/guardian-consent/confirm",
+							"/api/auth/guardian-consent/resend"
+					).permitAll();
+					auth.requestMatchers(
+							HttpMethod.GET,
+							"/api/auth/guardian-consent/confirm",
+							"/internal/rules/resolve",
+							"/internal/rules/eligibility/**"
 					).permitAll();
 					auth.requestMatchers("/api/admin/**").hasRole("ADMIN");
 					auth.anyRequest().authenticated();

@@ -1,6 +1,10 @@
 package com.circleup.call.entity;
 
 public enum ParticipantStatus {
+	RINGING,
 	JOINED,
-	LEFT
+	DECLINED,
+	LEFT,
+	MISSED,
+	CANCELLED
 }

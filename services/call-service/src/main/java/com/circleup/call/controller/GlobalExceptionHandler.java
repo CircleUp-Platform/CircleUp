@@ -66,6 +66,11 @@ public class GlobalExceptionHandler {
 		return build(HttpStatus.BAD_REQUEST, "INVALID_ARGUMENT", "Invalid request parameter format.", req, Collections.emptyList());
 	}
 
+	@ExceptionHandler(IllegalArgumentException.class)
+	public ResponseEntity<ApiErrorResponse> handleIllegalArgument(IllegalArgumentException ex, HttpServletRequest req) {
+		return build(HttpStatus.BAD_REQUEST, "INVALID_ARGUMENT", ex.getMessage(), req, Collections.emptyList());
+	}
+
 	@ExceptionHandler(HttpMessageNotReadableException.class)
 	public ResponseEntity<ApiErrorResponse> handleUnreadableBody(HttpMessageNotReadableException ex, HttpServletRequest req) {
 		return build(

@@ -1,6 +1,8 @@
 package com.circleup.call.client;
 
 import com.circleup.grpc.group.v1.GroupServiceGrpc;
+import com.circleup.grpc.group.v1.ListGroupMemberIdsRequest;
+import com.circleup.grpc.group.v1.ListGroupMemberIdsResponse;
 import com.circleup.grpc.group.v1.MembershipRequest;
 import com.circleup.grpc.group.v1.MembershipResponse;
 import io.grpc.ManagedChannel;
@@ -20,6 +22,7 @@ import javax.net.ssl.SSLException;
 import java.io.File;
 import java.time.Duration;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
@@ -102,6 +105,32 @@ public class GrpcGroupMembershipClient implements GroupMembershipClient {
 			log.warn("Group Service gRPC membership check failed unexpectedly ({}, group={})",
 					ex.getClass().getSimpleName(), groupId);
 			throw new GroupMembershipUnavailableException("Group membership verification is currently unavailable.", ex);
+		}
+	}
+
+	@Override
+	public GroupMembers listGroupMembers(UUID groupId) {
+		Objects.requireNonNull(groupId, "Group ID must not be null");
+		ListGroupMemberIdsRequest request = ListGroupMemberIdsRequest.newBuilder()
+				.setGroupId(groupId.toString())
+				.build();
+		try {
+			ListGroupMemberIdsResponse response = blockingStub
+					.withDeadlineAfter(deadline.toMillis(), TimeUnit.MILLISECONDS)
+					.listGroupMemberIds(request);
+			List<UUID> memberIds = response.getMemberUserIdsList().stream()
+					.map(UUID::fromString)
+					.distinct()
+					.toList();
+			return new GroupMembers(memberIds, response.getGroupName());
+		} catch (StatusRuntimeException ex) {
+			log.warn("Group Service gRPC ListGroupMemberIds failed (status={}, group={})",
+					ex.getStatus().getCode(), groupId);
+			throw new GroupMembershipUnavailableException("Group member list lookup is currently unavailable.", ex);
+		} catch (RuntimeException ex) {
+			log.warn("Group Service gRPC ListGroupMemberIds failed unexpectedly ({}, group={})",
+					ex.getClass().getSimpleName(), groupId);
+			throw new GroupMembershipUnavailableException("Group member list lookup is currently unavailable.", ex);
 		}
 	}
 

@@ -68,6 +68,16 @@ export function LoginPage() {
         email: email.trim(),
         password,
       });
+      if (!response.accessToken) {
+        setApiError({
+          title: 'Guardian consent required',
+          message:
+            response.message ??
+            'Guardian consent verification is required before this account can be used.',
+          fieldErrors: {},
+        });
+        return;
+      }
       setSession({
         accessToken: response.accessToken,
         user: response.user,

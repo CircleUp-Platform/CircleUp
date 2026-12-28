@@ -3,6 +3,7 @@ package com.circleup.user_service.entity;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
+import java.time.LocalDate;
 
 /**
  * Database-mapped representation of one user profile row.
@@ -25,6 +26,7 @@ public class User {
     private String email;
     private String bio;
     private String profileImage;
+    private LocalDate dateOfBirth;
 
     /** Public constructor used by application code when creating profiles. */
     public User() {
@@ -70,5 +72,13 @@ public class User {
 
     public void setProfileImage(String profileImage) {
         this.profileImage = profileImage;
+    }
+
+    public LocalDate getDateOfBirth() {
+        return dateOfBirth;
+    }
+
+    public void setDateOfBirth(LocalDate dateOfBirth) {
+        this.dateOfBirth = dateOfBirth;
     }
 }

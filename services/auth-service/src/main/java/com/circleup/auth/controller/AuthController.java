@@ -129,8 +129,9 @@ public class AuthController {
 			HttpServletRequest httpRequest
 	) {
 		AuthResponse response = authService.register(request);
-		ResponseEntity.BodyBuilder builder = ResponseEntity.status(HttpStatus.CREATED);
-		if (refreshTokenProperties.isEnabled() && response.user() != null) {
+		boolean pendingConsent = "PENDING".equals(response.guardianConsentStatus()) || response.accessToken() == null;
+		ResponseEntity.BodyBuilder builder = ResponseEntity.status(pendingConsent ? HttpStatus.ACCEPTED : HttpStatus.CREATED);
+		if (!pendingConsent && refreshTokenProperties.isEnabled() && response.user() != null) {
 			RefreshTokenStore.IssuedRefreshToken issued = authService.issueRefreshToken(response.user().id());
 			if (issued != null) {
 				ResponseCookie cookie = refreshTokenCookieSupport.buildRefreshCookie(issued.rawToken(), issued.maxAge());
@@ -143,7 +144,8 @@ public class AuthController {
 				response.user() != null ? response.user().id() : null,
 				httpRequest
 		);
-		if (response.user() != null && response.user().id() != null && response.accessToken() != null) {
+		// Do not sync profile data to downstream services while minor guardian consent is PENDING.
+		if (!pendingConsent && response.user() != null && response.user().id() != null && response.accessToken() != null) {
 			userProfileSyncClient.syncAfterRegistration(
 					response.user().id(),
 					response.user().email(),

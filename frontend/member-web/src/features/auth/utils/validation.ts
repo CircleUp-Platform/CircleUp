@@ -18,6 +18,49 @@ export interface RegisterFormErrors {
   email?: string;
   password?: string;
   confirmPassword?: string;
+  dateOfBirth?: string;
+  guardianEmail?: string;
+  guardianRelationship?: string;
+}
+
+export function calculateAgeYears(dateOfBirth: string): number | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateOfBirth)) {
+    return null;
+  }
+  const [year, month, day] = dateOfBirth.split('-').map(Number);
+  const parsed = new Date(Date.UTC(year, month - 1, day));
+  if (
+    Number.isNaN(parsed.getTime()) ||
+    parsed.getUTCFullYear() !== year ||
+    parsed.getUTCMonth() !== month - 1 ||
+    parsed.getUTCDate() !== day
+  ) {
+    return null;
+  }
+  const now = new Date();
+  let age = now.getUTCFullYear() - year;
+  const monthDiff = now.getUTCMonth() + 1 - month;
+  if (monthDiff < 0 || (monthDiff === 0 && now.getUTCDate() < day)) {
+    age -= 1;
+  }
+  return age;
+}
+
+export function validateDateOfBirth(rawDob?: string): string | undefined {
+  if (!rawDob || rawDob.trim().length === 0) {
+    return undefined;
+  }
+  const age = calculateAgeYears(rawDob.trim());
+  if (age === null) {
+    return 'Enter a valid date of birth (YYYY-MM-DD).';
+  }
+  if (age < 0) {
+    return 'Date of birth cannot be in the future.';
+  }
+  if (age > 150) {
+    return 'Enter a realistic date of birth.';
+  }
+  return undefined;
 }
 
 export function validateFullName(rawName: string): string | undefined {
@@ -98,6 +141,9 @@ export function validateRegisterForm(
   password: string,
   confirmPassword: string,
   fullName?: string,
+  dateOfBirth?: string,
+  guardianEmail?: string,
+  guardianRelationship?: string,
 ): RegisterFormErrors {
   const errors: RegisterFormErrors = {};
   if (fullName !== undefined) {
@@ -119,6 +165,24 @@ export function validateRegisterForm(
     errors.confirmPassword = 'Please confirm your password.';
   } else if (confirmPassword !== password) {
     errors.confirmPassword = 'Passwords do not match.';
+  }
+
+  const dobError = validateDateOfBirth(dateOfBirth);
+  if (dobError) {
+    errors.dateOfBirth = dobError;
+  } else if (dateOfBirth && dateOfBirth.trim().length > 0) {
+    const age = calculateAgeYears(dateOfBirth.trim());
+    if (age !== null && age < 18) {
+      const guardianErr = validateEmail(guardianEmail ?? '');
+      if (guardianErr) {
+        errors.guardianEmail = 'A valid parent or guardian email is required for users under 18.';
+      } else if (guardianEmail && guardianEmail.trim().toLowerCase() === email.trim().toLowerCase()) {
+        errors.guardianEmail = 'Guardian email must be different from your account email.';
+      }
+      if (!guardianRelationship || !['PARENT', 'LEGAL_GUARDIAN'].includes(guardianRelationship)) {
+        errors.guardianRelationship = 'Select your relationship to the guardian.';
+      }
+    }
   }
 
   return errors;

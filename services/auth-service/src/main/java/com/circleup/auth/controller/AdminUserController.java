@@ -2,6 +2,7 @@ package com.circleup.auth.controller;
 
 import com.circleup.auth.dto.AdminUserPageResponse;
 import com.circleup.auth.dto.AdminUserResponse;
+import com.circleup.auth.dto.AdminUserSummaryResponse;
 import com.circleup.auth.dto.ApiErrorResponse;
 import com.circleup.auth.dto.UpdateUserRoleRequest;
 import com.circleup.auth.dto.UpdateUserStatusRequest;
@@ -94,6 +95,17 @@ public class AdminUserController {
 				metadata
 		);
 		return ResponseEntity.ok(response);
+	}
+
+	@GetMapping("/summary")
+	@Operation(summary = "Get user account metrics", description = "Returns aggregate registered, enabled, disabled, and admin account counts.")
+	@ApiResponses({
+			@ApiResponse(responseCode = "200", description = "Summary retrieved"),
+			@ApiResponse(responseCode = "401", description = "Authentication required", content = @Content(schema = @Schema(implementation = ApiErrorResponse.class))),
+			@ApiResponse(responseCode = "403", description = "Admin role required", content = @Content(schema = @Schema(implementation = ApiErrorResponse.class)))
+	})
+	public ResponseEntity<AdminUserSummaryResponse> getUserSummary() {
+		return ResponseEntity.ok(adminUserService.getUserSummary());
 	}
 
 	@GetMapping("/{id}")

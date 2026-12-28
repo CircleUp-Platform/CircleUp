@@ -63,6 +63,9 @@ export function AuthProvider({
   const refreshSession = useCallback(async (): Promise<string | null> => {
     try {
       const response = await authApi.refresh();
+      if (!response.accessToken) {
+        return null;
+      }
       setSession({
         accessToken: response.accessToken,
         user: response.user,
@@ -102,6 +105,10 @@ export function AuthProvider({
       .refresh()
       .then((response) => {
         if (!cancelled) {
+          if (!response.accessToken) {
+            clearSession();
+            return;
+          }
           setSession({
             accessToken: response.accessToken,
             user: response.user,

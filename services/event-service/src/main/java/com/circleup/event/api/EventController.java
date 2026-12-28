@@ -1,14 +1,18 @@
 package com.circleup.event.api;
 
 import com.circleup.event.api.dto.CreateEventRequest;
+import com.circleup.event.api.dto.EventReminderResponse;
 import com.circleup.event.api.dto.EventResponse;
 import com.circleup.event.api.dto.EventRsvpResponse;
 import com.circleup.event.api.dto.EventSummaryResponse;
 import com.circleup.event.api.dto.RsvpRequest;
 import com.circleup.event.api.dto.UpdateEventRequest;
 import com.circleup.event.security.AuthenticatedUserSupport;
+import com.circleup.event.service.EventReminderService;
 import com.circleup.event.service.EventRsvpService;
 import com.circleup.event.service.EventService;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -34,10 +38,33 @@ public class EventController {
 
 	private final EventService eventService;
 	private final EventRsvpService eventRsvpService;
+	private final EventReminderService eventReminderService;
 
 	public EventController(EventService eventService, EventRsvpService eventRsvpService) {
+		this(eventService, eventRsvpService, (EventReminderService) null);
+	}
+
+	@Autowired
+	public EventController(
+			EventService eventService,
+			EventRsvpService eventRsvpService,
+			ObjectProvider<EventReminderService> eventReminderServiceProvider
+	) {
+		this(
+				eventService,
+				eventRsvpService,
+				eventReminderServiceProvider != null ? eventReminderServiceProvider.getIfAvailable() : null
+		);
+	}
+
+	EventController(
+			EventService eventService,
+			EventRsvpService eventRsvpService,
+			EventReminderService eventReminderService
+	) {
 		this.eventService = eventService;
 		this.eventRsvpService = eventRsvpService;
+		this.eventReminderService = eventReminderService;
 	}
 
 	@PostMapping
@@ -106,5 +133,16 @@ public class EventController {
 			Authentication authentication) {
 		UUID actorUserId = AuthenticatedUserSupport.requireUserId(authentication);
 		return ResponseEntity.ok(eventRsvpService.getMyRsvp(actorUserId, eventId));
+	}
+
+	@GetMapping("/{eventId}/reminders")
+	public ResponseEntity<List<EventReminderResponse>> getEventReminders(
+			@PathVariable UUID eventId,
+			Authentication authentication) {
+		UUID actorUserId = AuthenticatedUserSupport.requireUserId(authentication);
+		if (eventReminderService == null) {
+			return ResponseEntity.ok(List.of());
+		}
+		return ResponseEntity.ok(eventReminderService.getEventReminders(actorUserId, eventId));
 	}
 }

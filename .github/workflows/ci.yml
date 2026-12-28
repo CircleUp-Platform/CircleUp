@@ -258,6 +258,23 @@ jobs:
           done
           echo "OK: All user_service.proto copies match SHA-256 $USER_HASH"
 
+          NOTIF_HASH=$(sha256sum contracts/proto/circleup/notification/v1/notification_service.proto | awk '{print $1}')
+          for copy in \
+            services/notification-service/src/main/proto/circleup/notification/v1/notification_service.proto \
+            services/group-service/src/main/proto/circleup/notification/v1/notification_service.proto \
+            services/expense-service/src/main/proto/circleup/notification/v1/notification_service.proto \
+            services/report-service/src/main/proto/circleup/notification/v1/notification_service.proto \
+            services/call-service/src/main/proto/circleup/notification/v1/notification_service.proto \
+            services/event-service/src/main/proto/circleup/notification/v1/notification_service.proto \
+            services/auth-service/src/main/proto/circleup/notification/v1/notification_service.proto; do
+            COPY_HASH=$(sha256sum "$copy" | awk '{print $1}')
+            if [ "$NOTIF_HASH" != "$COPY_HASH" ]; then
+              echo "ERROR: Protobuf contract drift detected in $copy"
+              exit 1
+            fi
+          done
+          echo "OK: All notification_service.proto copies match SHA-256 $NOTIF_HASH"
+
       - name: Check for insecure TLS patterns in gRPC services
         run: |
           if grep -rnE "InsecureTrustManager|NoopHostnameVerifier|TrustAll" services/*/src/main; then
@@ -281,6 +298,18 @@ jobs:
         run: |
           docker compose -f tests/e2e/compose.e2e.yml config --quiet
           docker compose -f tests/e2e/compose.full.yml config --quiet
+
+      - name: Verify Flyway migration version uniqueness per service
+        run: |
+          for dir in services/*/src/main/resources/db/migration; do
+            [ -d "$dir" ] || continue
+            dups=$(find "$dir" -maxdepth 1 -name 'V*.sql' -printf '%f\n' | sed 's/__.*//' | sort | uniq -d)
+            if [ -n "$dups" ]; then
+              echo "ERROR: Duplicate Flyway migration version(s) in $dir: $dups"
+              exit 1
+            fi
+          done
+          echo "OK: All Flyway migration versions are unique per service."
 
   docker-images:
     name: Docker Image - ${{ matrix.name }}
