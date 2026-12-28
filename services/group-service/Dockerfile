@@ -6,7 +6,9 @@ WORKDIR /app
 COPY pom.xml .
 COPY mvnw .
 COPY .mvn .mvn
-RUN sed -i 's/\r$//' mvnw && chmod +x mvnw && ./mvnw -B dependency:resolve
+RUN sed -i 's/\r$//' mvnw && chmod +x mvnw \
+    && MVNW_VERBOSE=true ./mvnw --version \
+    && ./mvnw -B dependency:resolve
 
 COPY src ./src
 RUN ./mvnw -B clean package -DskipTests
