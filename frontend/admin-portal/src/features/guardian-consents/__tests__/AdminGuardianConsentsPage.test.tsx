@@ -110,8 +110,11 @@ describe('AdminGuardianConsentsPage', () => {
     expect(modal).toHaveAttribute('aria-modal', 'true');
     expect(within(modal).getByText('REQUESTED')).toBeInTheDocument();
     expect(within(modal).getByText('Initial registration consent request.')).toBeInTheDocument();
+    await waitFor(() => expect(within(modal).getByRole('button', { name: 'Close' })).toHaveFocus());
 
     fireEvent.keyDown(document, { key: 'Escape' });
-    expect(screen.queryByRole('dialog', { name: 'Audit History' })).not.toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: 'Audit History' })).not.toBeInTheDocument(),
+    );
   });
 });
