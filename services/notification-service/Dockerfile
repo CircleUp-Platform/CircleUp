@@ -12,6 +12,8 @@ RUN mvn -B -DskipTests clean package
 FROM eclipse-temurin:21-jre-alpine AS runtime
 WORKDIR /app
 
+RUN apk upgrade --no-cache
+
 RUN addgroup -S appgroup && adduser -S appuser -G appgroup
 
 COPY --from=build --chown=appuser:appgroup /workspace/target/notification-service-*.jar /app/app.jar

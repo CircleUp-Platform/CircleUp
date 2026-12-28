@@ -208,6 +208,11 @@
 						<goals>
 							<goal>report</goal>
 						</goals>
+						<configuration>
+							<excludes>
+								<exclude>com/circleup/grpc/notification/v1/**</exclude>
+							</excludes>
+						</configuration>
 					</execution>
 					<execution>
 						<id>check-coverage</id>
@@ -216,6 +221,9 @@
 							<goal>check</goal>
 						</goals>
 						<configuration>
+							<excludes>
+								<exclude>com/circleup/grpc/notification/v1/**</exclude>
+							</excludes>
 							<rules>
 								<rule>
 									<element>BUNDLE</element>

@@ -229,6 +229,7 @@
 						<configuration>
 							<excludes>
 								<exclude>com/circleup/grpc/group/v1/**</exclude>
+								<exclude>com/circleup/grpc/notification/v1/**</exclude>
 							</excludes>
 						</configuration>
 					</execution>
@@ -241,6 +242,7 @@
 						<configuration>
 							<excludes>
 								<exclude>com/circleup/grpc/group/v1/**</exclude>
+								<exclude>com/circleup/grpc/notification/v1/**</exclude>
 							</excludes>
 							<rules>
 								<rule>
