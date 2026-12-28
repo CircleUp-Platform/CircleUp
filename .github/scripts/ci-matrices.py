@@ -53,12 +53,14 @@ def main():
     if not images:
         raise ValueError("No project Docker images found")
 
+    e2e_images = set()
     for filename in sys.argv[1:]:
         with open(filename, encoding="utf-8") as source:
             model = json.load(source)
-        external_images.update(
-            service["image"] for service in model["services"].values() if "build" not in service
-        )
+        e2e_images.update(service["image"] for service in model["services"].values() if "build" not in service)
+    for item in images:
+        item["e2e"] = item["image"] in e2e_images
+    external_images.update(e2e_images)
     external_images.difference_update(item["image"] for item in images)
 
     print("backend=" + json.dumps({"include": backend}, separators=(",", ":")))
