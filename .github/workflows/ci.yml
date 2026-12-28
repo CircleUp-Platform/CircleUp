@@ -328,7 +328,16 @@ jobs:
         shell: bash
         run: |
           compose=(docker compose -f compose.local.yaml -p circleup-ci-local-support --profile full)
-          trap '"${compose[@]}" down --volumes' EXIT
+          permission_container="circleup-ci-minio-permissions-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          cleanup() {
+            local status=$?
+            if (( status != 0 )); then
+              docker inspect --format 'MinIO client: exit={{.State.ExitCode}} oom_killed={{.State.OOMKilled}}' "$permission_container" || true
+            fi
+            docker rm -f "$permission_container" >/dev/null 2>&1 || true
+            "${compose[@]}" down --volumes
+          }
+          trap cleanup EXIT
           "${compose[@]}" up -d --wait --wait-timeout 180 valkey mailpit minio livekit
           curl -fsS -o /dev/null http://127.0.0.1:8025/readyz
           curl -fsS -o /dev/null http://127.0.0.1:7880/
@@ -345,14 +354,26 @@ jobs:
           '
           "${compose[@]}" run --rm --no-deps minio-init
           "${compose[@]}" run --rm --no-deps minio-init
-          "${compose[@]}" run --rm --no-deps --entrypoint /bin/sh minio-init -ec '
+          "${compose[@]}" run --name "$permission_container" --no-deps --entrypoint /bin/sh minio-init -ec '
+            printf "%s\n" "Configure scoped MinIO client."
             mc alias set app http://minio:9000 "$MINIO_ACCESS_KEY" "$MINIO_SECRET_KEY" >/dev/null
-            printf "circleup smoke" | mc pipe app/circleup-media/ci-smoke >/dev/null
+            printf "%s\n" "Write, read and delete a small MinIO object."
+            printf "circleup smoke" >/tmp/ci-smoke
+            mc cp /tmp/ci-smoke app/circleup-media/ci-smoke >/dev/null
             test "$(mc cat app/circleup-media/ci-smoke)" = "circleup smoke"
             mc rm app/circleup-media/ci-smoke >/dev/null
-            if mc admin info app >/dev/null 2>&1; then
-              printf "%s\n" "Unexpected MinIO admin access for the Media Service user." >&2
+            printf "%s\n" "Confirm only the admin account can list MinIO IAM policies."
+            mc alias set admin http://minio:9000 "$MINIO_ROOT_USER" "$MINIO_ROOT_PASSWORD" >/dev/null
+            mc --json admin policy list admin >/dev/null
+            if response=$(mc --json admin policy list app 2>&1); then
+              printf "%s\n" "Unexpected MinIO IAM policy access for the Media Service user." >&2
               exit 1
+            else
+              status=$?
+              if [ "$status" -ne 1 ] || ! printf "%s\n" "$response" | grep -Eiq "AccessDenied|Access Denied"; then
+                printf "Expected MinIO AccessDenied, client exited %s.\n" "$status" >&2
+                exit 1
+              fi
             fi
           '
 
@@ -892,7 +913,8 @@ jobs:
     if: >-
       github.event_name == 'push' &&
       github.ref == 'refs/heads/develop' &&
-      vars.CIRCLEUP_GHCR_PUBLISH == 'true'
+      github.ref_protected &&
+      vars.CIRCLEUP_GHCR_PILOT_APPROVAL == format('{0}:{1}:{2}', github.sha, github.run_id, github.run_attempt)
     permissions:
       contents: read
       packages: write
