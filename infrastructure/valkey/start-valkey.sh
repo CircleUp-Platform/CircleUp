@@ -15,7 +15,12 @@ if [ "$VALKEY_USERNAME" = "default" ]; then
   exit 1
 fi
 
+set -- --save "" --appendonly no
 ACL_FILE="/data/users.acl"
+if [ "${VALKEY_LOCAL_PERSISTENCE:-false}" = "true" ]; then
+  ACL_FILE="/tmp/circleup-users.acl"
+  set -- --save "" --appendonly yes --dir /data --maxmemory 64mb --maxmemory-policy noeviction
+fi
 umask 077
 # Disable unauthenticated default user and grant app user access minus dangerous admin/ACL commands.
 {
@@ -24,4 +29,4 @@ umask 077
     "$VALKEY_USERNAME" "$VALKEY_PASSWORD"
 } > "$ACL_FILE"
 
-exec valkey-server --save "" --appendonly no --aclfile "$ACL_FILE"
+exec valkey-server "$@" --aclfile "$ACL_FILE"

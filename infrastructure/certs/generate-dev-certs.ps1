@@ -116,23 +116,25 @@ subjectAltName=DNS:circleup-auth
     -out (Join-Path $OutDir "auth-client.crt") -days $Days -sha256 `
     -extfile $authExt
 
-# 7. Call Service client certificate (PKCS#8 key for Netty gRPC mTLS)
-$callExt = Join-Path $OutDir "call-client.ext"
-@"
+# 7. Call and Location Service client certificates
+foreach ($service in @("call", "location")) {
+    $client = Join-Path $OutDir "$service-client"
+    @"
 basicConstraints=CA:FALSE
 keyUsage=critical,digitalSignature,keyEncipherment
 extendedKeyUsage=clientAuth
-subjectAltName=DNS:circleup-call
-"@ | Set-Content -Path $callExt -Encoding ascii
+subjectAltName=DNS:circleup-$service
+"@ | Set-Content -Path "$client.ext" -Encoding ascii
 
-& $openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out (Join-Path $OutDir "call-client.key")
-& $openssl req -new -key (Join-Path $OutDir "call-client.key") `
-    -subj "/CN=circleup-call/O=CircleUp" `
-    -out (Join-Path $OutDir "call-client.csr")
-& $openssl x509 -req -in (Join-Path $OutDir "call-client.csr") `
-    -CA (Join-Path $OutDir "ca.crt") -CAkey (Join-Path $OutDir "ca.key") -CAcreateserial `
-    -out (Join-Path $OutDir "call-client.crt") -days $Days -sha256 `
-    -extfile $callExt
+    & $openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$client.key"
+    & $openssl req -new -key "$client.key" `
+        -subj "/CN=circleup-$service/O=CircleUp" `
+        -out "$client.csr"
+    & $openssl x509 -req -in "$client.csr" `
+        -CA (Join-Path $OutDir "ca.crt") -CAkey (Join-Path $OutDir "ca.key") -CAcreateserial `
+        -out "$client.crt" -days $Days -sha256 `
+        -extfile "$client.ext"
+}
 
 # 8. Notification Service server certificate (PKCS#8 key for Netty gRPC mTLS on :9092)
 if (-not (Test-Path (Join-Path $OutDir "notification-server.crt"))) {
@@ -200,4 +202,4 @@ subjectAltName=DNS:circleup-event
 
 Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $OutDir "*.csr"), (Join-Path $OutDir "*.ext"), (Join-Path $OutDir "*.srl")
 
-Write-Host "Done. Generated/verified CA, group-server, user-server, notification-server, expense-client, media-client, auth-client, call-client, report-client, and event-client certs in $OutDir"
+Write-Host "Done. Generated/verified CA, group-server, user-server, notification-server, expense-client, media-client, auth-client, call-client, location-client, report-client, and event-client certs in $OutDir"

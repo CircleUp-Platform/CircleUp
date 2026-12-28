@@ -54,7 +54,7 @@ server {
         # Overwrite client-supplied forwarding headers safely using the TCP peer address
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $remote_addr;
-        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Proto $circleup_public_scheme;
         proxy_set_header X-Request-Id $correlation_id;
         proxy_pass_request_headers on;
 
@@ -87,7 +87,7 @@ server {
         # Overwrite client-supplied forwarding headers safely using the TCP peer address
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $remote_addr;
-        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Proto $circleup_public_scheme;
         proxy_set_header X-Request-Id $correlation_id;
         proxy_pass_request_headers on;
 
@@ -117,7 +117,7 @@ server {
 
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $remote_addr;
-        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Proto $circleup_public_scheme;
         proxy_set_header X-Request-Id $correlation_id;
         proxy_pass_request_headers on;
 
@@ -148,7 +148,7 @@ server {
 
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $remote_addr;
-        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Proto $circleup_public_scheme;
         proxy_set_header X-Request-Id $correlation_id;
         proxy_pass_request_headers on;
 
@@ -178,7 +178,7 @@ server {
 
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $remote_addr;
-        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Proto $circleup_public_scheme;
         proxy_set_header X-Request-Id $correlation_id;
         proxy_pass_request_headers on;
 
@@ -208,7 +208,7 @@ server {
 
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $remote_addr;
-        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Proto $circleup_public_scheme;
         proxy_set_header X-Request-Id $correlation_id;
         proxy_pass_request_headers on;
 
@@ -237,7 +237,7 @@ server {
 
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $remote_addr;
-        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Proto $circleup_public_scheme;
         proxy_set_header X-Request-Id $correlation_id;
         proxy_pass_request_headers on;
 
@@ -266,7 +266,7 @@ server {
 
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $remote_addr;
-        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Proto $circleup_public_scheme;
         proxy_set_header X-Request-Id $correlation_id;
         proxy_pass_request_headers on;
 
@@ -293,7 +293,7 @@ server {
 
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $remote_addr;
-        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Proto $circleup_public_scheme;
         proxy_set_header X-Request-Id $correlation_id;
         proxy_pass_request_headers on;
 
@@ -324,7 +324,7 @@ server {
 
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $remote_addr;
-        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Proto $circleup_public_scheme;
         proxy_set_header X-Request-Id $correlation_id;
         proxy_pass_request_headers on;
 
@@ -353,7 +353,7 @@ server {
 
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $remote_addr;
-        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Proto $circleup_public_scheme;
         proxy_set_header X-Request-Id $correlation_id;
         proxy_pass_request_headers on;
 
@@ -370,12 +370,16 @@ server {
 
     # Location Service WebSocket / STOMP endpoint (Agent 4 — container port 8088)
     location ^~ /api/location/ws {
+        if ($http_upgrade !~* "^websocket$") {
+            return 400;
+        }
+
         set $location_upstream "http://${LOCATION_UPSTREAM_HOST}:8088";
         proxy_pass $location_upstream;
 
         proxy_http_version 1.1;
-        proxy_set_header Upgrade $http_upgrade;
-        proxy_set_header Connection $connection_upgrade;
+        proxy_set_header Upgrade websocket;
+        proxy_set_header Connection upgrade;
         proxy_set_header Host $proxy_host;
         proxy_set_header Forwarded "";
         proxy_set_header X-Forwarded-Host "";
@@ -383,7 +387,7 @@ server {
 
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $remote_addr;
-        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Proto $circleup_public_scheme;
         proxy_set_header X-Request-Id $correlation_id;
         proxy_pass_request_headers on;
 
@@ -413,7 +417,7 @@ server {
 
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $remote_addr;
-        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Proto $circleup_public_scheme;
         proxy_set_header X-Request-Id $correlation_id;
         proxy_pass_request_headers on;
 
@@ -442,7 +446,7 @@ server {
 
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $remote_addr;
-        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Proto $circleup_public_scheme;
         proxy_set_header X-Request-Id $correlation_id;
         proxy_pass_request_headers on;
 
