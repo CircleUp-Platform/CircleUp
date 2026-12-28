@@ -1,0 +1,12 @@
+**/node_modules
+**/dist
+**/coverage
+**/.env
+**/.env.*
+**/*.pem
+**/*.key
+**/*.crt
+**/.npmrc
+**/*.jks
+**/*.p12
+**/.circleup

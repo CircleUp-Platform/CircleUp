@@ -53,3 +53,6 @@ infrastructure/certs/generated/
 *.srl
 *.p12
 *.jks
+
+# Generated local Compose credentials, certificates and offline tiles
+.circleup/

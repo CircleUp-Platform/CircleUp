@@ -75,6 +75,7 @@ services:
       full-postgres: { condition: service_healthy }
       full-valkey: { condition: service_healthy }
     environment:
+      CIRCLEUP_INTERNAL_RULES_SERVICE_TOKEN: ${E2E_RULES_TOKEN:-}
       SPRING_PROFILES_ACTIVE: prod
       AUTH_DB_URL: jdbc:postgresql://full-postgres:5432/circleup_e2e_full?currentSchema=auth&sslmode=disable
       DB_HOST: full-postgres
@@ -155,7 +156,14 @@ services:
       full-postgres: { condition: service_healthy }
       full-valkey: { condition: service_healthy }
       full-user: { condition: service_healthy }
+      full-notification: { condition: service_healthy }
     environment:
+      NOTIFICATION_GRPC_ENABLED: "true"
+      NOTIFICATION_SERVICE_GRPC_TARGET: circleup-notification:9092
+      GRPC_TLS_ENABLED: "true"
+      GRPC_SERVER_CERT_CHAIN_PATH: /run/e2e-certs/group-server.crt
+      GRPC_SERVER_PRIVATE_KEY_PATH: /run/e2e-certs/group-server.key
+      GRPC_TRUST_CERT_PATH: /run/e2e-certs/ca.crt
       SPRING_DATASOURCE_URL: jdbc:postgresql://full-postgres:5432/circleup_e2e_full?currentSchema=group_service&sslmode=disable
       DB_HOST: full-postgres
       DB_PORT: 5432
@@ -175,6 +183,10 @@ services:
       VALKEY_HOST: full-valkey
       VALKEY_PORT: 6379
       VALKEY_SSL_ENABLED: "false"
+    volumes:
+      - ${E2E_CERTS_DIR:-./certs}/group-server.crt:/run/e2e-certs/group-server.crt:ro
+      - ${E2E_CERTS_DIR:-./certs}/group-server.key:/run/e2e-certs/group-server.key:ro
+      - ${E2E_CERTS_DIR:-./certs}/ca.crt:/run/e2e-certs/ca.crt:ro
     networks:
       - circleup-e2e-full-net
     healthcheck:
@@ -302,6 +314,42 @@ services:
       start_period: 25s
       retries: 15
 
+  full-notification:
+    image: circleup-notification-service:1.0
+    read_only: true
+    tmpfs: ["/tmp:rw,noexec,nosuid,size=64m"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    depends_on:
+      full-postgres: { condition: service_healthy }
+      full-valkey: { condition: service_healthy }
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      SPRING_DATASOURCE_URL: jdbc:postgresql://full-postgres:5432/circleup_e2e_full?currentSchema=notification_service&sslmode=disable
+      SPRING_DATASOURCE_USERNAME: e2e_user
+      SPRING_DATASOURCE_PASSWORD: ${E2E_DB_PASSWORD:?E2E_DB_PASSWORD required}
+      CIRCLEUP_JWT_SECRET: ${E2E_JWT_SECRET:?E2E_JWT_SECRET required}
+      VALKEY_HOST: full-valkey
+      NOTIFICATION_GRPC_SERVER_ENABLED: "true"
+      NOTIFICATION_GRPC_TLS_ENABLED: "true"
+      NOTIFICATION_GRPC_ALLOWED_CLIENTS: circleup-group
+      NOTIFICATION_GRPC_SERVER_CERT_CHAIN_PATH: /run/e2e-certs/notification-server.crt
+      NOTIFICATION_GRPC_SERVER_PRIVATE_KEY_PATH: /run/e2e-certs/notification-server.key
+      NOTIFICATION_GRPC_TRUST_CERT_PATH: /run/e2e-certs/ca.crt
+    volumes:
+      - ${E2E_CERTS_DIR:-./certs}/notification-server.crt:/run/e2e-certs/notification-server.crt:ro
+      - ${E2E_CERTS_DIR:-./certs}/notification-server.key:/run/e2e-certs/notification-server.key:ro
+      - ${E2E_CERTS_DIR:-./certs}/ca.crt:/run/e2e-certs/ca.crt:ro
+    networks:
+      circleup-e2e-full-net:
+        aliases: [circleup-notification]
+    healthcheck:
+      test: [CMD-SHELL, "wget -qO- http://localhost:8092/actuator/health | grep -q UP"]
+      interval: 5s
+      timeout: 3s
+      start_period: 25s
+      retries: 15
+
   full-gateway:
     image: circleup-gateway:1.0
     container_name: circleup-full-gateway
@@ -318,6 +366,7 @@ services:
       full-expense: { condition: service_healthy }
       full-media: { condition: service_healthy }
       full-location: { condition: service_healthy }
+      full-notification: { condition: service_healthy }
     environment:
       AUTH_UPSTREAM_HOST: full-auth
       USER_UPSTREAM_HOST: full-user
@@ -325,6 +374,7 @@ services:
       EXPENSE_UPSTREAM_HOST: full-expense
       MEDIA_UPSTREAM_HOST: full-media
       LOCATION_UPSTREAM_HOST: full-location
+      NOTIFICATION_UPSTREAM_HOST: full-notification
     networks:
       - circleup-e2e-full-net
     healthcheck:

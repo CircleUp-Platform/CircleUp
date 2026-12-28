@@ -6,6 +6,7 @@ export default defineConfig(({ mode }) => {
   const apiProxyTarget = env.VITE_DEV_PROXY_TARGET || 'http://localhost:8085';
 
   return {
+    base: process.env.VITE_ADMIN_BASE_PATH || env.VITE_ADMIN_BASE_PATH || '/',
     plugins: [react()],
     server: {
       port: 5174,

@@ -42,13 +42,13 @@ def main():
         for dockerfile in sorted(root.glob(f"{project}/*/Dockerfile")):
             if dockerfile in compose_dockerfiles:
                 continue
-            context = dockerfile.parent
+            context = root / "frontend" if project == "frontend" else dockerfile.parent
             images.append({
-                "name": context.name,
+                "name": dockerfile.parent.name,
                 "compose_service": "",
                 "context": context.relative_to(root).as_posix(),
                 "dockerfile": dockerfile.relative_to(root).as_posix(),
-                "image": f"circleup-ci:{context.name}",
+                "image": f"circleup-ci:{dockerfile.parent.name}",
             })
     if not images:
         raise ValueError("No project Docker images found")

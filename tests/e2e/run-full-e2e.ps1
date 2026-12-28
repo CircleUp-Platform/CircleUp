@@ -96,6 +96,9 @@ $env:E2E_JWT_SECRET = New-RandomHex 32
 $env:E2E_OUTBOX_KEY = New-RandomHex 32
 $env:E2E_MINIO_KEY = "e2eminio$(New-RandomHex 4)"
 $env:E2E_MINIO_SECRET = New-RandomHex 20
+$env:E2E_RULES_TOKEN = New-RandomHex 32
+$certDir = Join-Path ([System.IO.Path]::GetTempPath()) "circleup-e2e-certs-$(New-RandomHex 8)"
+$env:E2E_CERTS_DIR = $certDir
 
 $ownerEmail = "full-owner-$(New-RandomHex 4)@example.test"
 $inviteeEmail = "full-invitee-$(New-RandomHex 4)@example.test"
@@ -104,9 +107,17 @@ $pw = "FullE2e!$(New-RandomHex 6)"
 $newPw = "FullNew!$(New-RandomHex 6)"
 
 try {
-    Write-Output "=== Starting isolated 5-service stack (circleup-e2e-full) ==="
+    $generator = Join-Path $PSScriptRoot "../../infrastructure/certs/generate-dev-certs"
+    if ($IsWindows) {
+        & "$generator.ps1" -OutDir $certDir
+    } else {
+        bash "$generator.sh" $certDir
+        if ($LASTEXITCODE -ne 0) { throw "Failed to generate E2E mTLS identities" }
+    }
+    Remove-Item -LiteralPath (Join-Path $certDir "ca.key")
+    Write-Output "=== Starting isolated gateway stack (circleup-e2e-full) ==="
     docker compose -p circleup-e2e-full -f $ComposeFile up -d --wait
-    if ($LASTEXITCODE -ne 0) { throw "Failed to start isolated 5-service E2E stack" }
+    if ($LASTEXITCODE -ne 0) { throw "Failed to start isolated gateway E2E stack" }
 
     # Create disposable MinIO bucket
     docker exec circleup-full-minio mc alias set local http://127.0.0.1:9000 $env:E2E_MINIO_KEY $env:E2E_MINIO_SECRET | Out-Null
@@ -114,6 +125,13 @@ try {
 
     Write-Output "=== 1. Gateway & Security Baseline ==="
     Assert-Status "Gateway /health" (Invoke-Api GET "/health").Status 200
+    Assert-Status "Notifications require authentication" (Invoke-Api GET "/api/notifications").Status 401
+    Assert-Status "Platform rules stay behind the gateway" (Invoke-Api GET "/internal/rules/resolve?ruleKey=group.size.max").Status 404
+    $rulesUrl = "http://full-auth:8081/internal/rules/resolve?ruleKey=group.size.max"
+    $status = docker exec circleup-full-group curl -sS -o /dev/null -w '%{http_code}' $rulesUrl
+    Assert-Status "Missing platform rules token is rejected" ([int]$status) 401
+    $status = docker exec circleup-full-group curl -sS -o /dev/null -w '%{http_code}' -H "X-Internal-Service-Token: $env:E2E_RULES_TOKEN" -H "X-Caller-Service: group-service" $rulesUrl
+    Assert-Status "Authorized Group Service can resolve a platform rule" ([int]$status) 200
     Assert-Status "Block /actuator/health" (Invoke-Api GET "/actuator/health").Status 404
     Assert-Status "Unauth /api/auth/me" (Invoke-Api GET "/api/auth/me").Status 401
     Assert-Status "Unauth /api/users/me" (Invoke-Api GET "/api/users/me").Status 401
@@ -174,6 +192,18 @@ try {
     $iCreate = Invoke-Api POST "/api/groups/$groupId/invitations" @{ inviteeUserId = $inviteeId } -Token $ownerToken
     Assert-Status "Live User check allows real invitee" $iCreate.Status 201
     $invId = $iCreate.Json.invitationId
+    $receivedInvitation = $false
+    for ($attempt = 0; $attempt -lt 10; $attempt++) {
+        $notifications = Invoke-Api GET "/api/notifications" -Token $inviteeToken
+        if ($notifications.Status -eq 200 -and ($notifications.Json.content | Where-Object {
+            $_.type -eq "GROUP_INVITATION" -and $_.referenceId -eq $invId
+        })) {
+            $receivedInvitation = $true
+            break
+        }
+        Start-Sleep -Seconds 1
+    }
+    Assert-True "Invitee receives the real Group-to-Notification mTLS event" $receivedInvitation
     Assert-Status "Outsider cannot accept invite" (Invoke-Api POST "/api/invitations/$invId/accept" @{} -Token $outsiderToken).Status 403
     Assert-Status "Invitee accepts invite" (Invoke-Api POST "/api/invitations/$invId/accept" @{} -Token $inviteeToken).Status 200
     $members = Invoke-Api GET "/api/groups/$groupId/members" -Token $inviteeToken
@@ -405,11 +435,14 @@ try {
             Write-Output "WARN | Failed to collect E2E container logs: $($_.Exception.Message)"
         }
     }
-    Write-Output "=== Cleaning up isolated 5-service stack (circleup-e2e-full) ==="
+    Write-Output "=== Cleaning up isolated gateway stack (circleup-e2e-full) ==="
     docker compose -p circleup-e2e-full -f $ComposeFile down -v --remove-orphans | Out-Null
     Remove-Item Env:E2E_DB_PASSWORD -ErrorAction SilentlyContinue
     Remove-Item Env:E2E_JWT_SECRET -ErrorAction SilentlyContinue
     Remove-Item Env:E2E_OUTBOX_KEY -ErrorAction SilentlyContinue
     Remove-Item Env:E2E_MINIO_KEY -ErrorAction SilentlyContinue
     Remove-Item Env:E2E_MINIO_SECRET -ErrorAction SilentlyContinue
+    Remove-Item Env:E2E_RULES_TOKEN -ErrorAction SilentlyContinue
+    Remove-Item Env:E2E_CERTS_DIR -ErrorAction SilentlyContinue
+    if (Test-Path -LiteralPath $certDir) { Remove-Item -LiteralPath $certDir -Recurse -Force }
 }
