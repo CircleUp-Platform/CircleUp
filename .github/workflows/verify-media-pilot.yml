@@ -1,0 +1,46 @@
+name: Verify CircleUp Media Pilot
+
+on:
+  push:
+    branches: [develop]
+
+permissions: {}
+
+jobs:
+  verify:
+    name: Verify published Media image on a clean runner
+    if: github.ref_protected && vars.CIRCLEUP_GHCR_PILOT_VERIFY != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      packages: read
+    steps:
+      - name: Resolve approved tag and pull by digest
+        shell: bash
+        env:
+          PILOT_EVIDENCE: ${{ vars.CIRCLEUP_GHCR_PILOT_VERIFY }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY_OWNER: ${{ github.repository_owner }}
+        run: |
+          set -euo pipefail
+          revision=$(jq -er '.revision | select(test("^[0-9a-f]{40}$"))' <<< "$PILOT_EVIDENCE")
+          run_id=$(jq -er '.run_id | tostring | select(test("^[1-9][0-9]*$"))' <<< "$PILOT_EVIDENCE")
+          attempt=$(jq -er '.attempt | tostring | select(test("^[1-9][0-9]*$"))' <<< "$PILOT_EVIDENCE")
+          digest=$(jq -er '.registry_digest | select(test("^sha256:[0-9a-f]{64}$"))' <<< "$PILOT_EVIDENCE")
+          scanned_image_id=$(jq -er '.config_digest | select(test("^sha256:[0-9a-f]{64}$"))' <<< "$PILOT_EVIDENCE")
+          image="ghcr.io/${REPOSITORY_OWNER,,}/circleup-media-pilot"
+          tag="$image:sha-$revision-$run_id-$attempt"
+          reference="$image@$digest"
+
+          export DOCKER_CONFIG
+          DOCKER_CONFIG=$(mktemp -d)
+          trap 'rm -rf -- "$DOCKER_CONFIG"' EXIT
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+
+          registry_digest=$(docker buildx imagetools inspect "$tag" --format '{{json .Manifest}}' | jq -er '.digest')
+          test "$registry_digest" = "$digest"
+          docker pull --platform linux/amd64 "$reference"
+          test "$(docker image inspect --format '{{.Id}}' "$reference")" = "$scanned_image_id"
+          test "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$reference")" = "$revision"
+          test "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.source"}}' "$reference")" = "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          printf 'Verified %s\nRegistry digest: %s\nScanned and pulled image ID: %s\n' "$tag" "$digest" "$scanned_image_id"
