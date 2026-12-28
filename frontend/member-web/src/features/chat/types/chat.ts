@@ -1,0 +1,56 @@
+export type ConversationType = 'DIRECT' | 'GROUP';
+export type MessageType = 'TEXT' | 'SYSTEM';
+
+export interface ParticipantResponse {
+  userId: string;
+  joinedAt: string;
+  lastReadMessageId: string | null;
+  lastReadAt: string | null;
+}
+
+export interface MessageResponse {
+  messageId: string;
+  conversationId: string;
+  senderId: string;
+  content: string;
+  messageType: MessageType;
+  createdAt: string;
+  editedAt: string | null;
+  deletedAt: string | null;
+}
+
+export interface ConversationResponse {
+  conversationId: string;
+  type: ConversationType;
+  groupId: string | null;
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+  participants: ParticipantResponse[];
+  lastMessage: MessageResponse | null;
+}
+
+export interface MessagePageResponse {
+  items: MessageResponse[];
+  page: number;
+  size: number;
+  totalElements: number;
+  totalPages: number;
+  hasNext: boolean;
+}
+
+export interface ChatUserSearchResult {
+  userId: string;
+  fullName: string | null;
+  email: string;
+  avatarUrl: string | null;
+}
+
+export interface ChatBroadcastEvent {
+  eventType: 'MESSAGE_CREATED' | 'READ_UPDATED';
+  conversationId: string;
+  message: MessageResponse | null;
+  userId: string;
+  lastReadMessageId: string | null;
+  timestamp: string;
+}
