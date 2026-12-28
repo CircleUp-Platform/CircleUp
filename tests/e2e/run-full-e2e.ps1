@@ -125,6 +125,7 @@ try {
 
     Write-Output "=== 1. Gateway & Security Baseline ==="
     Assert-Status "Gateway /health" (Invoke-Api GET "/health").Status 200
+    Assert-Status "Location WebSocket requires a WebSocket handshake" (Invoke-Api GET "/api/location/ws").Status 400
     Assert-Status "Notifications require authentication" (Invoke-Api GET "/api/notifications").Status 401
     Assert-Status "Platform rules stay behind the gateway" (Invoke-Api GET "/internal/rules/resolve?ruleKey=group.size.max").Status 404
     $rulesUrl = "http://full-auth:8081/internal/rules/resolve?ruleKey=group.size.max"
