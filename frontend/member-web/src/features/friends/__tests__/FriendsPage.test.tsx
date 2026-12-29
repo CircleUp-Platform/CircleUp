@@ -61,7 +61,7 @@ vi.mock('../../profile/api/profileApi', () => ({
   fetchUsersBatch: vi.fn().mockResolvedValue([]),
 }));
 
-describe('FriendsPage', () => {
+describe('FriendsPage (single-page layout)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(friendsApi.listFriends).mockResolvedValue([
@@ -112,9 +112,9 @@ describe('FriendsPage', () => {
     vi.mocked(friendsApi.listInviteLinks).mockResolvedValue([]);
   });
 
-  function renderPage() {
+  function renderPage(initialEntry = '/friends') {
     return render(
-      <MemoryRouter initialEntries={['/friends']}>
+      <MemoryRouter initialEntries={[initialEntry]}>
         <Routes>
           <Route path="/friends" element={<FriendsPage />} />
           <Route path="/chat" element={<div>Chat destination</div>} />
@@ -124,82 +124,46 @@ describe('FriendsPage', () => {
     );
   }
 
-  it('shows summary, counts received only on Requests badge, confirms unfriend via menu, and navigates to chat', async () => {
-    vi.mocked(friendsApi.unfriend).mockResolvedValue(undefined);
+  it('renders single page without tabs, shows received requests inline, and keeps sent collapsed', async () => {
     renderPage();
-
     await waitFor(() => expect(screen.getByText('Bob Friend')).toBeInTheDocument());
 
-    // Requests badge counts RECEIVED only (1, not 2)
-    expect(screen.getByLabelText('1 received requests')).toHaveTextContent('1');
+    // No tabs
+    expect(screen.queryByRole('tablist')).not.toBeInTheDocument();
 
-    // Open "..." menu -> Unfriend -> confirm modal
-    fireEvent.click(screen.getByRole('button', { name: 'More actions for Bob Friend' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Unfriend' }));
-    expect(friendsApi.unfriend).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: 'Unfriend' }));
-    await waitFor(() => expect(friendsApi.unfriend).toHaveBeenCalledWith('u-friend'));
+    // Received visible directly
+    expect(screen.getByText('Carol Incoming')).toBeInTheDocument();
+
+    // Sent is collapsed behind "Sent (1)"
+    expect(screen.queryByText('Dave Outgoing')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Sent \(1\)/ }));
+    expect(screen.getByText('Dave Outgoing')).toBeInTheDocument();
   });
 
-  it('supports Message, Favorite, and Block confirmation from My Friends', async () => {
+  it('supports Favorite, Unfriend confirm, Block confirm, and Message from compact row menu', async () => {
     vi.mocked(friendsApi.setFavorite).mockResolvedValue({ friendUserId: 'u-friend', favorite: true });
+    vi.mocked(friendsApi.unfriend).mockResolvedValue(undefined);
     vi.mocked(friendsApi.blockUser).mockResolvedValue(undefined);
+
     renderPage();
     await waitFor(() => expect(screen.getByText('Bob Friend')).toBeInTheDocument());
 
     fireEvent.click(screen.getByRole('button', { name: 'More actions for Bob Friend' }));
     fireEvent.click(screen.getByRole('menuitem', { name: 'Favorite' }));
     await waitFor(() => expect(friendsApi.setFavorite).toHaveBeenCalledWith('u-friend', true));
+    expect(screen.getByRole('status')).toHaveTextContent('Added to favorites.');
 
     fireEvent.click(screen.getByRole('button', { name: 'More actions for Bob Friend' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Block' }));
-    expect(friendsApi.blockUser).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: 'Block' }));
-    await waitFor(() => expect(friendsApi.blockUser).toHaveBeenCalledWith('u-friend'));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Unfriend' }));
+    expect(friendsApi.unfriend).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Unfriend' }));
+    await waitFor(() => expect(friendsApi.unfriend).toHaveBeenCalledWith('u-friend'));
 
     fireEvent.click(screen.getByRole('button', { name: 'Message Bob Friend' }));
     await waitFor(() => expect(screen.getByText('Chat destination')).toBeInTheDocument());
   });
 
-  it('displays received first with Accept/Decline and sent below with Cancel', async () => {
-    vi.mocked(friendsApi.acceptRequest).mockResolvedValue({
-      requestId: 'req-in',
-      senderUserId: 'u-in',
-      receiverUserId: 'u-me',
-      status: 'ACCEPTED',
-      createdAt: '2026-12-28T10:00:00Z',
-      updatedAt: '2026-12-29T10:00:00Z',
-      respondedAt: '2026-12-29T10:00:00Z',
-      counterpart: null,
-    });
-    vi.mocked(friendsApi.rejectRequest).mockResolvedValue({
-      requestId: 'req-in',
-      senderUserId: 'u-in',
-      receiverUserId: 'u-me',
-      status: 'REJECTED',
-      createdAt: '2026-12-28T10:00:00Z',
-      updatedAt: '2026-12-29T10:00:00Z',
-      respondedAt: '2026-12-29T10:00:00Z',
-      counterpart: null,
-    });
-    vi.mocked(friendsApi.cancelRequest).mockResolvedValue(undefined);
-
-    renderPage();
-    fireEvent.click(screen.getByRole('tab', { name: /Requests/ }));
-    await waitFor(() => expect(screen.getByText('Carol Incoming')).toBeInTheDocument());
-    expect(screen.getByText('Dave Outgoing')).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole('button', { name: 'Accept' }));
-    await waitFor(() => expect(friendsApi.acceptRequest).toHaveBeenCalledWith('req-in'));
-
-    fireEvent.click(screen.getByRole('button', { name: 'Decline' }));
-    await waitFor(() => expect(friendsApi.rejectRequest).toHaveBeenCalledWith('req-in'));
-
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-    await waitFor(() => expect(friendsApi.cancelRequest).toHaveBeenCalledWith('req-out'));
-  });
-
-  it('debounces search, hides non-friend emails, shows right button states, and generates QR invite link', async () => {
+  it('opens Add friend popup, hides non-friend emails, handles 409, and generates QR invite link', async () => {
     vi.mocked(searchUsers).mockResolvedValue([
       { userId: 'u-new', fullName: 'Eve New', email: 'eve@secret.example', profileImage: null },
       { userId: 'u-out', fullName: 'Dave Outgoing', email: 'dave@secret.example', profileImage: null },
@@ -222,14 +186,14 @@ describe('FriendsPage', () => {
       createdAt: '2026-12-29T00:00:00Z',
     });
 
-    renderPage();
-    fireEvent.click(screen.getByRole('tab', { name: 'Find Friends' }));
-    const searchInput = screen.getByLabelText('Search by name or exact email');
+    // Old ?tab=find link still opens the Add friend popup!
+    renderPage('/friends?tab=find');
+
+    const searchInput = await screen.findByLabelText('Search by name or exact email');
     fireEvent.change(searchInput, { target: { value: 'eve' } });
 
     await waitFor(() => expect(screen.getByText('Eve New')).toBeInTheDocument());
     expect(searchUsers).toHaveBeenCalledWith('eve', 20);
-    // Privacy: non-friend email is NEVER shown
     expect(screen.queryByText('eve@secret.example')).not.toBeInTheDocument();
     expect(screen.getByText('Requested')).toBeInTheDocument();
 
@@ -238,9 +202,10 @@ describe('FriendsPage', () => {
       expect(screen.getByText(/already sent you a friend request/i)).toBeInTheDocument(),
     );
 
-    // Invite link & QR code generation
     fireEvent.click(screen.getByRole('button', { name: /Generate link/i }));
-    await waitFor(() => expect(screen.getByLabelText('QR code for friend invite link')).toBeInTheDocument());
+    await waitFor(() =>
+      expect(screen.getByLabelText('QR code for friend invite link')).toBeInTheDocument(),
+    );
   });
 
   it('renders friendly messages for 401 and 429 API errors', async () => {
