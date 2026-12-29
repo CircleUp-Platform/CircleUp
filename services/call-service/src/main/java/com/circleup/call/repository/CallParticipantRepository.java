@@ -25,6 +25,8 @@ public interface CallParticipantRepository extends JpaRepository<CallParticipant
 
 	List<CallParticipant> findByUserIdAndStatus(UUID userId, ParticipantStatus status);
 
+	boolean existsByUserIdAndStatus(UUID userId, ParticipantStatus status);
+
 	List<CallParticipant> findByStatusAndRingExpiresAtLessThanEqual(ParticipantStatus status, Instant cutoff);
 
 	long countByCallIdAndStatus(UUID callId, ParticipantStatus status);

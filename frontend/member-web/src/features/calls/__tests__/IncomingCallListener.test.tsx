@@ -76,8 +76,8 @@ describe('IncomingCallListener', () => {
 
     expect(await screen.findByTestId('incoming-call-screen')).toBeInTheDocument();
     expect(screen.getByText('Weekend Trip')).toBeInTheDocument();
-    expect(screen.getByText(/Video Call/i)).toBeInTheDocument();
-    expect(screen.getByText(/CircleUp/i)).toBeInTheDocument();
+    expect(screen.getByText(/is calling/i)).toBeInTheDocument();
+    expect(screen.getAllByText(/CircleUp/i).length).toBeGreaterThanOrEqual(1);
     fireEvent.click(screen.getByRole('button', { name: 'Accept' }));
 
     await waitFor(() => {

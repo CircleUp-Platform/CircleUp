@@ -3,21 +3,26 @@ package com.circleup.user_service.grpc;
 import java.util.List;
 import java.util.UUID;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import com.circleup.grpc.user.v1.BatchUsersRequest;
 import com.circleup.grpc.user.v1.BatchUsersResponse;
+import com.circleup.grpc.user.v1.FriendshipCheckRequest;
+import com.circleup.grpc.user.v1.FriendshipCheckResponse;
 import com.circleup.grpc.user.v1.SyncUserProfileRequest;
 import com.circleup.grpc.user.v1.SyncUserProfileResponse;
 import com.circleup.grpc.user.v1.UserExistsRequest;
 import com.circleup.grpc.user.v1.UserExistsResponse;
 import com.circleup.grpc.user.v1.UserServiceGrpc;
 import com.circleup.grpc.user.v1.UserSummary;
+import com.circleup.user_service.dto.FriendshipCheckResponseDTO;
 import com.circleup.user_service.dto.UserCreateRequestDTO;
 import com.circleup.user_service.dto.UserSearchResultDTO;
 import com.circleup.user_service.exception.EmailAlreadyInUseException;
 import com.circleup.user_service.exception.UserAlreadyExistsException;
 import com.circleup.user_service.repository.UserRepository;
+import com.circleup.user_service.service.FriendService;
 import com.circleup.user_service.service.UserService;
 
 import io.grpc.Status;
@@ -32,10 +37,20 @@ public class UserGrpcService extends UserServiceGrpc.UserServiceImplBase {
 
     private final UserRepository userRepository;
     private final UserService userService;
+    private final FriendService friendService;
 
-    public UserGrpcService(UserRepository userRepository, UserService userService) {
+    @Autowired
+    public UserGrpcService(UserRepository userRepository, UserService userService, FriendService friendService) {
         this.userRepository = userRepository;
         this.userService = userService;
+        this.friendService = friendService;
+    }
+
+    /**
+     * Backwards-compatible constructor for tests that do not exercise friendship RPCs.
+     */
+    public UserGrpcService(UserRepository userRepository, UserService userService) {
+        this(userRepository, userService, null);
     }
 
     @Override
@@ -108,6 +123,38 @@ public class UserGrpcService extends UserServiceGrpc.UserServiceImplBase {
                     .setMessage("User profile already exists.")
                     .build());
             responseObserver.onCompleted();
+        }
+    }
+
+    @Override
+    public void checkFriendship(
+            FriendshipCheckRequest request,
+            StreamObserver<FriendshipCheckResponse> responseObserver) {
+        if (friendService == null) {
+            responseObserver.onError(Status.UNAVAILABLE
+                    .withDescription("Friendship verification service is unavailable.")
+                    .asRuntimeException());
+            return;
+        }
+        String userId1 = parseCanonicalUuid(request != null ? request.getUserId1() : null, "user_id_1", responseObserver);
+        if (userId1 == null) {
+            return;
+        }
+        String userId2 = parseCanonicalUuid(request != null ? request.getUserId2() : null, "user_id_2", responseObserver);
+        if (userId2 == null) {
+            return;
+        }
+        try {
+            FriendshipCheckResponseDTO result = friendService.checkAcceptedFriendship(userId1, userId2);
+            responseObserver.onNext(FriendshipCheckResponse.newBuilder()
+                    .setUserId1(result.userId1())
+                    .setUserId2(result.userId2())
+                    .setAreFriends(result.areFriends())
+                    .setStatus(result.status())
+                    .build());
+            responseObserver.onCompleted();
+        } catch (IllegalArgumentException ex) {
+            responseObserver.onError(Status.INVALID_ARGUMENT.withDescription(ex.getMessage()).asRuntimeException());
         }
     }
 

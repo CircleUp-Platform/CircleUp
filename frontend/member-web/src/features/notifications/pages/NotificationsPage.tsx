@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { normalizeApiError } from '../../../shared/api/apiError';
 import { StatusNotice } from '../../../shared/components/StatusNotice';
 import { notificationsApi } from '../api/notificationsApi';
@@ -280,16 +281,23 @@ export function NotificationsPage() {
                       </p>
                     </div>
 
-                    {!item.read ? (
-                      <button
-                        type="button"
-                        className="cu-btn cu-btn--ghost cu-btn--sm"
-                        disabled={busyId === item.id || markingAll}
-                        onClick={() => void handleMarkRead(item.id)}
-                      >
-                        {busyId === item.id ? 'Marking...' : 'Mark as read'}
-                      </button>
-                    ) : null}
+                    <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+                      {item.type === 'FRIEND_REQUEST_RECEIVED' ? (
+                        <Link to="/friends" className="cu-btn cu-btn--primary cu-btn--sm">
+                          View request
+                        </Link>
+                      ) : null}
+                      {!item.read ? (
+                        <button
+                          type="button"
+                          className="cu-btn cu-btn--ghost cu-btn--sm"
+                          disabled={busyId === item.id || markingAll}
+                          onClick={() => void handleMarkRead(item.id)}
+                        >
+                          {busyId === item.id ? 'Marking...' : 'Mark as read'}
+                        </button>
+                      ) : null}
+                    </div>
                   </div>
                 </article>
               ))}

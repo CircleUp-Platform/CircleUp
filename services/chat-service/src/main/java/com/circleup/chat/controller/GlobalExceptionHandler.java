@@ -1,7 +1,11 @@
 package com.circleup.chat.controller;
 
+import com.circleup.chat.client.FriendshipVerificationUnavailableException;
 import com.circleup.chat.client.HttpGroupMembershipClient;
 import jakarta.servlet.http.HttpServletRequest;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataAccessException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.AccessDeniedException;
@@ -17,6 +21,8 @@ import java.util.NoSuchElementException;
 
 @RestControllerAdvice
 public class GlobalExceptionHandler {
+
+	private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
 
 	@ExceptionHandler(IllegalArgumentException.class)
 	public ResponseEntity<Map<String, Object>> handleBadRequest(IllegalArgumentException ex, HttpServletRequest req) {
@@ -51,6 +57,27 @@ public class GlobalExceptionHandler {
 			HttpGroupMembershipClient.ServiceUnavailableException ex, HttpServletRequest req
 	) {
 		return build(HttpStatus.SERVICE_UNAVAILABLE, "SERVICE_UNAVAILABLE", ex.getMessage(), req.getRequestURI());
+	}
+
+	@ExceptionHandler(FriendshipVerificationUnavailableException.class)
+	public ResponseEntity<Map<String, Object>> handleFriendshipUnavailable(
+			FriendshipVerificationUnavailableException ex, HttpServletRequest req
+	) {
+		return build(HttpStatus.SERVICE_UNAVAILABLE, "USER_SERVICE_UNAVAILABLE", ex.getMessage(), req.getRequestURI());
+	}
+
+	@ExceptionHandler(DataAccessException.class)
+	public ResponseEntity<Map<String, Object>> handleDataAccess(DataAccessException ex, HttpServletRequest req) {
+		log.error("Database operation failed ({})", ex.getClass().getSimpleName());
+		return build(HttpStatus.INTERNAL_SERVER_ERROR, "INTERNAL_ERROR",
+				"A database error occurred.", req.getRequestURI());
+	}
+
+	@ExceptionHandler(Exception.class)
+	public ResponseEntity<Map<String, Object>> handleUnexpected(Exception ex, HttpServletRequest req) {
+		log.error("Unhandled server exception ({})", ex.getClass().getSimpleName());
+		return build(HttpStatus.INTERNAL_SERVER_ERROR, "INTERNAL_ERROR",
+				"An unexpected error occurred.", req.getRequestURI());
 	}
 
 	private ResponseEntity<Map<String, Object>> build(HttpStatus status, String code, String message, String path) {

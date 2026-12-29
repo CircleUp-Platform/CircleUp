@@ -77,6 +77,19 @@ public class CallParticipant {
 		return participant;
 	}
 
+	public static CallParticipant busy(UUID id, UUID callId, UUID userId, Instant now) {
+		CallParticipant participant = new CallParticipant();
+		participant.id = id;
+		participant.callId = callId;
+		participant.userId = userId;
+		participant.status = ParticipantStatus.BUSY;
+		participant.invitedAt = now;
+		participant.respondedAt = now;
+		participant.createdAt = now;
+		participant.updatedAt = now;
+		return participant;
+	}
+
 	@PrePersist
 	void onPrePersist() {
 		Instant now = Instant.now();

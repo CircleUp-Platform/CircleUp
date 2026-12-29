@@ -25,19 +25,30 @@ import io.grpc.Status;
  * Enforces explicit method-level mTLS client service identity allowlists on User Service gRPC RPCs:
  * - {@code CheckUserExists} / {@code GetUsersByIds}: directory allowlist (default: {@code circleup-group})
  * - {@code SyncUserProfile}: sync allowlist (default: {@code circleup-auth})
+ * - {@code CheckFriendship}: friendship allowlist (default: {@code circleup-group,circleup-chat})
  */
 public class MtlsClientIdentityInterceptor implements ServerInterceptor {
 
     private static final Logger log = LoggerFactory.getLogger(MtlsClientIdentityInterceptor.class);
     private static final int SAN_DNS_TYPE = 2;
     private static final String SYNC_PROFILE_METHOD = "circleup.user.v1.UserService/SyncUserProfile";
+    private static final String CHECK_FRIENDSHIP_METHOD = "circleup.user.v1.UserService/CheckFriendship";
 
     private final Set<String> allowedDirectoryClients;
     private final Set<String> allowedSyncClients;
+    private final Set<String> allowedFriendshipClients;
 
     public MtlsClientIdentityInterceptor(Set<String> allowedDirectoryClients, Set<String> allowedSyncClients) {
+        this(allowedDirectoryClients, allowedSyncClients, Set.of());
+    }
+
+    public MtlsClientIdentityInterceptor(
+            Set<String> allowedDirectoryClients,
+            Set<String> allowedSyncClients,
+            Set<String> allowedFriendshipClients) {
         this.allowedDirectoryClients = allowedDirectoryClients != null ? Set.copyOf(allowedDirectoryClients) : Set.of();
         this.allowedSyncClients = allowedSyncClients != null ? Set.copyOf(allowedSyncClients) : Set.of();
+        this.allowedFriendshipClients = allowedFriendshipClients != null ? Set.copyOf(allowedFriendshipClients) : Set.of();
     }
 
     @Override
@@ -46,9 +57,14 @@ public class MtlsClientIdentityInterceptor implements ServerInterceptor {
             Metadata headers,
             ServerCallHandler<ReqT, RespT> next) {
         String methodName = call.getMethodDescriptor().getFullMethodName();
-        Set<String> requiredAllowlist = SYNC_PROFILE_METHOD.equals(methodName)
-                ? allowedSyncClients
-                : allowedDirectoryClients;
+        Set<String> requiredAllowlist;
+        if (SYNC_PROFILE_METHOD.equals(methodName)) {
+            requiredAllowlist = allowedSyncClients;
+        } else if (CHECK_FRIENDSHIP_METHOD.equals(methodName)) {
+            requiredAllowlist = allowedFriendshipClients;
+        } else {
+            requiredAllowlist = allowedDirectoryClients;
+        }
 
         if (requiredAllowlist.isEmpty()) {
             log.warn("Rejected gRPC call because allowlist is empty (method={})", methodName);

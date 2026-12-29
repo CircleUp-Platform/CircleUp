@@ -6,5 +6,7 @@ public enum ParticipantStatus {
 	DECLINED,
 	LEFT,
 	MISSED,
-	CANCELLED
+	CANCELLED,
+	BUSY,
+	NO_ANSWER
 }

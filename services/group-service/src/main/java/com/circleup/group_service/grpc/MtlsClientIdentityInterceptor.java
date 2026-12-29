@@ -31,7 +31,7 @@ public class MtlsClientIdentityInterceptor implements ServerInterceptor {
     private static final Logger log = LoggerFactory.getLogger(MtlsClientIdentityInterceptor.class);
     private static final int SAN_DNS_TYPE = 2;
     private static final String LIST_MEMBER_IDS_METHOD = "circleup.group.v1.GroupService/ListGroupMemberIds";
-    private static final Set<String> LIST_MEMBER_IDS_ALLOWED_CLIENTS = Set.of("circleup-call", "circleup-location");
+    private static final Set<String> LIST_MEMBER_IDS_ALLOWED_CLIENTS = Set.of("circleup-call", "circleup-event", "circleup-location");
 
     private final Set<String> allowedIdentities;
 

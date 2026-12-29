@@ -1,5 +1,7 @@
 package com.circleup.chat.websocket;
 
+import com.circleup.chat.client.FriendshipClient;
+import com.circleup.chat.client.FriendshipVerificationUnavailableException;
 import com.circleup.chat.client.GroupMembershipClient;
 import com.circleup.chat.config.JwtProperties;
 import com.circleup.chat.entity.Conversation;
@@ -48,6 +50,7 @@ class StompAuthChannelInterceptorTest {
 	private ConversationRepository conversationRepo;
 	private ConversationParticipantRepository participantRepo;
 	private GroupMembershipClient groupClient;
+	private FriendshipClient friendshipClient;
 	private MessageChannel channel;
 	private StompAuthChannelInterceptor interceptor;
 
@@ -61,8 +64,10 @@ class StompAuthChannelInterceptorTest {
 		conversationRepo = mock(ConversationRepository.class);
 		participantRepo = mock(ConversationParticipantRepository.class);
 		groupClient = mock(GroupMembershipClient.class);
+		friendshipClient = mock(FriendshipClient.class);
 		channel = mock(MessageChannel.class);
-		interceptor = new StompAuthChannelInterceptor(jwtService, tokenStore, conversationRepo, participantRepo, groupClient);
+		interceptor = new StompAuthChannelInterceptor(
+				jwtService, tokenStore, conversationRepo, participantRepo, groupClient, friendshipClient);
 	}
 
 	@Test
@@ -90,11 +95,19 @@ class StompAuthChannelInterceptorTest {
 		Conversation conv = Conversation.createDirect(UUID.randomUUID(), alice, bob, alice, NOW);
 		when(conversationRepo.findById(conv.getId())).thenReturn(Optional.of(conv));
 		when(participantRepo.existsByConversationIdAndUserId(conv.getId(), alice)).thenReturn(true);
+		when(participantRepo.existsByConversationIdAndUserId(conv.getId(), bob)).thenReturn(true);
 		when(participantRepo.existsByConversationIdAndUserId(conv.getId(), outsider)).thenReturn(false);
+		when(friendshipClient.areFriends(alice, bob)).thenReturn(true);
+		when(friendshipClient.areFriends(bob, alice)).thenReturn(false);
 
 		String dest = "/topic/conversations." + conv.getId() + ".messages";
 		assertNotNull(interceptor.preSend(subMsg(alice, dest), channel));
+		assertThrows(MessagingException.class, () -> interceptor.preSend(subMsg(bob, dest), channel));
 		assertThrows(MessagingException.class, () -> interceptor.preSend(subMsg(outsider, dest), channel));
+
+		when(friendshipClient.areFriends(alice, bob))
+				.thenThrow(new FriendshipVerificationUnavailableException("down"));
+		assertThrows(MessagingException.class, () -> interceptor.preSend(subMsg(alice, dest), channel));
 	}
 
 	@Test

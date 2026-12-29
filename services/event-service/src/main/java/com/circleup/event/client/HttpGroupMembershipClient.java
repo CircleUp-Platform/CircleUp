@@ -6,6 +6,7 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import jakarta.servlet.http.HttpServletRequest;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
@@ -22,6 +23,7 @@ import java.util.Objects;
 import java.util.UUID;
 
 @Component
+@ConditionalOnProperty(name = "circleup.group-service.transport", havingValue = "rest", matchIfMissing = true)
 public class HttpGroupMembershipClient implements GroupMembershipClient {
 
     private static final Logger log =

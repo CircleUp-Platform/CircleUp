@@ -291,6 +291,7 @@ services:
       # Invitation expiry & invitee check (keep disabled until user-service is deployed in Compose)
       GROUP_INVITATION_EXPIRATION: ${GROUP_INVITATION_EXPIRATION:-7d}
       GROUP_VERIFY_INVITEE_EXISTS: ${GROUP_VERIFY_INVITEE_EXISTS:-false}
+      GROUP_INVITATION_REQUIRE_FRIENDSHIP: ${GROUP_INVITATION_REQUIRE_FRIENDSHIP:-true}
       USER_SERVICE_TRANSPORT: ${USER_SERVICE_TRANSPORT:-rest}
       USER_SERVICE_URL: ${GROUP_USER_SERVICE_URL:-http://circleup-user:8081}
       USER_SERVICE_GRPC_TARGET: ${USER_SERVICE_GRPC_TARGET:-circleup-user:9091}
@@ -442,9 +443,14 @@ services:
       GRPC_TLS_ENABLED: ${GRPC_TLS_ENABLED:-true}
       GRPC_ALLOWED_DIRECTORY_CLIENTS: ${GRPC_ALLOWED_DIRECTORY_CLIENTS:-circleup-group}
       GRPC_ALLOWED_SYNC_CLIENTS: ${GRPC_ALLOWED_SYNC_CLIENTS:-circleup-auth}
+      GRPC_ALLOWED_FRIENDSHIP_CLIENTS: ${GRPC_ALLOWED_FRIENDSHIP_CLIENTS:-circleup-group,circleup-chat,circleup-call}
       GRPC_SERVER_CERT_CHAIN_PATH: ${GRPC_SERVER_CERT_CHAIN_PATH:-/run/secrets/grpc/user-server.crt}
       GRPC_SERVER_PRIVATE_KEY_PATH: ${GRPC_SERVER_PRIVATE_KEY_PATH:-/run/secrets/grpc/user-server.key}
       GRPC_TRUST_CERT_PATH: ${GRPC_TRUST_CERT_PATH:-/run/secrets/grpc/ca.crt}
+      # Notification Service gRPC + mTLS producer (post-commit, fail-open)
+      NOTIFICATION_GRPC_ENABLED: ${NOTIFICATION_GRPC_ENABLED:-false}
+      NOTIFICATION_SERVICE_GRPC_TARGET: ${NOTIFICATION_SERVICE_GRPC_TARGET:-circleup-notification:9092}
+      NOTIFICATION_SERVICE_GRPC_DEADLINE: ${NOTIFICATION_SERVICE_GRPC_DEADLINE:-1500ms}
     volumes:
       - ${GRPC_CERTS_DIR:-./infrastructure/certs/generated}/ca.crt:/run/secrets/grpc/ca.crt:ro
       - ${GRPC_CERTS_DIR:-./infrastructure/certs/generated}/user-server.crt:/run/secrets/grpc/user-server.crt:ro
@@ -507,6 +513,9 @@ services:
       GROUP_SERVICE_TRANSPORT: ${GROUP_SERVICE_TRANSPORT:-rest}
       GROUP_SERVICE_GRPC_TARGET: ${GROUP_SERVICE_GRPC_TARGET:-circleup-group:9093}
       GROUP_SERVICE_GRPC_DEADLINE: ${GROUP_SERVICE_GRPC_DEADLINE:-3s}
+      USER_SERVICE_GRPC_ENABLED: ${CALL_USER_SERVICE_GRPC_ENABLED:-true}
+      USER_SERVICE_GRPC_TARGET: ${USER_SERVICE_GRPC_TARGET:-circleup-user:9091}
+      USER_SERVICE_GRPC_DEADLINE: ${USER_SERVICE_GRPC_DEADLINE:-3s}
       GRPC_TLS_ENABLED: ${GRPC_TLS_ENABLED:-true}
       GRPC_CLIENT_CERT_CHAIN_PATH: ${GRPC_CLIENT_CERT_CHAIN_PATH:-/run/secrets/grpc/call-client.crt}
       GRPC_CLIENT_PRIVATE_KEY_PATH: ${GRPC_CLIENT_PRIVATE_KEY_PATH:-/run/secrets/grpc/call-client.key}
@@ -680,7 +689,7 @@ services:
       NOTIFICATION_GRPC_SERVER_CERT_CHAIN_PATH: ${NOTIFICATION_GRPC_SERVER_CERT_CHAIN_PATH:-/run/secrets/grpc/notification-server.crt}
       NOTIFICATION_GRPC_SERVER_PRIVATE_KEY_PATH: ${NOTIFICATION_GRPC_SERVER_PRIVATE_KEY_PATH:-/run/secrets/grpc/notification-server.key}
       NOTIFICATION_GRPC_TRUST_CERT_PATH: ${NOTIFICATION_GRPC_TRUST_CERT_PATH:-/run/secrets/grpc/ca.crt}
-      NOTIFICATION_GRPC_ALLOWED_CLIENTS: ${NOTIFICATION_GRPC_ALLOWED_CLIENTS:-circleup-group,circleup-expense,circleup-call,circleup-report,circleup-event,circleup-auth,circleup-location}
+      NOTIFICATION_GRPC_ALLOWED_CLIENTS: ${NOTIFICATION_GRPC_ALLOWED_CLIENTS:-circleup-group,circleup-expense,circleup-call,circleup-report,circleup-event,circleup-auth,circleup-location,circleup-user}
     volumes:
       - ${GRPC_CERTS_DIR:-./infrastructure/certs/generated}/ca.crt:/run/secrets/grpc/ca.crt:ro
       - ${GRPC_CERTS_DIR:-./infrastructure/certs/generated}/notification-server.crt:/run/secrets/grpc/notification-server.crt:ro
@@ -739,7 +748,10 @@ services:
       REDIS_PASSWORD: ${VALKEY_PASSWORD:-}
       REDIS_SSL_ENABLED: ${VALKEY_SSL_ENABLED:-false}
       # Group Service REST membership validation on internal Docker network
+      GROUP_SERVICE_TRANSPORT: ${GROUP_SERVICE_TRANSPORT:-rest}
       GROUP_SERVICE_URL: ${EVENT_GROUP_SERVICE_URL:-http://circleup-group:8083}
+      GROUP_SERVICE_GRPC_TARGET: ${GROUP_SERVICE_GRPC_TARGET:-circleup-group:9093}
+      GROUP_SERVICE_GRPC_DEADLINE: ${GROUP_SERVICE_GRPC_DEADLINE:-3s}
       # Notification Service gRPC + mTLS producer (post-commit, fail-open)
       NOTIFICATION_GRPC_ENABLED: ${NOTIFICATION_GRPC_ENABLED:-false}
       NOTIFICATION_SERVICE_GRPC_TARGET: ${NOTIFICATION_SERVICE_GRPC_TARGET:-circleup-notification:9092}
@@ -866,6 +878,8 @@ services:
       DB_SSL_MODE: ${DB_SSL_MODE:-require}
       CHAT_DB_USERNAME: ${CHAT_DB_USERNAME:-${MEDIA_DB_USERNAME}}
       CHAT_DB_PASSWORD: ${CHAT_DB_PASSWORD:-${MEDIA_DB_PASSWORD}}
+      CHAT_DB_POOL_MAX_SIZE: ${CHAT_DB_POOL_MAX_SIZE:-10}
+      CHAT_DB_POOL_MIN_IDLE: ${CHAT_DB_POOL_MIN_IDLE:-2}
       SPRING_FLYWAY_ENABLED: ${CHAT_FLYWAY_ENABLED:-false}
       CHAT_FLYWAY_CREATE_SCHEMAS: ${CHAT_FLYWAY_CREATE_SCHEMAS:-false}
       CIRCLEUP_JWT_SECRET: ${CIRCLEUP_JWT_SECRET}
@@ -878,9 +892,26 @@ services:
       VALKEY_SSL_ENABLED: ${VALKEY_SSL_ENABLED:-false}
       GROUP_SERVICE_URL: ${GROUP_SERVICE_URL:-http://circleup-group:8083}
       USER_SERVICE_URL: ${USER_SERVICE_URL:-http://circleup-user:8081}
+      USER_SERVICE_GRPC_ENABLED: ${CHAT_USER_SERVICE_GRPC_ENABLED:-true}
+      USER_SERVICE_GRPC_TARGET: ${USER_SERVICE_GRPC_TARGET:-circleup-user:9091}
+      USER_SERVICE_GRPC_DEADLINE: ${USER_SERVICE_GRPC_DEADLINE:-3s}
+      GRPC_TLS_ENABLED: ${GRPC_TLS_ENABLED:-true}
+      GRPC_CLIENT_CERT_PATH: ${CHAT_GRPC_CLIENT_CERT_PATH:-/run/secrets/grpc/chat-client.crt}
+      GRPC_CLIENT_KEY_PATH: ${CHAT_GRPC_CLIENT_KEY_PATH:-/run/secrets/grpc/chat-client.key}
+      GRPC_TRUST_CERT_PATH: ${GRPC_TRUST_CERT_PATH:-/run/secrets/grpc/ca.crt}
       CHAT_WS_ALLOWED_ORIGINS: ${CHAT_WS_ALLOWED_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173}
+      MINIO_ENDPOINT: ${MINIO_ENDPOINT:-http://minio:9000}
+      MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:-}
+      MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:-}
+      MINIO_BUCKET: ${CHAT_MINIO_BUCKET:-${MINIO_BUCKET:-circleup-media}}
+      CHAT_ATTACHMENT_MAX_SIZE_BYTES: ${CHAT_ATTACHMENT_MAX_SIZE_BYTES:-26214400}
+    volumes:
+      - ${GRPC_CERTS_DIR:-./infrastructure/certs/generated}/ca.crt:/run/secrets/grpc/ca.crt:ro
+      - ${GRPC_CERTS_DIR:-./infrastructure/certs/generated}/chat-client.crt:/run/secrets/grpc/chat-client.crt:ro
+      - ${GRPC_CERTS_DIR:-./infrastructure/certs/generated}/chat-client.key:/run/secrets/grpc/chat-client.key:ro
     networks:
       - circleup-net
+      - circleup-grpc-net
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://localhost:8093/actuator/health | grep -q UP"]
       interval: 30s

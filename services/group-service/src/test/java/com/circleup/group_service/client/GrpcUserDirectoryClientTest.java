@@ -17,6 +17,8 @@ import org.springframework.mock.env.MockEnvironment;
 import com.circleup.group_service.exception.UserServiceUnavailableException;
 import com.circleup.grpc.user.v1.BatchUsersRequest;
 import com.circleup.grpc.user.v1.BatchUsersResponse;
+import com.circleup.grpc.user.v1.FriendshipCheckRequest;
+import com.circleup.grpc.user.v1.FriendshipCheckResponse;
 import com.circleup.grpc.user.v1.UserExistsRequest;
 import com.circleup.grpc.user.v1.UserExistsResponse;
 import com.circleup.grpc.user.v1.UserServiceGrpc;
@@ -98,6 +100,38 @@ class GrpcUserDirectoryClientTest {
             }
         }, Duration.ofSeconds(2));
         assertTrue(downClient.findDisplayNamesByUserIds(List.of(id)).isEmpty());
+    }
+
+    @Test
+    void areFriendsReturnsTrueOnlyForAcceptedFriendshipAndFailsClosedOnError() throws Exception {
+        String u1 = UUID.randomUUID().toString();
+        String u2 = UUID.randomUUID().toString();
+        String u3 = UUID.randomUUID().toString();
+        GrpcUserDirectoryClient client = createClient(new UserServiceGrpc.UserServiceImplBase() {
+            @Override
+            public void checkFriendship(FriendshipCheckRequest req, StreamObserver<FriendshipCheckResponse> obs) {
+                boolean friends = u1.equals(req.getUserId1()) && u2.equals(req.getUserId2());
+                obs.onNext(FriendshipCheckResponse.newBuilder()
+                        .setUserId1(req.getUserId1())
+                        .setUserId2(req.getUserId2())
+                        .setAreFriends(friends)
+                        .setStatus(friends ? "FRIENDS" : "NONE")
+                        .build());
+                obs.onCompleted();
+            }
+        }, Duration.ofSeconds(2));
+
+        assertTrue(client.areFriends(u1, u2));
+        assertFalse(client.areFriends(u1, u3));
+
+        tearDown();
+        GrpcUserDirectoryClient downClient = createClient(new UserServiceGrpc.UserServiceImplBase() {
+            @Override
+            public void checkFriendship(FriendshipCheckRequest req, StreamObserver<FriendshipCheckResponse> obs) {
+                obs.onError(Status.UNAVAILABLE.withDescription("down").asRuntimeException());
+            }
+        }, Duration.ofSeconds(2));
+        assertThrows(UserServiceUnavailableException.class, () -> downClient.areFriends(u1, u2));
     }
 
     @Test

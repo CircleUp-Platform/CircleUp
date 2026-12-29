@@ -59,10 +59,25 @@ public class GroupGrpcService extends GroupServiceGrpc.GroupServiceImplBase {
             return;
         }
 
-        boolean isMember = membershipRepository.existsByGroupIdAndUserId(canonicalGroupId, canonicalUserId);
+        Optional<GroupMembership> membershipOpt = membershipRepository.findByGroupIdAndUserId(canonicalGroupId, canonicalUserId);
+        if (membershipOpt.isPresent()) {
+            String role = membershipOpt.get().getRole() != null ? membershipOpt.get().getRole().trim() : "";
+            boolean isOwner = "OWNER".equalsIgnoreCase(role);
+            MembershipResponse response = MembershipResponse.newBuilder()
+                    .setIsMember(true)
+                    .setRole(role)
+                    .setIsOwner(isOwner)
+                    .setMessage("User is a member of the group.")
+                    .build();
+            responseObserver.onNext(response);
+            responseObserver.onCompleted();
+            return;
+        }
+
+        boolean exists = membershipRepository.existsByGroupIdAndUserId(canonicalGroupId, canonicalUserId);
         MembershipResponse response = MembershipResponse.newBuilder()
-                .setIsMember(isMember)
-                .setMessage(isMember ? "User is a member of the group." : "User is not a member of the group.")
+                .setIsMember(exists)
+                .setMessage(exists ? "User is a member of the group." : "User is not a member of the group.")
                 .build();
 
         responseObserver.onNext(response);

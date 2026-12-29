@@ -15,6 +15,10 @@ import {
 import { useAuth } from '../../../app/providers/authContext';
 import { groupsApi } from '../../groups/api/groupsApi';
 import type { GroupSummary } from '../../groups/types';
+import {
+  formatMemberDisplayName,
+  useMemberProfiles,
+} from '../../groups/utils/memberProfiles';
 import { EmptyState } from '../../../shared/components/EmptyState';
 import { PageHeader } from '../../../shared/components/PageHeader';
 import { StatusNotice } from '../../../shared/components/StatusNotice';
@@ -28,6 +32,7 @@ interface RemoteMediaState {
   identity: string;
   name: string;
   videoTrack: RemoteTrack | null;
+  screenTrack: RemoteTrack | null;
   audioTrack: RemoteTrack | null;
   isMicMuted: boolean;
   isCamMuted: boolean;
@@ -81,7 +86,13 @@ function describeMediaError(err: unknown, device: 'microphone' | 'camera'): stri
   return `Unable to access ${device}.`;
 }
 
-function RemoteVideoTile({ participant }: { participant: RemoteMediaState }) {
+function RemoteVideoTile({
+  participant,
+  avatarUrl,
+}: {
+  participant: RemoteMediaState;
+  avatarUrl?: string | null;
+}) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
 
@@ -122,7 +133,13 @@ function RemoteVideoTile({ participant }: { participant: RemoteMediaState }) {
         <video ref={videoRef} className="cu-calls-video" autoPlay playsInline />
       ) : (
         <div className="cu-calls-avatar-fallback">
-          <div className="cu-calls-avatar-circle">{initialsFor(displayName)}</div>
+          <div className="cu-calls-avatar-circle" style={{ overflow: 'hidden' }}>
+            {avatarUrl ? (
+              <img src={avatarUrl} alt={displayName} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+            ) : (
+              initialsFor(displayName)
+            )}
+          </div>
           <span className="cu-calls-avatar-note">
             {participant.isCamMuted ? 'Camera off' : 'No video'}
           </span>
@@ -134,6 +151,44 @@ function RemoteVideoTile({ participant }: { participant: RemoteMediaState }) {
         {participant.isMicMuted && <span className="cu-calls-state-badge">Muted</span>}
       </div>
     </div>
+  );
+}
+
+function ScreenShareTile({ track, label }: { track: RemoteTrack | LocalTrack; label: string }) {
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  useEffect(() => {
+    const el = videoRef.current;
+    if (el && track) {
+      track.attach(el);
+      return () => {
+        track.detach(el);
+      };
+    }
+    return undefined;
+  }, [track]);
+
+  return (
+    <div className="cu-calls-tile cu-calls-tile--screenshare" data-testid="screenshare-tile">
+      <video ref={videoRef} className="cu-calls-video cu-calls-video--contain" autoPlay playsInline muted />
+      <div className="cu-calls-tile-overlay">
+        <span className="cu-calls-tile-label">{label} · Screen</span>
+      </div>
+    </div>
+  );
+}
+
+function ScreenShareIcon({ active }: { active: boolean }) {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="2" y="3" width="20" height="14" rx="2" />
+      <line x1="8" y1="21" x2="16" y2="21" />
+      <line x1="12" y1="17" x2="12" y2="21" />
+      {active ? (
+        <line x1="9" y1="9" x2="15" y2="12" />
+      ) : (
+        <path d="M12 13V8m0 0-2.5 2.5M12 8l2.5 2.5" />
+      )}
+    </svg>
   );
 }
 
@@ -197,6 +252,7 @@ export function CallsPage() {
   const [isConnecting, setIsConnecting] = useState<boolean>(false);
   const [micEnabled, setMicEnabled] = useState<boolean>(false);
   const [camEnabled, setCamEnabled] = useState<boolean>(false);
+  const [screenShareEnabled, setScreenShareEnabled] = useState<boolean>(false);
   const [localVideoTrack, setLocalVideoTrack] = useState<LocalTrack | null>(null);
   const [remoteParticipants, setRemoteParticipants] = useState<RemoteMediaState[]>([]);
   const [activeSpeakerIds, setActiveSpeakerIds] = useState<Set<string>>(new Set());
@@ -209,6 +265,7 @@ export function CallsPage() {
   const consumedNonceRef = useRef<number | null>(null);
   const activeCallIdRef = useRef<string | null>(null);
   const activeGroupIdRef = useRef<string | null>(null);
+  const returnToRef = useRef<string | null>(null);
   const endedCallIdsRef = useRef<Set<string>>(new Set());
 
   // Attach the actual local video track whenever the <video> element or track updates.
@@ -264,6 +321,7 @@ export function CallsPage() {
       setRemoteParticipants([]);
       setMicEnabled(false);
       setCamEnabled(false);
+      setScreenShareEnabled(false);
       setElapsedSeconds(0);
       setConnState(ConnectionState.Disconnected);
     }
@@ -363,9 +421,11 @@ export function CallsPage() {
             : 'Call ended.',
         );
       }
-      navigate(location.pathname, { replace: true, state: null });
+      const returnTarget = returnToRef.current;
+      returnToRef.current = null;
+      navigate(returnTarget || location.pathname, { replace: true, state: null });
       await detachAndDisconnectRoom();
-      if (mountedRef.current && groupToRefresh) {
+      if (mountedRef.current && !returnTarget && groupToRefresh) {
         void loadGroupCalls(groupToRefresh);
       }
     },
@@ -412,12 +472,17 @@ export function CallsPage() {
     const next: RemoteMediaState[] = [];
     room.remoteParticipants.forEach((participant: RemoteParticipant) => {
       let videoTrack: RemoteTrack | null = null;
+      let screenTrack: RemoteTrack | null = null;
       let audioTrack: RemoteTrack | null = null;
       let isMicMuted = true;
       let isCamMuted = true;
 
       participant.trackPublications.forEach((pub: RemoteTrackPublication) => {
-        if (pub.kind === Track.Kind.Video) {
+        if (pub.source === Track.Source.ScreenShare && pub.kind === Track.Kind.Video) {
+          if (pub.isSubscribed && pub.track && !pub.isMuted) {
+            screenTrack = pub.track;
+          }
+        } else if (pub.kind === Track.Kind.Video) {
           isCamMuted = pub.isMuted || !pub.track;
           if (pub.isSubscribed && pub.track) {
             videoTrack = pub.track;
@@ -434,6 +499,7 @@ export function CallsPage() {
         identity: participant.identity,
         name: participant.name || `Participant ${participant.identity.slice(0, 8)}`,
         videoTrack,
+        screenTrack,
         audioTrack,
         isMicMuted,
         isCamMuted,
@@ -451,6 +517,9 @@ export function CallsPage() {
     setCamEnabled(Boolean(track && !camPub?.isMuted));
     const micPub = room.localParticipant.getTrackPublication(Track.Source.Microphone);
     setMicEnabled(Boolean(micPub?.track && !micPub?.isMuted));
+    const screenPub = room.localParticipant.getTrackPublication(Track.Source.ScreenShare);
+    const sTrack = screenPub?.track ?? null;
+    setScreenShareEnabled(Boolean(sTrack && !screenPub?.isMuted));
   }, []);
 
   const acquireLocalMedia = useCallback(async (room: Room, wantVideo: boolean) => {
@@ -500,7 +569,7 @@ export function CallsPage() {
   }, []);
 
   const connectToLiveKit = useCallback(
-    async (joinResp: CallJoinResponse) => {
+    async (joinResp: CallJoinResponse, forceWantVideo?: boolean) => {
       if (endedCallIdsRef.current.has(joinResp.call.id)) {
         await exitEndedCall(joinResp.call.id, 'ALL_INVITEES_TERMINAL');
         return;
@@ -584,6 +653,9 @@ export function CallsPage() {
       });
 
       try {
+        if (!joinResp.livekitUrl || !joinResp.livekitToken) {
+          throw new Error('Call connection details are unavailable.');
+        }
         await room.connect(joinResp.livekitUrl, joinResp.livekitToken);
         if (
           !mountedRef.current ||
@@ -594,7 +666,10 @@ export function CallsPage() {
           return;
         }
         syncAllRemoteParticipants(room);
-        await acquireLocalMedia(room, joinResp.call.callType === 'VIDEO');
+        await acquireLocalMedia(
+          room,
+          forceWantVideo !== undefined ? forceWantVideo : joinResp.call.callType === 'VIDEO',
+        );
         if (mountedRef.current && roomRef.current === room && activeCallIdRef.current === callId) {
           setStatusMessage(
             `Connected to ${joinResp.call.callType.toLowerCase()} room.`,
@@ -637,16 +712,20 @@ export function CallsPage() {
     }
     consumedNonceRef.current = navState.acceptedNonce;
 
-    const { acceptedCall, acceptedGroupName } = navState;
-    setSelectedGroupId(acceptedCall.call.groupId);
+    const { acceptedCall, acceptedGroupName, returnTo, acceptWithoutVideo } = navState;
+    returnToRef.current = returnTo ?? null;
+    setSelectedGroupId(acceptedCall.call.groupId ?? '');
     setActiveGroupNameOverride(acceptedGroupName ?? null);
     setError(null);
     setMediaWarning(null);
     setStatusMessage(null);
     navigate(location.pathname, { replace: true, state: null });
 
-    void connectToLiveKit(acceptedCall)
-      .then(() => loadGroupCalls(acceptedCall.call.groupId))
+    void connectToLiveKit(
+      acceptedCall,
+      acceptedCall.call.callType === 'VIDEO' && !acceptWithoutVideo,
+    )
+      .then(() => (acceptedCall.call.groupId ? loadGroupCalls(acceptedCall.call.groupId) : undefined))
       .catch(async (err) => {
         await detachAndDisconnectRoom();
         if (mountedRef.current) {
@@ -711,9 +790,39 @@ export function CallsPage() {
     }
   };
 
+  const handleToggleScreenShare = async () => {
+    const room = roomRef.current;
+    if (!room) return;
+    if (!isMediaDevicesAvailable() || typeof navigator.mediaDevices.getDisplayMedia !== 'function') {
+      setMediaWarning('Screen sharing is not available in this browser context.');
+      return;
+    }
+    const next = !screenShareEnabled;
+    try {
+      if (next) {
+        await room.localParticipant.setScreenShareEnabled(true, {
+          audio: false,
+          selfBrowserSurface: 'exclude',
+        });
+      } else {
+        await room.localParticipant.setScreenShareEnabled(false);
+      }
+      syncLocalVideoTrack(room);
+      setMediaWarning(null);
+    } catch (err) {
+      if (err instanceof Error && err.name === 'NotAllowedError') {
+        setMediaWarning('Screen sharing permission was cancelled.');
+      } else {
+        setMediaWarning('Unable to toggle screen sharing.');
+      }
+    }
+  };
+
   const handleLeaveCall = async () => {
     if (!activeCall) return;
     const callId = activeCall.id;
+    const returnTarget = returnToRef.current;
+    returnToRef.current = null;
     setError(null);
     setMediaWarning(null);
     await detachAndDisconnectRoom();
@@ -724,13 +833,19 @@ export function CallsPage() {
       setError(formatCallError(err));
     } finally {
       setActiveCall(null);
-      await loadGroupCalls(selectedGroupId);
+      if (returnTarget) {
+        navigate(returnTarget, { replace: true });
+      } else if (selectedGroupId) {
+        await loadGroupCalls(selectedGroupId);
+      }
     }
   };
 
   const handleEndCall = async () => {
     if (!activeCall) return;
     const callId = activeCall.id;
+    const returnTarget = returnToRef.current;
+    returnToRef.current = null;
     setError(null);
     setMediaWarning(null);
     await detachAndDisconnectRoom();
@@ -741,19 +856,47 @@ export function CallsPage() {
       setError(formatCallError(err));
     } finally {
       setActiveCall(null);
-      await loadGroupCalls(selectedGroupId);
+      if (returnTarget) {
+        navigate(returnTarget, { replace: true });
+      } else if (selectedGroupId) {
+        await loadGroupCalls(selectedGroupId);
+      }
     }
+  };
+
+  const allParticipantIds = [
+    ...(user?.id ? [user.id] : []),
+    ...remoteParticipants.map((p) => p.identity),
+    ...(activeCall ? activeCall.participants.map((p) => p.userId) : []),
+  ];
+  const { profiles: callProfiles } = useMemberProfiles(allParticipantIds);
+
+  const resolveDisplayName = (userId: string, fallback?: string): string => {
+    const profile = callProfiles[userId];
+    if (profile?.fullName?.trim()) return profile.fullName.trim();
+    if (fallback && !fallback.startsWith('Participant ') && !fallback.startsWith('Member ')) {
+      return fallback;
+    }
+    const formatted = formatMemberDisplayName(userId, callProfiles);
+    if (formatted && !formatted.startsWith('Member ') && !formatted.startsWith('User ')) {
+      return formatted;
+    }
+    return 'CircleUp user';
   };
 
   const isCreator = Boolean(activeCall && user?.id && activeCall.createdByUserId === user.id);
   const selectedGroupName =
     activeGroupNameOverride?.trim() ||
     groups.find((g) => g.groupId === (activeCall?.groupId ?? selectedGroupId))?.name ||
-    'Group Call';
+    (activeCall && !activeCall.groupId ? 'Direct Call' : 'Group Call');
   const isConnected = connState === ConnectionState.Connected;
   const connectedCount = (isConnected ? 1 : 0) + remoteParticipants.length;
-  const localLabel = user?.email ? user.email.split('@')[0] : 'You';
+  const localLabel = user?.id
+    ? resolveDisplayName(user.id, user.email ? user.email.split('@')[0] : 'You')
+    : 'You';
   const localIsSpeaking = Boolean(user?.id && activeSpeakerIds.has(user.id));
+  const remoteScreenSharer = remoteParticipants.find((p) => p.screenTrack) ?? null;
+  const hasScreenStage = Boolean(screenShareEnabled || remoteScreenSharer);
 
   const connectionLabel =
     connState === ConnectionState.Connected
@@ -860,39 +1003,111 @@ export function CallsPage() {
             </div>
           )}
 
-          <div
-            className={`cu-calls-grid cu-calls-grid--fullscreen ${remoteParticipants.length === 0 ? 'cu-calls-grid--solo' : ''}`}
-          >
-            <div
-              className={`cu-calls-tile ${localIsSpeaking ? 'cu-calls-tile--speaking' : ''}`}
-              data-testid="local-video-tile"
-            >
-              {camEnabled && localVideoTrack ? (
-                <video
-                  ref={localVideoRef}
-                  className="cu-calls-video cu-calls-video--mirror"
-                  autoPlay
-                  playsInline
-                  muted
-                />
-              ) : (
-                <div className="cu-calls-avatar-fallback">
-                  <div className="cu-calls-avatar-circle">{initialsFor(localLabel)}</div>
-                  <span className="cu-calls-avatar-note">
-                    {isConnecting ? 'Connecting media...' : 'Camera off'}
-                  </span>
-                </div>
-              )}
-              <div className="cu-calls-tile-overlay">
-                <span className="cu-calls-tile-label">You ({localLabel})</span>
-                {!micEnabled && <span className="cu-calls-state-badge">Muted</span>}
+          {hasScreenStage ? (
+            <div className="cu-calls-stage-body--sharing">
+              <div className="cu-calls-screen-main">
+                {remoteScreenSharer && remoteScreenSharer.screenTrack ? (
+                  <ScreenShareTile
+                    track={remoteScreenSharer.screenTrack}
+                    label={resolveDisplayName(remoteScreenSharer.identity, remoteScreenSharer.name)}
+                  />
+                ) : (
+                  <div className="cu-calls-sharing-self-card" data-testid="sharing-self-card">
+                    <ScreenShareIcon active />
+                    <h3>You are sharing your screen</h3>
+                    <p>Other participants can see your shared screen right now.</p>
+                    <button
+                      type="button"
+                      className="cu-calls-ctrl-btn cu-calls-ctrl-btn--off"
+                      onClick={() => void handleToggleScreenShare()}
+                    >
+                      Stop Sharing
+                    </button>
+                  </div>
+                )}
               </div>
-            </div>
 
-            {remoteParticipants.map((p) => (
-              <RemoteVideoTile key={p.identity} participant={p} />
-            ))}
-          </div>
+              <aside className="cu-calls-side-strip" aria-label="Participants">
+                <div
+                  className={`cu-calls-tile ${localIsSpeaking ? 'cu-calls-tile--speaking' : ''}`}
+                  data-testid="local-video-tile"
+                >
+                  {camEnabled && localVideoTrack ? (
+                    <video
+                      ref={localVideoRef}
+                      className="cu-calls-video cu-calls-video--mirror"
+                      autoPlay
+                      playsInline
+                      muted
+                    />
+                  ) : (
+                    <div className="cu-calls-avatar-fallback">
+                      <div className="cu-calls-avatar-circle">{initialsFor(localLabel)}</div>
+                      <span className="cu-calls-avatar-note">
+                        {isConnecting ? 'Connecting media...' : 'Camera off'}
+                      </span>
+                    </div>
+                  )}
+                  <div className="cu-calls-tile-overlay">
+                    <span className="cu-calls-tile-label">You ({localLabel})</span>
+                    {!micEnabled && <span className="cu-calls-state-badge">Muted</span>}
+                  </div>
+                </div>
+
+                {remoteParticipants.map((p) => (
+                  <RemoteVideoTile
+                    key={p.identity}
+                    avatarUrl={callProfiles[p.identity]?.profileImage ?? null}
+                    participant={{
+                      ...p,
+                      name: resolveDisplayName(p.identity, p.name),
+                    }}
+                  />
+                ))}
+              </aside>
+            </div>
+          ) : (
+            <div
+              className={`cu-calls-grid cu-calls-grid--fullscreen ${remoteParticipants.length === 0 ? 'cu-calls-grid--solo' : ''} ${connectedCount >= 5 ? 'cu-calls-grid--many' : ''}`}
+            >
+              <div
+                className={`cu-calls-tile ${localIsSpeaking ? 'cu-calls-tile--speaking' : ''}`}
+                data-testid="local-video-tile"
+              >
+                {camEnabled && localVideoTrack ? (
+                  <video
+                    ref={localVideoRef}
+                    className="cu-calls-video cu-calls-video--mirror"
+                    autoPlay
+                    playsInline
+                    muted
+                  />
+                ) : (
+                  <div className="cu-calls-avatar-fallback">
+                    <div className="cu-calls-avatar-circle">{initialsFor(localLabel)}</div>
+                    <span className="cu-calls-avatar-note">
+                      {isConnecting ? 'Connecting media...' : 'Camera off'}
+                    </span>
+                  </div>
+                )}
+                <div className="cu-calls-tile-overlay">
+                  <span className="cu-calls-tile-label">You ({localLabel})</span>
+                  {!micEnabled && <span className="cu-calls-state-badge">Muted</span>}
+                </div>
+              </div>
+
+              {remoteParticipants.map((p) => (
+                <RemoteVideoTile
+                  key={p.identity}
+                  avatarUrl={callProfiles[p.identity]?.profileImage ?? null}
+                  participant={{
+                    ...p,
+                    name: resolveDisplayName(p.identity, p.name),
+                  }}
+                />
+              ))}
+            </div>
+          )}
 
           {isConnected && remoteParticipants.length === 0 && (
             <div className="cu-calls-waiting-banner">
@@ -923,19 +1138,35 @@ export function CallsPage() {
             </button>
             <button
               type="button"
-              className="cu-calls-ctrl-btn cu-calls-ctrl-btn--leave"
+              className={`cu-calls-ctrl-btn ${screenShareEnabled ? 'cu-calls-ctrl-btn--active' : ''}`}
+              onClick={() => void handleToggleScreenShare()}
+              aria-label={screenShareEnabled ? 'Stop screen share' : 'Share screen'}
+              disabled={!isConnected}
+            >
+              <ScreenShareIcon active={screenShareEnabled} />
+              {screenShareEnabled ? 'Stop Share' : 'Share Screen'}
+            </button>
+            <button
+              type="button"
+              className="cu-calls-ctrl-btn cu-calls-ctrl-btn--hangup"
               onClick={() => void handleLeaveCall()}
               aria-label="Leave call"
             >
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <path d="M12 9c-1.6 0-3.15.25-4.6.72v3.1c0 .39-.23.74-.56.9-.98.49-1.87 1.12-2.66 1.85-.18.18-.43.28-.7.28-.28 0-.53-.11-.71-.29L.29 13.08a.996.996 0 0 1 0-1.41C3.34 8.78 7.46 7 12 7s8.66 1.78 11.71 4.67c.18.18.29.43.29.71s-.11.53-.29.71l-2.48 2.48c-.18.18-.43.29-.71.29-.27 0-.52-.11-.7-.28a11.27 11.27 0 0 0-2.67-1.85.996.996 0 0 1-.56-.9v-3.1C15.15 9.25 13.6 9 12 9z" />
+              </svg>
               Leave Call
             </button>
             {isCreator && (
               <button
                 type="button"
-                className="cu-calls-ctrl-btn cu-calls-ctrl-btn--end"
+                className="cu-calls-ctrl-btn cu-calls-ctrl-btn--hangup"
                 onClick={() => void handleEndCall()}
                 aria-label="End call for everyone"
               >
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                  <path d="M12 9c-1.6 0-3.15.25-4.6.72v3.1c0 .39-.23.74-.56.9-.98.49-1.87 1.12-2.66 1.85-.18.18-.43.28-.7.28-.28 0-.53-.11-.71-.29L.29 13.08a.996.996 0 0 1 0-1.41C3.34 8.78 7.46 7 12 7s8.66 1.78 11.71 4.67c.18.18.29.43.29.71s-.11.53-.29.71l-2.48 2.48c-.18.18-.43.29-.71.29-.27 0-.52-.11-.7-.28a11.27 11.27 0 0 0-2.67-1.85.996.996 0 0 1-.56-.9v-3.1C15.15 9.25 13.6 9 12 9z" />
+                </svg>
                 End Call
               </button>
             )}
@@ -965,6 +1196,15 @@ export function CallsPage() {
                     >
                       {c.status}
                     </span>
+                    {c.participants.some((p) => p.status === 'BUSY') && (
+                      <span className="cu-calls-status-tag cu-calls-status-tag--warn">BUSY</span>
+                    )}
+                    {c.participants.some((p) => p.status === 'NO_ANSWER') && (
+                      <span className="cu-calls-status-tag cu-calls-status-tag--warn">NO ANSWER</span>
+                    )}
+                    {c.participants.some((p) => p.status === 'MISSED') && (
+                      <span className="cu-calls-status-tag cu-calls-status-tag--warn">MISSED</span>
+                    )}
                   </div>
                   <span className="cu-calls-muted">
                     Started {new Date(c.startedAt).toLocaleString()} · {c.participants.length} joined (history)

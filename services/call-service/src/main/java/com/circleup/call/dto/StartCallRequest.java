@@ -6,13 +6,18 @@ import jakarta.validation.constraints.NotNull;
 import java.util.UUID;
 
 public record StartCallRequest(
-		@NotNull(message = "groupId is required")
 		UUID groupId,
 		@NotNull(message = "callType is required")
 		CallType callType,
-		UUID eventId
+		UUID eventId,
+		UUID recipientUserId,
+		UUID conversationId
 ) {
 	public StartCallRequest(UUID groupId, CallType callType) {
-		this(groupId, callType, null);
+		this(groupId, callType, null, null, null);
+	}
+
+	public StartCallRequest(UUID groupId, CallType callType, UUID eventId) {
+		this(groupId, callType, eventId, null, null);
 	}
 }

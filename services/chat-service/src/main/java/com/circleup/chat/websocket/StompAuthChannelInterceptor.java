@@ -1,5 +1,7 @@
 package com.circleup.chat.websocket;
 
+import com.circleup.chat.client.FriendshipClient;
+import com.circleup.chat.client.FriendshipVerificationUnavailableException;
 import com.circleup.chat.client.GroupMembershipClient;
 import com.circleup.chat.client.HttpGroupMembershipClient;
 import com.circleup.chat.entity.Conversation;
@@ -8,8 +10,10 @@ import com.circleup.chat.repository.ConversationParticipantRepository;
 import com.circleup.chat.repository.ConversationRepository;
 import com.circleup.chat.security.AccessTokenVersionStore;
 import com.circleup.chat.security.JwtValidationService;
+import com.circleup.chat.service.ChatPresenceService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpHeaders;
 import org.springframework.messaging.Message;
 import org.springframework.messaging.MessageChannel;
@@ -48,19 +52,38 @@ public class StompAuthChannelInterceptor implements ChannelInterceptor {
 	private final ConversationRepository conversationRepository;
 	private final ConversationParticipantRepository participantRepository;
 	private final GroupMembershipClient groupMembershipClient;
+	private final FriendshipClient friendshipClient;
+	private final ChatPresenceService presenceService;
 
+	@Autowired
 	public StompAuthChannelInterceptor(
 			JwtValidationService jwtValidationService,
 			AccessTokenVersionStore tokenVersionStore,
 			ConversationRepository conversationRepository,
 			ConversationParticipantRepository participantRepository,
-			GroupMembershipClient groupMembershipClient
+			GroupMembershipClient groupMembershipClient,
+			FriendshipClient friendshipClient,
+			ChatPresenceService presenceService
 	) {
 		this.jwtValidationService = Objects.requireNonNull(jwtValidationService);
 		this.tokenVersionStore = Objects.requireNonNull(tokenVersionStore);
 		this.conversationRepository = Objects.requireNonNull(conversationRepository);
 		this.participantRepository = Objects.requireNonNull(participantRepository);
 		this.groupMembershipClient = Objects.requireNonNull(groupMembershipClient);
+		this.friendshipClient = Objects.requireNonNull(friendshipClient);
+		this.presenceService = presenceService;
+	}
+
+	public StompAuthChannelInterceptor(
+			JwtValidationService jwtValidationService,
+			AccessTokenVersionStore tokenVersionStore,
+			ConversationRepository conversationRepository,
+			ConversationParticipantRepository participantRepository,
+			GroupMembershipClient groupMembershipClient,
+			FriendshipClient friendshipClient
+	) {
+		this(jwtValidationService, tokenVersionStore, conversationRepository,
+				participantRepository, groupMembershipClient, friendshipClient, null);
 	}
 
 	@Override
@@ -77,6 +100,13 @@ public class StompAuthChannelInterceptor implements ChannelInterceptor {
 		} else if (StompCommand.SEND.equals(command)) {
 			rejectBrokerSend(accessor);
 		} else if (StompCommand.DISCONNECT.equals(command)) {
+			if (presenceService != null && accessor.getUser() != null) {
+				try {
+					presenceService.markOffline(UUID.fromString(accessor.getUser().getName()));
+				} catch (IllegalArgumentException ignored) {
+					// ignore malformed principal
+				}
+			}
 			Map<String, Object> attrs = accessor.getSessionAttributes();
 			if (attrs != null) {
 				attrs.remove(SESSION_AUTH_HEADER_KEY);
@@ -120,6 +150,9 @@ public class StompAuthChannelInterceptor implements ChannelInterceptor {
 				.map(SimpleGrantedAuthority::new)
 				.toList();
 		accessor.setUser(new UsernamePasswordAuthenticationToken(userId.toString(), null, authorities));
+		if (presenceService != null) {
+			presenceService.markOnline(userId);
+		}
 		Map<String, Object> attrs = accessor.getSessionAttributes();
 		if (attrs != null) {
 			attrs.put(SESSION_AUTH_HEADER_KEY, BEARER_PREFIX + token);
@@ -147,6 +180,19 @@ public class StompAuthChannelInterceptor implements ChannelInterceptor {
 		}
 		if (!participantRepository.existsByConversationIdAndUserId(conversationId, userId)) {
 			throw new MessagingException("Not authorized to subscribe to this conversation.");
+		}
+		UUID otherUserId = conversation.getDirectUserA().equals(userId)
+				? conversation.getDirectUserB()
+				: conversation.getDirectUserA();
+		boolean friends;
+		try {
+			friends = friendshipClient.areFriends(userId, otherUserId);
+		} catch (FriendshipVerificationUnavailableException ex) {
+			log.warn("Rejected chat STOMP SUBSCRIBE due to friendship verification failure");
+			throw new MessagingException("Friendship verification failed.", ex);
+		}
+		if (!friends) {
+			throw new MessagingException("Direct messaging is only allowed between accepted friends.");
 		}
 	}
 

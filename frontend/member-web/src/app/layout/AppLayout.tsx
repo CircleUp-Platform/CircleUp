@@ -12,6 +12,7 @@ import {
   MailIcon,
   MapPinIcon,
   MenuIcon,
+  MessageSquareIcon,
   PhoneIcon,
   UserIcon,
   UsersIcon,
@@ -41,6 +42,8 @@ function renderNavIcon(icon: NavIconKey, size = 17) {
       return <WalletIcon size={size} />;
     case 'events':
       return <CalendarIcon size={size} />;
+    case 'chat':
+      return <MessageSquareIcon size={size} />;
     case 'media':
       return <ImageIcon size={size} />;
     case 'location':
@@ -71,12 +74,18 @@ function getPageTitle(pathname: string): string {
       return 'Home';
     case '/profile':
       return 'Profile';
+    case '/friends':
+      return 'Friends';
     case '/groups':
       return 'Groups';
     case '/invitations':
       return 'Invitations';
     case '/media':
       return 'Media Albums';
+    case '/events':
+      return 'Events';
+    case '/chat':
+      return 'Chat';
     case '/calls':
       return 'Calls';
     case '/notifications':
@@ -291,7 +300,13 @@ export function AppLayout() {
           </div>
         </header>
 
-        <main className="cu-content cu-content--with-bottom-nav">
+        <main
+          className={
+            location.pathname === '/chat'
+              ? 'cu-content cu-content--flush'
+              : 'cu-content cu-content--with-bottom-nav'
+          }
+        >
           <Outlet />
         </main>
 

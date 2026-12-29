@@ -133,6 +133,15 @@ public class CallController {
 		return ResponseEntity.ok(callService.listGroupCalls(actorId, groupId));
 	}
 
+	@GetMapping("/conversations/{conversationId}")
+	public ResponseEntity<List<CallSessionResponse>> listConversationCalls(
+			@PathVariable UUID conversationId,
+			Authentication authentication
+	) {
+		UUID actorId = UUID.fromString(authentication.getName());
+		return ResponseEntity.ok(callService.listConversationCalls(actorId, conversationId));
+	}
+
 	@GetMapping("/groups/{groupId}/events/{eventId}")
 	public ResponseEntity<CallSessionResponse> getEventCall(
 			@PathVariable UUID groupId,

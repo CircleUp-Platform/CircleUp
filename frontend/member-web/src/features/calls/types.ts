@@ -6,11 +6,16 @@ export type ParticipantStatus =
   | 'DECLINED'
   | 'LEFT'
   | 'MISSED'
-  | 'CANCELLED';
+  | 'CANCELLED'
+  | 'BUSY'
+  | 'NO_ANSWER';
 
 export interface StartCallRequest {
-  groupId: string;
+  groupId?: string | null;
   callType: CallType;
+  eventId?: string | null;
+  recipientUserId?: string | null;
+  conversationId?: string | null;
 }
 
 export interface CallParticipantResponse {
@@ -24,7 +29,10 @@ export interface CallParticipantResponse {
 
 export interface CallSessionResponse {
   id: string;
-  groupId: string;
+  groupId: string | null;
+  eventId?: string | null;
+  recipientUserId?: string | null;
+  conversationId?: string | null;
   createdByUserId: string;
   roomName: string;
   callType: CallType;
@@ -37,14 +45,14 @@ export interface CallSessionResponse {
 
 export interface CallJoinResponse {
   call: CallSessionResponse;
-  livekitToken: string;
-  livekitUrl: string;
-  tokenExpiresAt: string;
+  livekitToken: string | null;
+  livekitUrl: string | null;
+  tokenExpiresAt: string | null;
 }
 
 export interface IncomingCallResponse {
   callId: string;
-  groupId: string;
+  groupId: string | null;
   groupName: string | null;
   callerUserId: string;
   callType: CallType;

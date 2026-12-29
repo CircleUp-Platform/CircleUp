@@ -195,7 +195,7 @@ server {
 
     # Media Service routes (Agent 4 — Media & Albums API; container port 8087)
     location ^~ /api/media {
-        client_max_body_size 12m;
+        client_max_body_size 30m;
         set $media_upstream "http://${MEDIA_UPSTREAM_HOST}:8087";
         proxy_pass $media_upstream;
 
@@ -218,8 +218,8 @@ server {
         proxy_hide_header X-Request-Id;
 
         proxy_connect_timeout 5s;
-        proxy_send_timeout    15s;
-        proxy_read_timeout    30s;
+        proxy_send_timeout    60s;
+        proxy_read_timeout    60s;
         proxy_intercept_errors off;
     }
 
@@ -506,6 +506,7 @@ server {
 
     # Chat Service REST routes (Agent 4 — container port 8093)
     location ^~ /api/chat {
+        client_max_body_size 30m;
         set $chat_upstream "http://${CHAT_UPSTREAM_HOST}:8093";
         proxy_pass $chat_upstream;
 
@@ -528,8 +529,8 @@ server {
         proxy_hide_header X-Request-Id;
 
         proxy_connect_timeout 5s;
-        proxy_send_timeout    10s;
-        proxy_read_timeout    15s;
+        proxy_send_timeout    60s;
+        proxy_read_timeout    60s;
         proxy_intercept_errors off;
     }
 
