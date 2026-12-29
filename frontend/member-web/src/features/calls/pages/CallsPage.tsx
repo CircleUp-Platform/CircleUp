@@ -86,7 +86,13 @@ function describeMediaError(err: unknown, device: 'microphone' | 'camera'): stri
   return `Unable to access ${device}.`;
 }
 
-function RemoteVideoTile({ participant }: { participant: RemoteMediaState }) {
+function RemoteVideoTile({
+  participant,
+  avatarUrl,
+}: {
+  participant: RemoteMediaState;
+  avatarUrl?: string | null;
+}) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
 
@@ -127,7 +133,13 @@ function RemoteVideoTile({ participant }: { participant: RemoteMediaState }) {
         <video ref={videoRef} className="cu-calls-video" autoPlay playsInline />
       ) : (
         <div className="cu-calls-avatar-fallback">
-          <div className="cu-calls-avatar-circle">{initialsFor(displayName)}</div>
+          <div className="cu-calls-avatar-circle" style={{ overflow: 'hidden' }}>
+            {avatarUrl ? (
+              <img src={avatarUrl} alt={displayName} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+            ) : (
+              initialsFor(displayName)
+            )}
+          </div>
           <span className="cu-calls-avatar-note">
             {participant.isCamMuted ? 'Camera off' : 'No video'}
           </span>
@@ -557,7 +569,7 @@ export function CallsPage() {
   }, []);
 
   const connectToLiveKit = useCallback(
-    async (joinResp: CallJoinResponse) => {
+    async (joinResp: CallJoinResponse, forceWantVideo?: boolean) => {
       if (endedCallIdsRef.current.has(joinResp.call.id)) {
         await exitEndedCall(joinResp.call.id, 'ALL_INVITEES_TERMINAL');
         return;
@@ -654,7 +666,10 @@ export function CallsPage() {
           return;
         }
         syncAllRemoteParticipants(room);
-        await acquireLocalMedia(room, joinResp.call.callType === 'VIDEO');
+        await acquireLocalMedia(
+          room,
+          forceWantVideo !== undefined ? forceWantVideo : joinResp.call.callType === 'VIDEO',
+        );
         if (mountedRef.current && roomRef.current === room && activeCallIdRef.current === callId) {
           setStatusMessage(
             `Connected to ${joinResp.call.callType.toLowerCase()} room.`,
@@ -697,7 +712,7 @@ export function CallsPage() {
     }
     consumedNonceRef.current = navState.acceptedNonce;
 
-    const { acceptedCall, acceptedGroupName, returnTo } = navState;
+    const { acceptedCall, acceptedGroupName, returnTo, acceptWithoutVideo } = navState;
     returnToRef.current = returnTo ?? null;
     setSelectedGroupId(acceptedCall.call.groupId ?? '');
     setActiveGroupNameOverride(acceptedGroupName ?? null);
@@ -706,7 +721,10 @@ export function CallsPage() {
     setStatusMessage(null);
     navigate(location.pathname, { replace: true, state: null });
 
-    void connectToLiveKit(acceptedCall)
+    void connectToLiveKit(
+      acceptedCall,
+      acceptedCall.call.callType === 'VIDEO' && !acceptWithoutVideo,
+    )
       .then(() => (acceptedCall.call.groupId ? loadGroupCalls(acceptedCall.call.groupId) : undefined))
       .catch(async (err) => {
         await detachAndDisconnectRoom();
@@ -854,14 +872,16 @@ export function CallsPage() {
   const { profiles: callProfiles } = useMemberProfiles(allParticipantIds);
 
   const resolveDisplayName = (userId: string, fallback?: string): string => {
+    const profile = callProfiles[userId];
+    if (profile?.fullName?.trim()) return profile.fullName.trim();
+    if (fallback && !fallback.startsWith('Participant ') && !fallback.startsWith('Member ')) {
+      return fallback;
+    }
     const formatted = formatMemberDisplayName(userId, callProfiles);
     if (formatted && !formatted.startsWith('Member ') && !formatted.startsWith('User ')) {
       return formatted;
     }
-    if (fallback && !fallback.startsWith('Participant ')) {
-      return fallback;
-    }
-    return formatted || fallback || 'Member';
+    return 'CircleUp user';
   };
 
   const isCreator = Boolean(activeCall && user?.id && activeCall.createdByUserId === user.id);
@@ -1037,6 +1057,7 @@ export function CallsPage() {
                 {remoteParticipants.map((p) => (
                   <RemoteVideoTile
                     key={p.identity}
+                    avatarUrl={callProfiles[p.identity]?.profileImage ?? null}
                     participant={{
                       ...p,
                       name: resolveDisplayName(p.identity, p.name),
@@ -1078,6 +1099,7 @@ export function CallsPage() {
               {remoteParticipants.map((p) => (
                 <RemoteVideoTile
                   key={p.identity}
+                  avatarUrl={callProfiles[p.identity]?.profileImage ?? null}
                   participant={{
                     ...p,
                     name: resolveDisplayName(p.identity, p.name),
