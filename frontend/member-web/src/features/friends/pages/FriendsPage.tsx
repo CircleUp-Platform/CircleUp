@@ -151,19 +151,19 @@ export function FriendsPage() {
   // Support old tab links (?tab=find, ?tab=requests, ?tab=friends)
   useEffect(() => {
     const tabParam = searchParams.get('tab');
-    if (tabParam === 'find') {
-      setAddModalOpen(true);
+    if (tabParam === 'find' || tabParam === 'requests') {
       const next = new URLSearchParams(searchParams);
       next.delete('tab');
-      setSearchParams(next, { replace: true });
-    } else if (tabParam === 'requests') {
-      setShowSent(true);
-      window.setTimeout(() => {
-        requestsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      const timer = window.setTimeout(() => {
+        if (tabParam === 'find') {
+          setAddModalOpen(true);
+        } else {
+          setShowSent(true);
+          requestsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+        setSearchParams(next, { replace: true });
       }, 100);
-      const next = new URLSearchParams(searchParams);
-      next.delete('tab');
-      setSearchParams(next, { replace: true });
+      return () => window.clearTimeout(timer);
     }
   }, [searchParams, setSearchParams]);
 
@@ -216,7 +216,7 @@ export function FriendsPage() {
   }, [loadPresence]);
 
   useEffect(() => {
-    void refreshAll();
+    const initialRefresh = window.setTimeout(() => void refreshAll(), 0);
     const interval = window.setInterval(() => {
       if (document.visibilityState === 'visible') void refreshAll();
     }, 10_000);
@@ -225,6 +225,7 @@ export function FriendsPage() {
     };
     document.addEventListener('visibilitychange', onVisibility);
     return () => {
+      window.clearTimeout(initialRefresh);
       window.clearInterval(interval);
       document.removeEventListener('visibilitychange', onVisibility);
     };
@@ -234,60 +235,64 @@ export function FriendsPage() {
   useEffect(() => {
     if (!currentUserId) return;
     let cancelled = false;
-    setLoadingSuggestions(true);
-    void (async () => {
-      try {
-        const myGroups = await groupsApi.listGroupsForMember(currentUserId);
-        const activeGroups = myGroups
-          .filter((g) => g.status !== 'ARCHIVED' && !g.archivedAt)
-          .slice(0, 12);
-        const memberResults = await Promise.allSettled(
-          activeGroups.map(async (g) => ({
-            groupName: g.name,
-            members: await groupsApi.listMembers(g.groupId),
-          })),
-        );
-        if (cancelled) return;
-        const groupsMap: Record<string, string[]> = {};
-        const candidateIds = new Set<string>();
-        for (const r of memberResults) {
-          if (r.status !== 'fulfilled') continue;
-          const { groupName, members } = r.value;
-          for (const m of members) {
-            if (!m.userId || m.userId === currentUserId) continue;
-            if (!groupsMap[m.userId]) groupsMap[m.userId] = [];
-            if (!groupsMap[m.userId].includes(groupName)) groupsMap[m.userId].push(groupName);
-            candidateIds.add(m.userId);
-          }
-        }
-        setMutualGroupsByUserId(groupsMap);
-
-        if (candidateIds.size > 0) {
-          const profiles = await fetchUsersBatch(Array.from(candidateIds)).catch(() => []);
-          if (cancelled) return;
-          const profileById = new Map(profiles.map((p) => [p.userId, p]));
-          setSuggestions(
-            Array.from(candidateIds).map((uid) => {
-              const p = profileById.get(uid);
-              return {
-                userId: uid,
-                fullName: p?.fullName || 'CircleUp Member',
-                profileImage: p?.profileImage ?? null,
-                sharedGroups: groupsMap[uid] ?? [],
-              };
-            }),
+    const loadSuggestions = () => {
+      setLoadingSuggestions(true);
+      void (async () => {
+        try {
+          const myGroups = await groupsApi.listGroupsForMember(currentUserId);
+          const activeGroups = myGroups
+            .filter((g) => g.status !== 'ARCHIVED' && !g.archivedAt)
+            .slice(0, 12);
+          const memberResults = await Promise.allSettled(
+            activeGroups.map(async (g) => ({
+              groupName: g.name,
+              members: await groupsApi.listMembers(g.groupId),
+            })),
           );
-        } else {
-          setSuggestions([]);
+          if (cancelled) return;
+          const groupsMap: Record<string, string[]> = {};
+          const candidateIds = new Set<string>();
+          for (const r of memberResults) {
+            if (r.status !== 'fulfilled') continue;
+            const { groupName, members } = r.value;
+            for (const m of members) {
+              if (!m.userId || m.userId === currentUserId) continue;
+              if (!groupsMap[m.userId]) groupsMap[m.userId] = [];
+              if (!groupsMap[m.userId].includes(groupName)) groupsMap[m.userId].push(groupName);
+              candidateIds.add(m.userId);
+            }
+          }
+          setMutualGroupsByUserId(groupsMap);
+
+          if (candidateIds.size > 0) {
+            const profiles = await fetchUsersBatch(Array.from(candidateIds)).catch(() => []);
+            if (cancelled) return;
+            const profileById = new Map(profiles.map((p) => [p.userId, p]));
+            setSuggestions(
+              Array.from(candidateIds).map((uid) => {
+                const p = profileById.get(uid);
+                return {
+                  userId: uid,
+                  fullName: p?.fullName || 'CircleUp Member',
+                  profileImage: p?.profileImage ?? null,
+                  sharedGroups: groupsMap[uid] ?? [],
+                };
+              }),
+            );
+          } else {
+            setSuggestions([]);
+          }
+        } catch {
+          // best-effort
+        } finally {
+          if (!cancelled) setLoadingSuggestions(false);
         }
-      } catch {
-        // best-effort
-      } finally {
-        if (!cancelled) setLoadingSuggestions(false);
-      }
-    })();
+      })();
+    };
+    const timer = window.setTimeout(loadSuggestions, 0);
     return () => {
       cancelled = true;
+      window.clearTimeout(timer);
     };
   }, [currentUserId]);
 

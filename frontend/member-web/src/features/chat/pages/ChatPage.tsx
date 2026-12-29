@@ -611,41 +611,45 @@ export function ChatPage() {
     if (!userId) return;
     const cacheKey = `cu:chat:convs:${userId}`;
     let cancelled = false;
-    try {
-      const raw = window.localStorage.getItem(cacheKey);
-      if (raw) {
-        const cached = JSON.parse(raw) as ConversationResponse[];
-        if (Array.isArray(cached) && cached.length > 0) {
-          setConversations(sortConversations(cached));
-          setLoading(false);
-        }
-      }
-    } catch {
-      // ignore corrupt cache
-    }
-    void (async () => {
-      const [convRes, groupRes, friendsRes] = await Promise.allSettled([
-        chatApi.listConversations(),
-        groupsApi.listGroupsForMember(userId),
-        friendsApi.listFriends(0, 50),
-      ]);
+    const loadInitialData = () => {
       if (cancelled) return;
-      setNotice(null);
-      if (convRes.status === 'fulfilled') {
-        const sorted = sortConversations(convRes.value);
-        setConversations(sorted);
-        try {
-          window.localStorage.setItem(cacheKey, JSON.stringify(sorted.slice(0, 40)));
-        } catch {
-          // ignore quota error
+      try {
+        const raw = window.localStorage.getItem(cacheKey);
+        if (raw) {
+          const cached = JSON.parse(raw) as ConversationResponse[];
+          if (Array.isArray(cached) && cached.length > 0) {
+            setConversations(sortConversations(cached));
+            setLoading(false);
+          }
         }
-      } else {
-        setNotice('Chat Service is not reachable yet. Confirm chat-service is started.');
+      } catch {
+        // ignore corrupt cache
       }
-      if (groupRes.status === 'fulfilled') setGroups(groupRes.value);
-      if (friendsRes.status === 'fulfilled') setFriends(friendsRes.value);
-      setLoading(false);
-    })();
+      void (async () => {
+        const [convRes, groupRes, friendsRes] = await Promise.allSettled([
+          chatApi.listConversations(),
+          groupsApi.listGroupsForMember(userId),
+          friendsApi.listFriends(0, 50),
+        ]);
+        if (cancelled) return;
+        setNotice(null);
+        if (convRes.status === 'fulfilled') {
+          const sorted = sortConversations(convRes.value);
+          setConversations(sorted);
+          try {
+            window.localStorage.setItem(cacheKey, JSON.stringify(sorted.slice(0, 40)));
+          } catch {
+            // ignore quota error
+          }
+        } else {
+          setNotice('Chat Service is not reachable yet. Confirm chat-service is started.');
+        }
+        if (groupRes.status === 'fulfilled') setGroups(groupRes.value);
+        if (friendsRes.status === 'fulfilled') setFriends(friendsRes.value);
+        setLoading(false);
+      })();
+    };
+    queueMicrotask(loadInitialData);
     return () => {
       cancelled = true;
     };
@@ -677,8 +681,6 @@ export function ChatPage() {
   useEffect(() => {
     if (!selectedId) return;
     let cancelled = false;
-    setLoadingMessages(true);
-    setLoadError(null);
 
     const fetchLatest = async (mergeOnly: boolean) => {
       try {
@@ -717,7 +719,12 @@ export function ChatPage() {
       }
     };
 
-    void fetchLatest(false);
+    queueMicrotask(() => {
+      if (cancelled) return;
+      setLoadingMessages(true);
+      setLoadError(null);
+      void fetchLatest(false);
+    });
 
     const client = createChatStompClient({
       onConnectionChange: (isUp) => {
@@ -1208,8 +1215,11 @@ export function ChatPage() {
     }
   };
 
-  const openCtxMenu = (msg: MessageResponse, rect: { left: number; top: number; right: number; bottom: number }) => {
-    const now = performance.timeOrigin + performance.now();
+  const openCtxMenu = (
+    msg: MessageResponse,
+    rect: { left: number; top: number; right: number; bottom: number },
+    now: number,
+  ) => {
     const canEditNow =
       msg.senderId === user?.id &&
       !msg.deletedAt &&
@@ -1622,13 +1632,13 @@ export function ChatPage() {
                               onContextMenu={(e) => {
                                 if (isDeleted) return;
                                 e.preventDefault();
-                                openCtxMenu(m, { left: e.clientX, top: e.clientY, right: e.clientX + 1, bottom: e.clientY + 1 });
+                                openCtxMenu(m, { left: e.clientX, top: e.clientY, right: e.clientX + 1, bottom: e.clientY + 1 }, Date.now());
                               }}
                               onTouchStart={(e) => {
                                 if (isDeleted) return;
                                 const t = e.touches[0];
                                 longPressTimerRef.current = window.setTimeout(
-                                  () => openCtxMenu(m, { left: t.clientX, top: t.clientY, right: t.clientX + 1, bottom: t.clientY + 1 }),
+                                  () => openCtxMenu(m, { left: t.clientX, top: t.clientY, right: t.clientX + 1, bottom: t.clientY + 1 }, Date.now()),
                                   500,
                                 );
                               }}
@@ -1644,7 +1654,7 @@ export function ChatPage() {
                                   onClick={(e) => {
                                     e.stopPropagation();
                                     const r = e.currentTarget.getBoundingClientRect();
-                                    openCtxMenu(m, { left: r.left, top: r.top, right: r.right, bottom: r.bottom });
+                                    openCtxMenu(m, { left: r.left, top: r.top, right: r.right, bottom: r.bottom }, Date.now());
                                   }}
                                 >
                                   ▾

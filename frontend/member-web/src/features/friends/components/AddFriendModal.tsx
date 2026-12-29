@@ -73,6 +73,10 @@ export function AddFriendModal({
   const [searching, setSearching] = useState(false);
   const [attempted, setAttempted] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
+  const queryValidationError =
+    query.trim().length > 0 && query.trim().length < 3
+      ? 'Enter at least 3 characters for name search, or type an exact email.'
+      : null;
 
   const [inviteLinks, setInviteLinks] = useState<FriendInviteLink[]>([]);
   const [activeInviteUrl, setActiveInviteUrl] = useState<string | null>(null);
@@ -120,19 +124,7 @@ export function AddFriendModal({
   // Debounced search-as-you-type (3+ chars name or exact email)
   useEffect(() => {
     const q = query.trim();
-    if (q.length === 0) {
-      setResults([]);
-      setAttempted(false);
-      setSearchError(null);
-      return;
-    }
-    if (q.length < 3) {
-      setResults([]);
-      setAttempted(false);
-      setSearchError('Enter at least 3 characters for name search, or type an exact email.');
-      return;
-    }
-    setSearchError(null);
+    if (q.length < 3) return;
     let cancelled = false;
     const timer = window.setTimeout(() => {
       setSearching(true);
@@ -158,6 +150,14 @@ export function AddFriendModal({
       window.clearTimeout(timer);
     };
   }, [query, fetchStatuses]);
+
+  const handleQueryChange = (nextQuery: string) => {
+    setQuery(nextQuery);
+    setResults([]);
+    setSearching(false);
+    setAttempted(false);
+    setSearchError(null);
+  };
 
   async function handleGenerateInvite() {
     setInviteBusy('create');
@@ -232,14 +232,16 @@ export function AddFriendModal({
                 aria-label="Search by name or exact email"
                 placeholder="Search by name or exact email..."
                 value={query}
-                onChange={(e) => setQuery(e.target.value)}
+                onChange={(e) => handleQueryChange(e.target.value)}
               />
             </div>
             <p className="cu-friends__privacy-note">
               Min 3 characters for name, or exact email. Non-friends' emails are never shown.
             </p>
 
-            {searchError && <p className="cu-fmodal__error">{searchError}</p>}
+            {(searchError || queryValidationError) && (
+              <p className="cu-fmodal__error">{searchError || queryValidationError}</p>
+            )}
 
             {searching && (
               <div className="cu-fadd__results">
@@ -248,7 +250,7 @@ export function AddFriendModal({
               </div>
             )}
 
-            {!searching && attempted && results.length === 0 && !searchError && (
+            {!searching && attempted && results.length === 0 && !searchError && !queryValidationError && (
               <p className="cu-friends__inline-empty">No results found.</p>
             )}
 
