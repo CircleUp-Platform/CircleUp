@@ -10,12 +10,32 @@ export interface MemberProfileInfo {
 }
 
 const profileCache = new Map<string, MemberProfileInfo | null>();
+const negativeCacheExpiresAt = new Map<string, number>();
+const MISSING_PROFILE_TTL_MS = 10_000;
+const ERROR_RETRY_TTL_MS = 5_000;
 const inFlightBatchIds = new Set<string>();
 let inFlightBatchPromise: Promise<void> | null = null;
+
+function hasFreshCacheEntry(id: string): boolean {
+  if (!profileCache.has(id)) {
+    return false;
+  }
+  if (profileCache.get(id) !== null) {
+    return true;
+  }
+  const expiresAt = negativeCacheExpiresAt.get(id) ?? 0;
+  if (Date.now() < expiresAt) {
+    return true;
+  }
+  profileCache.delete(id);
+  negativeCacheExpiresAt.delete(id);
+  return false;
+}
 
 /** Clears cached member profiles (used by unit tests). */
 export function clearMemberProfileCache(): void {
   profileCache.clear();
+  negativeCacheExpiresAt.clear();
   inFlightBatchIds.clear();
   inFlightBatchPromise = null;
 }
@@ -82,7 +102,7 @@ export function getMemberInitials(
 
 async function resolveProfilesBatch(userIds: string[]): Promise<void> {
   const unresolved = userIds.filter(
-    (id) => !profileCache.has(id) && !inFlightBatchIds.has(id),
+    (id) => !hasFreshCacheEntry(id) && !inFlightBatchIds.has(id),
   );
   if (unresolved.length === 0) {
     if (inFlightBatchPromise) {
@@ -101,18 +121,25 @@ async function resolveProfilesBatch(userIds: string[]): Promise<void> {
       for (const user of results) {
         if (user && user.userId) {
           profileCache.set(user.userId, user);
+          negativeCacheExpiresAt.delete(user.userId);
           foundIds.add(user.userId);
         }
       }
+      const missingUntil = Date.now() + MISSING_PROFILE_TTL_MS;
       for (const id of unresolved) {
         if (!foundIds.has(id)) {
           profileCache.set(id, null);
+          negativeCacheExpiresAt.set(id, missingUntil);
         }
       }
     })
     .catch(() => {
+      const retryAfter = Date.now() + ERROR_RETRY_TTL_MS;
       for (const id of unresolved) {
-        profileCache.set(id, null);
+        if (!profileCache.get(id)) {
+          profileCache.set(id, null);
+          negativeCacheExpiresAt.set(id, retryAfter);
+        }
       }
     })
     .finally(() => {
@@ -131,6 +158,7 @@ async function resolveProfilesBatch(userIds: string[]): Promise<void> {
 /**
  * Resolves unique member UUIDs to User Service profiles via batched POST /api/users/batch
  * with in-memory caching and deduplication (zero N+1 requests).
+ * Negative/error entries expire quickly so newly created profiles or recovered outages resolve automatically.
  */
 export function useMemberProfiles(userIds: string[]): {
   profiles: Record<string, MemberProfileInfo | null>;
@@ -140,12 +168,12 @@ export function useMemberProfiles(userIds: string[]): {
   const key = uniqueIds.join('|');
   const [, setVersion] = useState(0);
 
-  const missingIds = uniqueIds.filter((id) => !profileCache.has(id));
+  const missingIds = uniqueIds.filter((id) => !hasFreshCacheEntry(id));
   const loading = missingIds.length > 0;
 
   useEffect(() => {
     const ids = key.length > 0 ? key.split('|') : [];
-    const unresolved = ids.filter((id) => !profileCache.has(id));
+    const unresolved = ids.filter((id) => !hasFreshCacheEntry(id));
     if (unresolved.length === 0) {
       return;
     }

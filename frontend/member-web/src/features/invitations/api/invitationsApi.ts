@@ -1,4 +1,5 @@
 import { httpClient } from '../../../shared/api/httpClient';
+import { invalidateGroupsCache } from '../../groups/api/groupsCache';
 import type {
   CreateInvitationRequest,
   Invitation,
@@ -46,6 +47,7 @@ export const invitationsApi = {
       `/invitations/${invitationId}/accept`,
       payload,
     );
+    invalidateGroupsCache();
     return response.data;
   },
 

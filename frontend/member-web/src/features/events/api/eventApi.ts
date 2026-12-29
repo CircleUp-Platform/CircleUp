@@ -1,5 +1,6 @@
 import { normalizeApiError } from '../../../shared/api/apiError';
 import { httpClient } from '../../../shared/api/httpClient';
+import { groupsApi } from '../../groups/api/groupsApi';
 import type {
   CreateEventRequest,
   EventMemberOption,
@@ -125,13 +126,10 @@ export const eventApi = {
 
   /**
    * Read-only consumption of Group Service's published contract to list the signed-in user's groups.
+   * Delegates to shared groupsApi so results benefit from the user-scoped groups cache.
    */
   async listGroupsForMember(memberUserId: string): Promise<GroupSummaryOption[]> {
-    const response = await httpClient.get<GroupSummaryOption[]>(
-      GROUPS_BASE_PATH,
-      { params: { memberUserId } },
-    );
-    return response.data;
+    return groupsApi.listGroupsForMember(memberUserId);
   },
 
   /**

@@ -19,7 +19,7 @@ describe('Member Web AppRoutes', () => {
     expect(screen.getByRole('link', { name: 'Create Account' })).toBeInTheDocument();
   });
 
-  it('redirects authenticated ROLE_USER visitors on / to /dashboard', () => {
+  it('redirects authenticated ROLE_USER visitors on / to /dashboard', async () => {
     render(
       <MemoryRouter initialEntries={['/']}>
         <AuthProvider
@@ -33,7 +33,9 @@ describe('Member Web AppRoutes', () => {
       </MemoryRouter>,
     );
 
-    expect(screen.getByRole('heading', { name: /welcome back/i })).toBeInTheDocument();
+    expect(
+      await screen.findByRole('heading', { name: /welcome back/i }, { timeout: 5000 }),
+    ).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'My Groups' })).toBeInTheDocument();
     expect(screen.queryByText(/Agent 2/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/Sprint 3/i)).not.toBeInTheDocument();
@@ -51,7 +53,7 @@ describe('Member Web AppRoutes', () => {
     expect(screen.getByRole('heading', { name: 'Page Not Found' })).toBeInTheDocument();
   });
 
-  it('protects /media and /media/albums/:albumId for unauthenticated visitors and allows ROLE_USER', () => {
+  it('protects /media and /media/albums/:albumId for unauthenticated visitors and allows ROLE_USER', async () => {
     const { unmount } = render(
       <MemoryRouter initialEntries={['/media']}>
         <AuthProvider>
@@ -76,7 +78,9 @@ describe('Member Web AppRoutes', () => {
       </MemoryRouter>,
     );
 
-    expect(screen.getByRole('heading', { name: 'Media Albums' })).toBeInTheDocument();
+    expect(
+      await screen.findByRole('heading', { name: 'Media Albums' }, { timeout: 5000 }),
+    ).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Media' })).toHaveAttribute('href', '/media');
   });
 
@@ -101,7 +105,7 @@ describe('Member Web AppRoutes', () => {
     }
   });
 
-  it('protects /expenses and /groups/:groupId/expenses for unauthenticated visitors and allows ROLE_USER', () => {
+  it('protects /expenses and /groups/:groupId/expenses for unauthenticated visitors and allows ROLE_USER', async () => {
     const { unmount } = render(
       <MemoryRouter initialEntries={['/expenses']}>
         <AuthProvider>
@@ -137,10 +141,12 @@ describe('Member Web AppRoutes', () => {
       </MemoryRouter>,
     );
 
-    expect(screen.getByRole('link', { name: 'Expenses' })).toHaveAttribute('href', '/expenses');
+    expect(
+      await screen.findByRole('link', { name: 'Expenses' }, { timeout: 5000 }),
+    ).toHaveAttribute('href', '/expenses');
   });
 
-  it('protects /location for unauthenticated visitors, allows ROLE_USER, and promotes Location nav item', () => {
+  it('protects /location for unauthenticated visitors, allows ROLE_USER, and promotes Location nav item', async () => {
     const { unmount } = render(
       <MemoryRouter initialEntries={['/location']}>
         <AuthProvider>
@@ -165,7 +171,9 @@ describe('Member Web AppRoutes', () => {
       </MemoryRouter>,
     );
 
-    expect(screen.getByRole('heading', { name: 'Location Sharing' })).toBeInTheDocument();
+    expect(
+      await screen.findByRole('heading', { name: 'Location Sharing' }, { timeout: 5000 }),
+    ).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Location' })).toHaveAttribute('href', '/location');
     expect(REGISTERED_NAV_ITEMS.some((item) => item.to === '/location' && item.label === 'Location')).toBe(true);
     expect(

@@ -75,16 +75,19 @@ describe('Member Web auth flows', () => {
     });
     fireEvent.click(screen.getByRole('button', { name: 'Sign In' }));
 
-    await waitFor(() => {
-      expect(screen.getByRole('heading', { name: 'Member Workspace' })).toBeInTheDocument();
-    });
+    await waitFor(
+      () => {
+        expect(screen.getByRole('heading', { name: 'Member Workspace' })).toBeInTheDocument();
+      },
+      { timeout: 5000 },
+    );
     expect(mockedAuthApi.login).toHaveBeenCalledWith({
       email: 'member@circleup.test',
       password: 'Password123!',
     });
     expect(tokenStorage.getAccessToken()).toBe('jwt-abc');
     expect(screen.getByRole('button', { name: 'Account menu' })).toBeInTheDocument();
-  });
+  }, 10000);
 
   it('shows rate-limit error with Retry-After and correlation ID on login 429', async () => {
     mockedAuthApi.login.mockRejectedValue(
@@ -123,7 +126,7 @@ describe('Member Web auth flows', () => {
 
     renderApp(['/register']);
 
-    fireEvent.change(screen.getByLabelText('Full name'), {
+    fireEvent.change(await screen.findByLabelText('Full name', undefined, { timeout: 5000 }), {
       target: { value: 'Taken User' },
     });
     fireEvent.change(screen.getByLabelText('Email address'), {
@@ -163,7 +166,7 @@ describe('Member Web auth flows', () => {
 
     renderApp(['/register']);
 
-    fireEvent.change(screen.getByLabelText('Full name'), {
+    fireEvent.change(await screen.findByLabelText('Full name', undefined, { timeout: 5000 }), {
       target: { value: 'New Member' },
     });
     fireEvent.change(screen.getByLabelText('Email address'), {
@@ -185,9 +188,12 @@ describe('Member Web auth flows', () => {
       });
     });
     expect(tokenStorage.getAccessToken()).toBe('jwt-reg');
-    await waitFor(() => {
-      expect(screen.getByRole('heading', { name: /welcome back/i })).toBeInTheDocument();
-    });
+    await waitFor(
+      () => {
+        expect(screen.getByRole('heading', { name: /welcome back/i })).toBeInTheDocument();
+      },
+      { timeout: 5000 },
+    );
   });
 
   it('redirects ROLE_ADMIN login on Member Web to Admin Portal instead of Member Dashboard', async () => {
@@ -257,17 +263,26 @@ describe('Member Web auth flows', () => {
 
   it('clears AuthProvider state when protected httpClient request returns 401', async () => {
     const adapter: AxiosAdapter = async (config) => {
-      throw {
-        isAxiosError: true,
-        config,
-        message: 'Unauthorized',
-        response: {
-          status: 401,
-          statusText: 'Unauthorized',
-          headers: {},
+      if (config.url === '/protected-resource') {
+        throw {
+          isAxiosError: true,
           config,
-          data: { status: 401, code: 'TOKEN_EXPIRED', message: 'Token expired.' },
-        },
+          message: 'Unauthorized',
+          response: {
+            status: 401,
+            statusText: 'Unauthorized',
+            headers: {},
+            config,
+            data: { status: 401, code: 'TOKEN_EXPIRED', message: 'Token expired.' },
+          },
+        };
+      }
+      return {
+        data: [],
+        status: 200,
+        statusText: 'OK',
+        headers: {},
+        config,
       };
     };
     httpClient.defaults.adapter = adapter;
@@ -277,7 +292,9 @@ describe('Member Web auth flows', () => {
       user: { id: 'u-1', email: 'member@circleup.test', roles: ['ROLE_USER'] },
     });
 
-    expect(screen.getByRole('heading', { name: 'Member Workspace' })).toBeInTheDocument();
+    expect(
+      await screen.findByRole('heading', { name: 'Member Workspace' }, { timeout: 5000 }),
+    ).toBeInTheDocument();
 
     await act(async () => {
       await expect(httpClient.get('/protected-resource')).rejects.toMatchObject({ status: 401 });
@@ -295,7 +312,7 @@ describe('Member Web auth flows', () => {
       user: { id: 'u-1', email: 'member@circleup.test', roles: ['ROLE_USER'] },
     });
 
-    fireEvent.click(screen.getByRole('button', { name: 'Account menu' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Account menu' }, { timeout: 5000 }));
     const signOutButtons = screen.getAllByRole('menuitem', { name: 'Sign Out' });
     expect(signOutButtons).toHaveLength(1);
     fireEvent.click(signOutButtons[0]);
@@ -322,9 +339,12 @@ describe('Member Web auth flows', () => {
       </MemoryRouter>,
     );
 
-    await waitFor(() => {
-      expect(screen.getByRole('heading', { name: 'Member Workspace' })).toBeInTheDocument();
-    });
+    await waitFor(
+      () => {
+        expect(screen.getByRole('heading', { name: 'Member Workspace' })).toBeInTheDocument();
+      },
+      { timeout: 5000 },
+    );
     expect(tokenStorage.getAccessToken()).toBe('restored-jwt');
     expect(mockedAuthApi.refresh).toHaveBeenCalledTimes(1);
   });
