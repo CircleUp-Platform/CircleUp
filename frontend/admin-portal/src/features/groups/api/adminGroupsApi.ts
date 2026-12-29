@@ -6,6 +6,11 @@ import type {
   ListAdminGroupsParams,
 } from '../types/groupTypes';
 
+interface UserBatchProfile {
+  userId: string;
+  fullName?: string | null;
+}
+
 export const adminGroupsApi = {
   async listGroups(params: ListAdminGroupsParams = {}): Promise<AdminGroupPageResponseDTO> {
     const query: Record<string, string | number> = {
@@ -34,5 +39,26 @@ export const adminGroupsApi = {
   async getSummary(): Promise<AdminGroupSummaryDTO> {
     const response = await httpClient.get<AdminGroupSummaryDTO>('/groups/admin/summary');
     return response.data;
+  },
+
+  async lookupUserNames(userIds: string[]): Promise<Record<string, string>> {
+    const uniqueIds = Array.from(new Set(userIds.filter((id) => Boolean(id && id.trim()))));
+    if (uniqueIds.length === 0) return {};
+
+    try {
+      const response = await httpClient.post<UserBatchProfile[]>('/users/batch', {
+        userIds: uniqueIds.slice(0, 100),
+      });
+      const names: Record<string, string> = {};
+      for (const profile of response.data ?? []) {
+        const trimmed = profile.fullName?.trim();
+        if (profile.userId && trimmed) {
+          names[profile.userId] = trimmed;
+        }
+      }
+      return names;
+    } catch {
+      return {};
+    }
   },
 };

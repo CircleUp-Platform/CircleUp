@@ -257,9 +257,14 @@ describe('EventsPage', () => {
     fireEvent.change(within(dialog).getByLabelText(/End Date & Time/i), {
       target: { value: formatIsoToLocalDateTimeInput(FUTURE_END) },
     });
-    fireEvent.change(within(dialog).getByLabelText(/RSVP Deadline/i), {
+    fireEvent.change(within(dialog).getByLabelText(/RSVP Response Deadline/i), {
       target: { value: formatIsoToLocalDateTimeInput(FUTURE_DEADLINE) },
     });
+    expect(
+      within(dialog).getByText(
+        'Members must confirm whether they will attend before this date and time.',
+      ),
+    ).toBeInTheDocument();
     fireEvent.change(within(dialog).getByLabelText(/Maximum Attendees/i), {
       target: { value: '10' },
     });
@@ -439,5 +444,73 @@ describe('EventsPage', () => {
     expect(
       within(detailsDialog).getByRole('button', { name: 'Going' }),
     ).toBeDisabled();
+  });
+
+  it('shows group dropdown inside Create Event modal, submits selected UUID internally, and shows empty state when user has no groups', async () => {
+    vi.spyOn(eventApi, 'listGroupsForMember').mockResolvedValueOnce([]);
+
+    const { unmount } = renderEventsPage({
+      authenticatedUserId: USER_1,
+      passMembers: false,
+    });
+
+    await screen.findByLabelText('Select Group');
+    fireEvent.click(screen.getAllByRole('button', { name: 'Create Event' })[0]);
+    const emptyDialog = screen.getByRole('dialog');
+    expect(
+      within(emptyDialog).getByText(
+        /You don't belong to any groups yet/i,
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(emptyDialog).getByRole('button', { name: 'Create Event' }),
+    ).toBeDisabled();
+    unmount();
+
+    vi.spyOn(eventApi, 'listGroupsForMember').mockResolvedValueOnce([
+      {
+        groupId: GROUP_ID,
+        name: 'Weekend Crew',
+        description: 'Social events',
+        createdByUserId: USER_1,
+        createdAt: null,
+      },
+    ]);
+    vi.spyOn(eventApi, 'listByGroup').mockResolvedValue([]);
+    const createSpy = vi
+      .spyOn(eventApi, 'create')
+      .mockResolvedValueOnce({ ...SAMPLE_EVENT, rsvpDeadline: null });
+
+    renderEventsPage({ authenticatedUserId: USER_1, passMembers: false });
+    await waitFor(() => {
+      expect(eventApi.listGroupsForMember).toHaveBeenCalledWith(USER_1);
+    });
+
+    fireEvent.click(screen.getAllByRole('button', { name: 'Create Event' })[0]);
+    const dialog = screen.getByRole('dialog');
+    const groupSelect = within(dialog).getByLabelText(/^Group/i);
+    expect(within(groupSelect).getByRole('option', { name: 'Weekend Crew' })).toBeInTheDocument();
+    expect(within(dialog).queryByLabelText(/Group ID \(UUID\)/i)).not.toBeInTheDocument();
+
+    fireEvent.change(groupSelect, { target: { value: GROUP_ID } });
+    fireEvent.change(within(dialog).getByLabelText(/Event Title/i), {
+      target: { value: 'Coffee Catch-Up' },
+    });
+    fireEvent.change(within(dialog).getByLabelText(/Start Date & Time/i), {
+      target: { value: formatIsoToLocalDateTimeInput(FUTURE_START) },
+    });
+    fireEvent.click(
+      within(dialog).getByRole('button', { name: 'Create Event' }),
+    );
+
+    await waitFor(() => {
+      expect(createSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          groupId: GROUP_ID,
+          title: 'Coffee Catch-Up',
+          rsvpDeadline: null,
+        }),
+      );
+    });
   });
 });

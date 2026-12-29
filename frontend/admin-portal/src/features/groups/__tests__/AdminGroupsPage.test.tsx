@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { AxiosError, AxiosHeaders } from 'axios';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -18,6 +18,7 @@ vi.mock('../api/adminGroupsApi', () => ({
     listGroups: vi.fn(),
     getGroup: vi.fn(),
     getSummary: vi.fn(),
+    lookupUserNames: vi.fn(),
   },
 }));
 
@@ -97,6 +98,10 @@ function axiosStatus(status: number, message = 'Request failed'): AxiosError {
 describe('AdminGroupsPage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(adminGroupsApi.lookupUserNames).mockResolvedValue({
+      'usr-owner-1': 'Alice Sharma',
+      'usr-member-2': 'Rohan Verma',
+    });
   });
 
   it('loads paginated groups list and supports pagination', async () => {
@@ -169,17 +174,67 @@ describe('AdminGroupsPage', () => {
 
     render(<AdminGroupsPage />);
     expect(await screen.findByText('Ooty Trip')).toBeInTheDocument();
+    expect(await screen.findByText('Alice Sharma')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'View details' }));
-    expect(await screen.findByText('Weekend trip to Ooty')).toBeInTheDocument();
-    expect(screen.getByText('Members (2)')).toBeInTheDocument();
-    expect(screen.getByText('OWNER')).toBeInTheDocument();
-    expect(screen.getByText('MEMBER')).toBeInTheDocument();
-    expect(screen.getByText('usr-member-2')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for Ooty Trip' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'View details' }));
+    const modal = await screen.findByRole('dialog', { name: 'Group Details' });
+    expect(modal).toHaveAttribute('aria-modal', 'true');
+    expect(await within(modal).findByText('Weekend trip to Ooty')).toBeInTheDocument();
+    expect(within(modal).getByText('Created By')).toBeInTheDocument();
+    expect(within(modal).getAllByText('Alice Sharma').length).toBeGreaterThanOrEqual(2);
+    expect(within(modal).getByText('Members (2)')).toBeInTheDocument();
+    expect(within(modal).getByText('OWNER')).toBeInTheDocument();
+    expect(within(modal).getByText('MEMBER')).toBeInTheDocument();
+    expect(within(modal).getByText('Rohan Verma')).toBeInTheDocument();
+    // Table remains rendered in background
+    expect(screen.getByRole('table')).toBeInTheDocument();
 
+    // Clicking inside modal does not close it
+    fireEvent.click(modal);
+    expect(screen.getByRole('dialog', { name: 'Group Details' })).toBeInTheDocument();
+
+    // Close via Close button
+    fireEvent.click(within(modal).getByRole('button', { name: 'Close' }));
+    expect(screen.queryByRole('dialog', { name: 'Group Details' })).not.toBeInTheDocument();
+
+    // 404 error inside modal + close via backdrop + Escape
     vi.mocked(adminGroupsApi.getGroup).mockRejectedValueOnce(axiosStatus(404));
-    fireEvent.click(screen.getByRole('button', { name: 'View details' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for Ooty Trip' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'View details' }));
     expect(await screen.findByText('The requested group was not found.')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('group-details-backdrop'));
+    expect(screen.queryByRole('dialog', { name: 'Group Details' })).not.toBeInTheDocument();
+
+    vi.mocked(adminGroupsApi.getGroup).mockResolvedValueOnce(GROUP_DETAIL);
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for Ooty Trip' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'View details' }));
+    expect(await screen.findByRole('dialog', { name: 'Group Details' })).toBeInTheDocument();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.queryByRole('dialog', { name: 'Group Details' })).not.toBeInTheDocument();
+  });
+
+  it('falls back to Unknown User when creator name lookup is unavailable', async () => {
+    vi.mocked(adminGroupsApi.lookupUserNames).mockResolvedValue({});
+    vi.mocked(adminGroupsApi.listGroups).mockResolvedValueOnce({
+      ...PAGE_ZERO,
+      totalElements: 1,
+      totalPages: 1,
+      hasNext: false,
+    });
+    vi.mocked(adminGroupsApi.getGroup).mockResolvedValueOnce(GROUP_DETAIL);
+
+    render(<AdminGroupsPage />);
+    expect(await screen.findByText('Ooty Trip')).toBeInTheDocument();
+    expect(screen.getByText('Created By')).toBeInTheDocument();
+    expect(screen.getByText('Unknown User')).toBeInTheDocument();
+    expect(screen.queryByText('usr-owner-1')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for Ooty Trip' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'View details' }));
+    const modal = await screen.findByRole('dialog', { name: 'Group Details' });
+    expect(await within(modal).findByText('Weekend trip to Ooty')).toBeInTheDocument();
+    expect(within(modal).getAllByText('Unknown User').length).toBe(3);
   });
 
   it('handles empty state, 401, and 403 errors cleanly', async () => {

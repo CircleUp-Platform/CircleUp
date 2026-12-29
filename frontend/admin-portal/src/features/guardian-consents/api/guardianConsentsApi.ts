@@ -6,6 +6,12 @@ import type {
   GuardianConsentSummary,
 } from '../types/guardianConsentTypes';
 
+interface UserProfileItem {
+  userId: string;
+  fullName?: string | null;
+  email?: string | null;
+}
+
 export const guardianConsentsApi = {
   async list(status?: GuardianConsentStatus): Promise<GuardianConsentItem[]> {
     const { data } = await httpClient.get<GuardianConsentItem[]>('/admin/guardian-consents', {
@@ -48,5 +54,26 @@ export const guardianConsentsApi = {
       { note },
     );
     return data;
+  },
+
+  async lookupUserNames(userIds: string[]): Promise<Record<string, string>> {
+    const uniqueIds = Array.from(new Set(userIds.filter((id) => Boolean(id && id.trim()))));
+    if (uniqueIds.length === 0) return {};
+
+    try {
+      const { data } = await httpClient.post<UserProfileItem[]>('/users/batch', {
+        userIds: uniqueIds.slice(0, 100),
+      });
+      const names: Record<string, string> = {};
+      for (const profile of data ?? []) {
+        const label = profile.fullName?.trim() || profile.email?.trim();
+        if (profile.userId && label) {
+          names[profile.userId] = label;
+        }
+      }
+      return names;
+    } catch {
+      return {};
+    }
   },
 };

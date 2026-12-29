@@ -81,6 +81,19 @@ public class Media {
 	@Column(name = "upload_status", nullable = false, length = 20)
 	private UploadStatus uploadStatus = UploadStatus.PENDING;
 
+	@Size(max = 512)
+	@Column(name = "thumbnail_key", length = 512)
+	private String thumbnailKey;
+
+	@Size(max = 100)
+	@Column(name = "thumbnail_content_type", length = 100)
+	private String thumbnailContentType;
+
+	@NotNull
+	@Enumerated(EnumType.STRING)
+	@Column(name = "thumbnail_status", nullable = false, length = 20)
+	private ThumbnailStatus thumbnailStatus = ThumbnailStatus.PENDING;
+
 	@Size(max = 500)
 	@Column(name = "caption", length = 500)
 	private String caption;
@@ -102,6 +115,11 @@ public class Media {
 		}
 		if (uploadStatus == null) {
 			uploadStatus = UploadStatus.PENDING;
+		}
+		if (thumbnailStatus == null) {
+			thumbnailStatus = mediaType == MediaType.IMAGE
+					? ThumbnailStatus.PENDING
+					: ThumbnailStatus.NOT_APPLICABLE;
 		}
 	}
 
@@ -196,6 +214,30 @@ public class Media {
 
 	public void setUploadStatus(UploadStatus uploadStatus) {
 		this.uploadStatus = uploadStatus;
+	}
+
+	public String getThumbnailKey() {
+		return thumbnailKey;
+	}
+
+	public void setThumbnailKey(String thumbnailKey) {
+		this.thumbnailKey = thumbnailKey;
+	}
+
+	public String getThumbnailContentType() {
+		return thumbnailContentType;
+	}
+
+	public void setThumbnailContentType(String thumbnailContentType) {
+		this.thumbnailContentType = thumbnailContentType;
+	}
+
+	public ThumbnailStatus getThumbnailStatus() {
+		return thumbnailStatus;
+	}
+
+	public void setThumbnailStatus(ThumbnailStatus thumbnailStatus) {
+		this.thumbnailStatus = thumbnailStatus;
 	}
 
 	public String getCaption() {

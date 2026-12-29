@@ -14,7 +14,8 @@ public record UpdateNotificationPreferencesRequest(
 		@NotNull(message = "reportEventsEnabled is required")
 		Boolean reportEventsEnabled,
 		Boolean eventEventsEnabled,
-		Boolean securityEventsEnabled
+		Boolean securityEventsEnabled,
+		Boolean locationEventsEnabled
 ) {
 	public UpdateNotificationPreferencesRequest(
 			Boolean inAppEnabled,
@@ -23,6 +24,18 @@ public record UpdateNotificationPreferencesRequest(
 			Boolean callEventsEnabled,
 			Boolean reportEventsEnabled
 	) {
-		this(inAppEnabled, groupEventsEnabled, expenseEventsEnabled, callEventsEnabled, reportEventsEnabled, null, null);
+		this(inAppEnabled, groupEventsEnabled, expenseEventsEnabled, callEventsEnabled, reportEventsEnabled, null, null, null);
+	}
+
+	public UpdateNotificationPreferencesRequest(
+			Boolean inAppEnabled,
+			Boolean groupEventsEnabled,
+			Boolean expenseEventsEnabled,
+			Boolean callEventsEnabled,
+			Boolean reportEventsEnabled,
+			Boolean eventEventsEnabled,
+			Boolean securityEventsEnabled
+	) {
+		this(inAppEnabled, groupEventsEnabled, expenseEventsEnabled, callEventsEnabled, reportEventsEnabled, eventEventsEnabled, securityEventsEnabled, null);
 	}
 }

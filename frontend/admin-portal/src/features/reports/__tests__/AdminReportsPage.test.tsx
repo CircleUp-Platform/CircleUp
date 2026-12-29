@@ -11,6 +11,8 @@ vi.mock('../api/adminReportsApi', () => ({
     getReport: vi.fn(),
     startReview: vi.fn(),
     decideReport: vi.fn(),
+    lookupUserNames: vi.fn(),
+    lookupGroupNames: vi.fn(),
   },
 }));
 
@@ -54,9 +56,17 @@ function axiosStatus(status: number): AxiosError {
 describe('AdminReportsPage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(adminReportsApi.lookupUserNames).mockResolvedValue({
+      'bbbb2222-2222-2222-2222-222222222222': 'Alice Sharma',
+      'admin-1111': 'Priya Admin',
+      'dddd4444-4444-4444-4444-444444444444': 'Rohan Verma',
+    });
+    vi.mocked(adminReportsApi.lookupGroupNames).mockResolvedValue({
+      'cccc3333-3333-3333-3333-333333333333': 'CircleUp Team',
+    });
   });
 
-  it('loads queue, opens details, resolves report with audit history', async () => {
+  it('loads queue, opens centered details modal with names, resolves report with actor name, and closes modal', async () => {
     const resolved: ReportResponse = {
       ...SAMPLE,
       status: 'RESOLVED',
@@ -81,25 +91,74 @@ describe('AdminReportsPage', () => {
 
     render(<AdminReportsPage />);
     expect(await screen.findByText(/GROUP · HARASSMENT/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Reporter: Alice Sharma/i)).toBeInTheDocument();
+    expect(screen.getByText(/Target: CircleUp Team/i)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'View details' }));
-    expect(await screen.findByText('Abusive group name')).toBeInTheDocument();
+    const modal = await screen.findByRole('dialog', { name: /Report aaaa1111/i });
+    expect(modal).toHaveAttribute('aria-modal', 'true');
+    expect(await within(modal).findByText('Abusive group name')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: /^Resolve$/ }));
-    fireEvent.change(screen.getByLabelText(/Resolution note/i), {
+    // Clicking inside modal does not close it
+    fireEvent.click(modal);
+    expect(screen.getByRole('dialog', { name: /Report aaaa1111/i })).toBeInTheDocument();
+
+    fireEvent.click(within(modal).getByRole('button', { name: /^Resolve$/ }));
+    fireEvent.change(within(modal).getByLabelText(/Resolution note/i), {
       target: { value: 'Reviewed and closed.' },
     });
-    fireEvent.click(screen.getByRole('button', { name: /^Confirm Decision$/ }));
+    fireEvent.click(within(modal).getByRole('button', { name: /^Confirm Decision$/ }));
 
-    expect(await screen.findByText('Report marked as Resolved.')).toBeInTheDocument();
+    expect(await within(modal).findByText('Report marked as Resolved.')).toBeInTheDocument();
     await waitFor(() => {
-      const auditHeading = screen.getByRole('heading', { name: /^Audit History$/ });
+      const auditHeading = within(modal).getByRole('heading', { name: /^Audit History$/ });
       const auditList = auditHeading.parentElement?.querySelector('ul');
       expect(auditList).not.toBeNull();
       const scoped = within(auditList as HTMLUListElement);
       expect(scoped.getByText('RESOLVE', { exact: true })).toBeInTheDocument();
       expect(scoped.getByText(/PENDING → RESOLVED/)).toBeInTheDocument();
+      expect(scoped.getByText(/Actor: Priya Admin/)).toBeInTheDocument();
     });
+
+    // Close via Close button
+    fireEvent.click(within(modal).getByRole('button', { name: 'Close' }));
+    expect(screen.queryByRole('dialog', { name: /Report aaaa1111/i })).not.toBeInTheDocument();
+
+    // Reopen and close via backdrop click
+    vi.mocked(adminReportsApi.getReport).mockResolvedValueOnce(SAMPLE);
+    fireEvent.click(screen.getByRole('button', { name: 'View details' }));
+    expect(await screen.findByRole('dialog', { name: /Report aaaa1111/i })).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('report-details-backdrop'));
+    expect(screen.queryByRole('dialog', { name: /Report aaaa1111/i })).not.toBeInTheDocument();
+
+    // Reopen and close via Escape key
+    vi.mocked(adminReportsApi.getReport).mockResolvedValueOnce(SAMPLE);
+    fireEvent.click(screen.getByRole('button', { name: 'View details' }));
+    expect(await screen.findByRole('dialog', { name: /Report aaaa1111/i })).toBeInTheDocument();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.queryByRole('dialog', { name: /Report aaaa1111/i })).not.toBeInTheDocument();
+  });
+
+  it('resolves USER target names and falls back gracefully when names are missing', async () => {
+    const userReport: ReportResponse = {
+      ...SAMPLE,
+      id: 'eeee5555-5555-5555-5555-555555555555',
+      targetType: 'USER',
+      targetId: 'dddd4444-4444-4444-4444-444444444444',
+    };
+    vi.mocked(adminReportsApi.listQueue).mockResolvedValueOnce({
+      ...PAGE,
+      content: [userReport],
+    });
+    render(<AdminReportsPage />);
+    expect(await screen.findByText(/Target: Rohan Verma/i)).toBeInTheDocument();
+
+    vi.mocked(adminReportsApi.lookupUserNames).mockResolvedValue({});
+    vi.mocked(adminReportsApi.lookupGroupNames).mockResolvedValue({});
+    vi.mocked(adminReportsApi.listQueue).mockResolvedValueOnce(PAGE);
+    render(<AdminReportsPage />);
+    expect(await screen.findByText(/Reporter: Unknown User/i)).toBeInTheDocument();
+    expect(screen.getByText(/Target: Unknown Group/i)).toBeInTheDocument();
   });
 
   it('shows forbidden message on 403', async () => {

@@ -16,7 +16,9 @@ public enum NotificationType {
 	EVENT_UPDATED(Category.EVENT),
 	EVENT_CANCELLED(Category.EVENT),
 	AUTH_PASSWORD_CHANGED(Category.SECURITY),
-	AUTH_ROLE_CHANGED(Category.SECURITY);
+	AUTH_ROLE_CHANGED(Category.SECURITY),
+	LOCATION_SHARING_STARTED(Category.LOCATION),
+	LOCATION_SHARING_STOPPED(Category.LOCATION);
 
 	public enum Category {
 		GROUP,
@@ -24,7 +26,8 @@ public enum NotificationType {
 		CALL,
 		REPORT,
 		EVENT,
-		SECURITY
+		SECURITY,
+		LOCATION
 	}
 
 	private final Category category;

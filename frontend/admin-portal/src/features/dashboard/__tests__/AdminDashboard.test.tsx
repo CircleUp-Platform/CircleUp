@@ -150,22 +150,26 @@ describe('Admin Dashboard (Platform Overview)', () => {
     );
   }
 
-  it('renders Platform Overview hero with live metrics and recent audit activity', async () => {
+  it('renders Dashboard with action banner, clickable metrics, and recent audit activity', async () => {
     renderAuthenticatedDashboard();
 
-    expect(screen.getByRole('heading', { name: 'Platform Overview' })).toBeInTheDocument();
-    expect(screen.getByText('Active ROLE_ADMIN')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Dashboard' })).toBeInTheDocument();
+    expect(await screen.findByText('4 pending moderation reports')).toBeInTheDocument();
 
     expect(await screen.findByText('12')).toBeInTheDocument();
-    expect(screen.getByText('10 / 2')).toBeInTheDocument();
+    expect(screen.getByText('10 enabled · 2 disabled')).toBeInTheDocument();
     expect(screen.getByText('3')).toBeInTheDocument();
-    expect(screen.getByText('7')).toBeInTheDocument();
-    expect(screen.getByText('6')).toBeInTheDocument();
+    expect(screen.getByText('9')).toBeInTheDocument();
+    expect(screen.getByText('7 active · 2 archived')).toBeInTheDocument();
+    expect(screen.getByText('15')).toBeInTheDocument();
+    expect(screen.getByText('6 upcoming · 3 cancelled')).toBeInTheDocument();
     expect(screen.getByText('25')).toBeInTheDocument();
-    expect(screen.getByText('1')).toBeInTheDocument();
-    expect(screen.getByText('4')).toBeInTheDocument();
-    expect(screen.getByText('ADMIN_USER_ENABLED (SUCCESS)')).toBeInTheDocument();
-    expect(screen.getAllByText('Live Data')).toHaveLength(8);
+    expect(screen.getByText('20 ready · 2 failed')).toBeInTheDocument();
+    expect(screen.getByText('8')).toBeInTheDocument();
+    expect(screen.getByText('1 active · 7 ended')).toBeInTheDocument();
+    expect(screen.getByText('Admin User Enabled (Success)')).toBeInTheDocument();
+    expect(screen.queryByText('Live Data')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Refresh' })).toBeInTheDocument();
   });
 
   it('shows honest unavailable states when metrics and activity fail to load', async () => {
@@ -179,61 +183,39 @@ describe('Admin Dashboard (Platform Overview)', () => {
 
     renderAuthenticatedDashboard();
 
-    expect(await screen.findAllByText('Unavailable')).toHaveLength(16);
-    expect(screen.getByText('Recent audit activity is currently unavailable.')).toBeInTheDocument();
+    expect(await screen.findAllByText('Unavailable')).toHaveLength(6);
+    expect(screen.getByText('Pending moderation reports unavailable')).toBeInTheDocument();
+    expect(screen.getByText('Recent audit activity could not be loaded.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
   });
 
   it('renders Platform Services without fabricating healthy statuses', async () => {
     renderAuthenticatedDashboard();
 
-    expect(screen.getByText('Auth Service')).toBeInTheDocument();
+    expect(screen.getByText('Authentication')).toBeInTheDocument();
     expect(screen.getByText('Member Web')).toBeInTheDocument();
     expect(screen.getByText('Admin Portal')).toBeInTheDocument();
-    expect(screen.getByText('PostgreSQL')).toBeInTheDocument();
-    expect(screen.getByText('Valkey')).toBeInTheDocument();
+    expect(screen.getByText('Primary Database')).toBeInTheDocument();
+    expect(screen.getByText('Session Cache')).toBeInTheDocument();
 
-    expect(screen.getAllByText('Status unavailable')).toHaveLength(5);
+    expect(screen.getAllByText('Not monitored').length).toBeGreaterThanOrEqual(5);
     expect(await screen.findByText('12')).toBeInTheDocument();
   });
 
-  it('links Admin Console, User Management, Moderation Reports, and Audit Logs', async () => {
+  it('links metric cards, action banner, and sidebar navigation', async () => {
     renderAuthenticatedDashboard();
 
-    expect(screen.getByRole('link', { name: /Admin Console.*Open/i })).toHaveAttribute(
-      'href',
-      '/console',
-    );
-    expect(screen.getByRole('link', { name: /User Management.*Open/i })).toHaveAttribute(
-      'href',
-      '/users',
-    );
-    expect(screen.getByRole('link', { name: /Group Management.*Open/i })).toHaveAttribute(
-      'href',
-      '/groups',
-    );
-    expect(screen.getByRole('link', { name: /Event Management.*Open/i })).toHaveAttribute(
-      'href',
-      '/events',
-    );
-    expect(screen.getByRole('link', { name: /Media Oversight.*Open/i })).toHaveAttribute(
-      'href',
-      '/media',
-    );
-    expect(screen.getByRole('link', { name: /Call Oversight.*Open/i })).toHaveAttribute(
-      'href',
-      '/calls',
-    );
-    expect(screen.getByRole('link', { name: /Moderation Reports.*Open/i })).toHaveAttribute(
-      'href',
-      '/reports',
-    );
-    expect(screen.getByRole('link', { name: /Audit Logs.*Open/i })).toHaveAttribute(
-      'href',
-      '/audit-logs',
-    );
-
+    expect(screen.getByRole('link', { name: /Review Reports/i })).toHaveAttribute('href', '/reports');
+    expect(screen.getByRole('link', { name: 'Users' })).toHaveAttribute('href', '/users');
+    expect(screen.getByRole('link', { name: 'Groups' })).toHaveAttribute('href', '/groups');
+    expect(screen.getByRole('link', { name: 'Events' })).toHaveAttribute('href', '/events');
+    expect(screen.getByRole('link', { name: 'Media' })).toHaveAttribute('href', '/media');
+    expect(screen.getByRole('link', { name: 'Calls' })).toHaveAttribute('href', '/calls');
+    expect(screen.getByRole('link', { name: 'Moderation Reports' })).toHaveAttribute('href', '/reports');
+    expect(screen.getByRole('link', { name: 'Audit Logs' })).toHaveAttribute('href', '/audit-logs');
     expect(screen.getByRole('link', { name: 'Platform Rules' })).toHaveAttribute('href', '/rules');
-    expect(screen.queryByText('Coming Soon')).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Guardian Consents' })).toHaveAttribute('href', '/guardian-consents');
+    expect(screen.getByRole('link', { name: 'Admin Console' })).toHaveAttribute('href', '/console');
     expect(await screen.findByText('12')).toBeInTheDocument();
   });
 });

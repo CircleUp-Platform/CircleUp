@@ -1,6 +1,12 @@
-import { type FormEvent, useCallback, useEffect, useState } from 'react';
+import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { normalizeApiError } from '../../../shared/api/apiError';
+import { RefreshIcon, UsersIcon } from '../../../shared/components/AdminIcons';
+import { PageHeader } from '../../../shared/components/PageHeader';
+import { RowActionsMenu } from '../../../shared/components/RowActionsMenu';
+import { ShortId } from '../../../shared/components/ShortId';
 import { StatusNotice } from '../../../shared/components/StatusNotice';
+import { EmptyState, ErrorState, TableSkeleton } from '../../../shared/components/TableStates';
+import { formatDisplayDate, formatRoleLabel } from '../../../shared/utils/formatters';
 import { adminUsersApi } from '../api/adminUsersApi';
 import {
   ROLE_OPTIONS,
@@ -15,12 +21,6 @@ const PAGE_SIZE = 20;
 type PendingAction =
   | { kind: 'status'; targetEnabled: boolean }
   | { kind: 'role'; targetRole: PlatformRole };
-
-function formatTimestamp(value: string): string {
-  const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) return value;
-  return parsed.toLocaleString();
-}
 
 function formatUserError(error: unknown, fallback: string): string {
   const normalized = normalizeApiError(error);
@@ -64,6 +64,9 @@ export function AdminUsersPage() {
   const [selectedRole, setSelectedRole] = useState<PlatformRole>('ROLE_USER');
   const [pendingAction, setPendingAction] = useState<PendingAction | null>(null);
   const [mutating, setMutating] = useState(false);
+
+  const closeButtonRef = useRef<HTMLButtonElement | null>(null);
+  const lastTriggerRef = useRef<HTMLButtonElement | null>(null);
 
   const fetchUsers = useCallback(async () => {
     return adminUsersApi.listUsers({
@@ -111,7 +114,10 @@ export function AdminUsersPage() {
     };
   }, [fetchUsers]);
 
-  async function openUserDetails(userId: string) {
+  async function openUserDetails(userId: string, trigger?: HTMLButtonElement | null) {
+    if (trigger) {
+      lastTriggerRef.current = trigger;
+    }
     setSelectedUserId(userId);
     setSelectedUser(null);
     setDetailError(null);
@@ -129,12 +135,35 @@ export function AdminUsersPage() {
     }
   }
 
-  function closeDetails() {
+  const closeDetails = useCallback(() => {
+    if (mutating) return;
     setSelectedUserId(null);
     setSelectedUser(null);
     setDetailError(null);
     setPendingAction(null);
-  }
+    lastTriggerRef.current?.focus();
+  }, [mutating]);
+
+  useEffect(() => {
+    if (!selectedUserId) return;
+
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    closeButtonRef.current?.focus();
+
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === 'Escape' && !mutating) {
+        event.preventDefault();
+        closeDetails();
+      }
+    }
+
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [selectedUserId, mutating, closeDetails]);
 
   function handleSearchSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -185,7 +214,7 @@ export function AdminUsersPage() {
       } else {
         const updated = await adminUsersApi.updateRole(selectedUser.id, pendingAction.targetRole);
         applyUpdatedUser(updated);
-        setSuccess(`Role for ${updated.email} updated to ${updated.role}.`);
+        setSuccess(`Role for ${updated.email} updated to ${formatRoleLabel(updated.role)}.`);
       }
       setPendingAction(null);
     } catch (err) {
@@ -200,29 +229,34 @@ export function AdminUsersPage() {
 
   return (
     <div className="cu-stack">
-      <section className="cu-overview-hero" aria-labelledby="admin-users-heading">
-        <div className="cu-overview-copy">
-          <div className="cu-overview-kicker">
-            <span className="cu-badge cu-badge--primary">Identity Administration</span>
-          </div>
-          <h1 id="admin-users-heading" className="cu-overview-title">
-            User Management
-          </h1>
-          <p className="cu-overview-subtitle">
-            Search registered CircleUp accounts, inspect status, and manage account access and
-            platform roles. Authoritative safety rules are enforced by Auth Service.
-          </p>
-        </div>
-      </section>
+      <PageHeader
+        id="admin-users-heading"
+        title="Users"
+        description="Search registered accounts, inspect status, and manage access and roles."
+        actions={
+          <button
+            type="button"
+            className="cu-btn cu-btn--sm"
+            onClick={() => void refreshUsers()}
+            disabled={loading}
+          >
+            <RefreshIcon size={14} />
+            <span>Refresh</span>
+          </button>
+        }
+      />
 
-      {error ? <StatusNotice tone="danger" title="Unable to load users" message={error} /> : null}
+      {error ? (
+        <ErrorState
+          title="Unable to load users"
+          message={error}
+          onRetry={() => void refreshUsers()}
+        />
+      ) : null}
       {success ? <StatusNotice tone="neutral" title="Update complete" message={success} /> : null}
 
       <section className="cu-card" aria-label="User search and filters">
-        <form
-          onSubmit={handleSearchSubmit}
-          className="cu-filter-grid"
-        >
+        <form onSubmit={handleSearchSubmit} className="cu-filter-grid">
           <div className="cu-field">
             <label htmlFor="users-search-email" className="cu-label">
               Search by email
@@ -253,7 +287,7 @@ export function AdminUsersPage() {
               <option value="">All roles</option>
               {ROLE_OPTIONS.map((option) => (
                 <option key={option.value} value={option.value}>
-                  {option.label}
+                  {formatRoleLabel(option.value)}
                 </option>
               ))}
             </select>
@@ -296,143 +330,147 @@ export function AdminUsersPage() {
             </select>
           </div>
 
-          <button type="submit" className="cu-btn cu-btn--primary">
-            Search
-          </button>
-          <button type="button" className="cu-btn cu-btn--ghost" onClick={handleClearFilters}>
-            Reset
-          </button>
+          <div className="cu-filter-actions">
+            <button type="submit" className="cu-btn cu-btn--primary">
+              Search
+            </button>
+            <button type="button" className="cu-btn cu-btn--ghost" onClick={handleClearFilters}>
+              Reset
+            </button>
+          </div>
         </form>
       </section>
 
-      <div className={selectedUserId ? 'cu-master-detail cu-master-detail--open' : 'cu-master-detail'}>
-        <section className="cu-card" aria-labelledby="users-table-heading">
-          <div className="cu-panel-header">
-            <div>
-              <h2 id="users-table-heading" className="cu-panel-title">
-                Registered Users
-              </h2>
-              <p className="cu-panel-subtitle">
-                {data ? `${data.totalElements} account(s) matched` : 'Loading accounts...'}
-              </p>
-            </div>
-            <button
-              type="button"
-              className="cu-btn cu-btn--sm"
-              onClick={() => void refreshUsers()}
-              disabled={loading}
-            >
-              Refresh
-            </button>
+      <section className="cu-card" aria-labelledby="users-table-heading">
+        <div className="cu-panel-header">
+          <div>
+            <h2 id="users-table-heading" className="cu-panel-title">
+              Registered Users
+            </h2>
+            <p className="cu-panel-subtitle cu-tabular">
+              {data ? `${data.totalElements} account(s) matched` : 'Loading accounts...'}
+            </p>
           </div>
+        </div>
 
-          {loading ? (
-            <p className="cu-muted">Loading users...</p>
-          ) : items.length === 0 ? (
-            <p className="cu-muted">No users match the current filters.</p>
-          ) : (
-            <div className="cu-table-wrap">
-              <table className="cu-table">
-                <thead>
-                  <tr style={{ textAlign: 'left', borderBottom: '1px solid var(--border)' }}>
-                    <th style={{ padding: '0.6rem 0.5rem' }}>Email</th>
-                    <th style={{ padding: '0.6rem 0.5rem' }}>Role</th>
-                    <th style={{ padding: '0.6rem 0.5rem' }}>Status</th>
-                    <th style={{ padding: '0.6rem 0.5rem' }}>Verified</th>
-                    <th style={{ padding: '0.6rem 0.5rem' }}>Created</th>
-                    <th style={{ padding: '0.6rem 0.5rem', textAlign: 'right' }}>Actions</th>
+        {loading ? (
+          <TableSkeleton rows={6} columns={6} />
+        ) : items.length === 0 ? (
+          <EmptyState
+            icon={<UsersIcon size={20} />}
+            title="No users found"
+            description="No users match the current filters."
+          />
+        ) : (
+          <div className="cu-table-wrap cu-table-wrap--sticky">
+            <table className="cu-table">
+              <thead>
+                <tr>
+                  <th>Email</th>
+                  <th>Role</th>
+                  <th>Status</th>
+                  <th>Verified</th>
+                  <th>Created</th>
+                  <th style={{ textAlign: 'right' }}>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {items.map((user) => (
+                  <tr
+                    key={user.id}
+                    style={{
+                      background:
+                        selectedUserId === user.id ? 'var(--cu-color-surface-hover)' : undefined,
+                    }}
+                  >
+                    <td style={{ fontWeight: 500 }}>{user.email}</td>
+                    <td>
+                      <span className={roleBadgeClass(user.role)}>{formatRoleLabel(user.role)}</span>
+                    </td>
+                    <td>
+                      <span
+                        className={
+                          user.enabled ? 'cu-badge cu-badge--success' : 'cu-badge cu-badge--muted'
+                        }
+                      >
+                        {user.enabled ? 'Enabled' : 'Disabled'}
+                      </span>
+                    </td>
+                    <td>
+                      <span
+                        className={
+                          user.emailVerified
+                            ? 'cu-badge cu-badge--success'
+                            : 'cu-badge cu-badge--warning'
+                        }
+                      >
+                        {user.emailVerified ? 'Verified' : 'Unverified'}
+                      </span>
+                    </td>
+                    <td style={{ fontSize: '0.84rem', whiteSpace: 'nowrap' }}>
+                      {formatDisplayDate(user.createdAt)}
+                    </td>
+                    <td style={{ textAlign: 'right' }}>
+                      <RowActionsMenu
+                        label={`Actions for ${user.email}`}
+                        items={[
+                          {
+                            label: 'View details',
+                            onClick: () => void openUserDetails(user.id),
+                          },
+                        ]}
+                      />
+                    </td>
                   </tr>
-                </thead>
-                <tbody>
-                  {items.map((user) => (
-                    <tr
-                      key={user.id}
-                      style={{
-                        borderBottom: '1px solid var(--border)',
-                        background:
-                          selectedUserId === user.id ? 'var(--bg-elevated, transparent)' : undefined,
-                      }}
-                    >
-                      <td style={{ padding: '0.7rem 0.5rem', fontWeight: 500 }}>{user.email}</td>
-                      <td style={{ padding: '0.7rem 0.5rem' }}>
-                        <span className={roleBadgeClass(user.role)}>{user.role}</span>
-                      </td>
-                      <td style={{ padding: '0.7rem 0.5rem' }}>
-                        <span
-                          className={
-                            user.enabled ? 'cu-badge cu-badge--success' : 'cu-badge cu-badge--danger'
-                          }
-                        >
-                          {user.enabled ? 'Enabled' : 'Disabled'}
-                        </span>
-                      </td>
-                      <td style={{ padding: '0.7rem 0.5rem' }}>
-                        <span
-                          className={
-                            user.emailVerified
-                              ? 'cu-badge cu-badge--success'
-                              : 'cu-badge cu-badge--warning'
-                          }
-                        >
-                          {user.emailVerified ? 'Verified' : 'Unverified'}
-                        </span>
-                      </td>
-                      <td style={{ padding: '0.7rem 0.5rem', fontSize: '0.85rem' }}>
-                        {formatTimestamp(user.createdAt)}
-                      </td>
-                      <td style={{ padding: '0.7rem 0.5rem', textAlign: 'right' }}>
-                        <button
-                          type="button"
-                          className="cu-btn cu-btn--sm"
-                          onClick={() => void openUserDetails(user.id)}
-                        >
-                          View details
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
 
-          {data && data.totalElements > 0 ? (
-            <div
-              style={{
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-                marginTop: '1rem',
-                gap: '0.75rem',
-              }}
-            >
-              <span className="cu-muted" style={{ fontSize: '0.875rem' }}>
-                Page {data.page + 1} of {totalPages}
-              </span>
-              <div style={{ display: 'flex', gap: '0.5rem' }}>
-                <button
-                  type="button"
-                  className="cu-btn cu-btn--sm"
-                  disabled={!data.hasPrevious || loading}
-                  onClick={() => setPage((prev) => Math.max(prev - 1, 0))}
-                >
-                  Previous
-                </button>
-                <button
-                  type="button"
-                  className="cu-btn cu-btn--sm"
-                  disabled={!data.hasNext || loading}
-                  onClick={() => setPage((prev) => prev + 1)}
-                >
-                  Next
-                </button>
-              </div>
+        {data && data.totalElements > 0 ? (
+          <div className="cu-pagination">
+            <span className="cu-muted cu-tabular" style={{ fontSize: '0.84rem' }}>
+              Page {data.page + 1} of {totalPages}
+            </span>
+            <div className="cu-filter-actions">
+              <button
+                type="button"
+                className="cu-btn cu-btn--sm"
+                disabled={!data.hasPrevious || loading}
+                onClick={() => setPage((prev) => Math.max(prev - 1, 0))}
+              >
+                Previous
+              </button>
+              <button
+                type="button"
+                className="cu-btn cu-btn--sm"
+                disabled={!data.hasNext || loading}
+                onClick={() => setPage((prev) => prev + 1)}
+              >
+                Next
+              </button>
             </div>
-          ) : null}
-        </section>
+          </div>
+        ) : null}
+      </section>
 
-        {selectedUserId ? (
-          <section className="cu-card" aria-labelledby="user-detail-heading">
+      {selectedUserId ? (
+        <div
+          className="cu-modal-backdrop"
+          data-testid="user-details-backdrop"
+          onClick={(event) => {
+            if (event.target === event.currentTarget) {
+              closeDetails();
+            }
+          }}
+        >
+          <section
+            className="cu-card cu-modal-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="user-detail-heading"
+          >
             <div className="cu-panel-header">
               <div>
                 <h2 id="user-detail-heading" className="cu-panel-title">
@@ -440,7 +478,13 @@ export function AdminUsersPage() {
                 </h2>
                 <p className="cu-panel-subtitle">Account metadata and access controls.</p>
               </div>
-              <button type="button" className="cu-btn cu-btn--ghost cu-btn--sm" onClick={closeDetails}>
+              <button
+                ref={closeButtonRef}
+                type="button"
+                className="cu-btn cu-btn--ghost cu-btn--sm"
+                onClick={closeDetails}
+                disabled={mutating}
+              >
                 Close
               </button>
             </div>
@@ -453,55 +497,56 @@ export function AdminUsersPage() {
               <p className="cu-muted">Loading user details...</p>
             ) : selectedUser ? (
               <div className="cu-stack">
-                <dl
-                  style={{
-                    display: 'grid',
-                    gridTemplateColumns: 'auto 1fr',
-                    gap: '0.5rem 1rem',
-                    margin: 0,
-                    fontSize: '0.9rem',
-                  }}
-                >
-                  <dt className="cu-muted">User ID</dt>
-                  <dd style={{ margin: 0, wordBreak: 'break-all' }}>
-                    <code>{selectedUser.id}</code>
+                <dl className="cu-detail-list">
+                  <dt>User ID</dt>
+                  <dd>
+                    <ShortId value={selectedUser.id} label="User ID" />
                   </dd>
 
-                  <dt className="cu-muted">Email</dt>
-                  <dd style={{ margin: 0, fontWeight: 500 }}>{selectedUser.email}</dd>
+                  <dt>Email</dt>
+                  <dd style={{ fontWeight: 500 }}>{selectedUser.email}</dd>
 
-                  <dt className="cu-muted">Role</dt>
-                  <dd style={{ margin: 0 }}>
-                    <span className={roleBadgeClass(selectedUser.role)}>{selectedUser.role}</span>
+                  <dt>Role</dt>
+                  <dd>
+                    <span className={roleBadgeClass(selectedUser.role)}>
+                      {formatRoleLabel(selectedUser.role)}
+                    </span>
                   </dd>
 
-                  <dt className="cu-muted">Status</dt>
-                  <dd style={{ margin: 0 }}>
+                  <dt>Status</dt>
+                  <dd>
                     <span
                       className={
                         selectedUser.enabled
                           ? 'cu-badge cu-badge--success'
-                          : 'cu-badge cu-badge--danger'
+                          : 'cu-badge cu-badge--muted'
                       }
                     >
                       {selectedUser.enabled ? 'Enabled' : 'Disabled'}
                     </span>
                   </dd>
 
-                  <dt className="cu-muted">Email Verified</dt>
-                  <dd style={{ margin: 0 }}>{selectedUser.emailVerified ? 'Yes' : 'No'}</dd>
+                  <dt>Email Verified</dt>
+                  <dd>{selectedUser.emailVerified ? 'Yes' : 'No'}</dd>
 
-                  <dt className="cu-muted">Created</dt>
-                  <dd style={{ margin: 0 }}>{formatTimestamp(selectedUser.createdAt)}</dd>
+                  <dt>Created</dt>
+                  <dd className="cu-tabular">{formatDisplayDate(selectedUser.createdAt)}</dd>
 
-                  <dt className="cu-muted">Updated</dt>
-                  <dd style={{ margin: 0 }}>{formatTimestamp(selectedUser.updatedAt)}</dd>
+                  <dt>Updated</dt>
+                  <dd className="cu-tabular">{formatDisplayDate(selectedUser.updatedAt)}</dd>
                 </dl>
 
-                <hr style={{ border: 0, borderTop: '1px solid var(--border)', margin: '0.25rem 0' }} />
+                <hr className="cu-divider" />
 
-                <div className="cu-stack">
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem' }}>
+                <div className="cu-stack" style={{ gap: 'var(--cu-space-4)' }}>
+                  <div
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      gap: '0.75rem',
+                    }}
+                  >
                     <div>
                       <strong>Account Status</strong>
                       <p className="cu-muted" style={{ margin: 0, fontSize: '0.825rem' }}>
@@ -511,7 +556,9 @@ export function AdminUsersPage() {
                     <button
                       type="button"
                       className={
-                        selectedUser.enabled ? 'cu-btn cu-btn--danger cu-btn--sm' : 'cu-btn cu-btn--primary cu-btn--sm'
+                        selectedUser.enabled
+                          ? 'cu-btn cu-btn--danger cu-btn--sm'
+                          : 'cu-btn cu-btn--primary cu-btn--sm'
                       }
                       disabled={mutating}
                       onClick={() => {
@@ -540,7 +587,7 @@ export function AdminUsersPage() {
                       >
                         {ROLE_OPTIONS.map((option) => (
                           <option key={option.value} value={option.value}>
-                            {option.label}
+                            {formatRoleLabel(option.value)}
                           </option>
                         ))}
                       </select>
@@ -567,18 +614,18 @@ export function AdminUsersPage() {
                     role="alertdialog"
                     aria-labelledby="confirm-action-heading"
                     className="cu-card"
-                    style={{
-                      border: '1px solid var(--border)',
-                      padding: '0.85rem',
-                    }}
+                    style={{ padding: '0.85rem' }}
                   >
                     <strong id="confirm-action-heading">Confirm change</strong>
-                    <p className="cu-muted" style={{ margin: '0.4rem 0 0.75rem', fontSize: '0.875rem' }}>
+                    <p
+                      className="cu-muted"
+                      style={{ margin: '0.4rem 0 0.75rem', fontSize: '0.875rem' }}
+                    >
                       {pendingAction.kind === 'status'
                         ? pendingAction.targetEnabled
                           ? `Enable account ${selectedUser.email}? The user will be allowed to sign in again.`
                           : `Disable account ${selectedUser.email}? The user will be blocked from signing in.`
-                        : `Change role for ${selectedUser.email} from ${selectedUser.role} to ${pendingAction.targetRole}?`}
+                        : `Change role for ${selectedUser.email} from ${formatRoleLabel(selectedUser.role)} to ${formatRoleLabel(pendingAction.targetRole)}?`}
                     </p>
                     <div style={{ display: 'flex', gap: '0.5rem' }}>
                       <button
@@ -607,8 +654,8 @@ export function AdminUsersPage() {
               </div>
             ) : null}
           </section>
-        ) : null}
-      </div>
+        </div>
+      ) : null}
     </div>
   );
 }

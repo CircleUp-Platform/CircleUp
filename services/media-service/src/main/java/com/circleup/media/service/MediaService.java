@@ -14,6 +14,7 @@ import com.circleup.media.entity.Album;
 import com.circleup.media.entity.AlbumVisibility;
 import com.circleup.media.entity.Media;
 import com.circleup.media.entity.MediaType;
+import com.circleup.media.entity.ThumbnailStatus;
 import com.circleup.media.entity.UploadStatus;
 import com.circleup.media.repository.AlbumRepository;
 import com.circleup.media.repository.MediaDownloadView;
@@ -31,6 +32,8 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.ArrayList;
@@ -55,6 +58,8 @@ public class MediaService {
 	private final MinioProperties minioProperties;
 	private final TransactionTemplate transactionTemplate;
 	private final PlatformRuleClient platformRuleClient;
+	private final ThumbnailService thumbnailService;
+	private final GroupStorageQuotaService groupStorageQuotaService;
 
 	@Autowired
 	public MediaService(
@@ -65,7 +70,9 @@ public class MediaService {
 			MediaUploadValidator uploadValidator,
 			MinioProperties minioProperties,
 			PlatformTransactionManager transactionManager,
-			org.springframework.beans.factory.ObjectProvider<PlatformRuleClient> platformRuleClientProvider
+			org.springframework.beans.factory.ObjectProvider<PlatformRuleClient> platformRuleClientProvider,
+			org.springframework.beans.factory.ObjectProvider<ThumbnailService> thumbnailServiceProvider,
+			org.springframework.beans.factory.ObjectProvider<GroupStorageQuotaService> quotaServiceProvider
 	) {
 		this(
 				mediaRepository,
@@ -75,7 +82,9 @@ public class MediaService {
 				uploadValidator,
 				minioProperties,
 				new TransactionTemplate(Objects.requireNonNull(transactionManager, "transactionManager must not be null")),
-				platformRuleClientProvider != null ? platformRuleClientProvider.getIfAvailable() : null
+				platformRuleClientProvider != null ? platformRuleClientProvider.getIfAvailable() : null,
+				thumbnailServiceProvider != null ? thumbnailServiceProvider.getIfAvailable() : null,
+				quotaServiceProvider != null ? quotaServiceProvider.getIfAvailable() : null
 		);
 	}
 
@@ -95,6 +104,8 @@ public class MediaService {
 				uploadValidator,
 				minioProperties,
 				(TransactionTemplate) null,
+				null,
+				null,
 				null
 		);
 	}
@@ -116,7 +127,34 @@ public class MediaService {
 				uploadValidator,
 				minioProperties,
 				(TransactionTemplate) null,
-				platformRuleClient
+				platformRuleClient,
+				null,
+				null
+		);
+	}
+
+	public MediaService(
+			MediaRepository mediaRepository,
+			AlbumRepository albumRepository,
+			GroupMembershipClient groupMembershipClient,
+			MediaStorageClient mediaStorageClient,
+			MediaUploadValidator uploadValidator,
+			MinioProperties minioProperties,
+			PlatformRuleClient platformRuleClient,
+			ThumbnailService thumbnailService,
+			GroupStorageQuotaService groupStorageQuotaService
+	) {
+		this(
+				mediaRepository,
+				albumRepository,
+				groupMembershipClient,
+				mediaStorageClient,
+				uploadValidator,
+				minioProperties,
+				(TransactionTemplate) null,
+				platformRuleClient,
+				thumbnailService,
+				groupStorageQuotaService
 		);
 	}
 
@@ -128,7 +166,9 @@ public class MediaService {
 			MediaUploadValidator uploadValidator,
 			MinioProperties minioProperties,
 			TransactionTemplate transactionTemplate,
-			PlatformRuleClient platformRuleClient
+			PlatformRuleClient platformRuleClient,
+			ThumbnailService thumbnailService,
+			GroupStorageQuotaService groupStorageQuotaService
 	) {
 		this.mediaRepository = mediaRepository;
 		this.albumRepository = albumRepository;
@@ -138,6 +178,8 @@ public class MediaService {
 		this.minioProperties = minioProperties;
 		this.transactionTemplate = transactionTemplate;
 		this.platformRuleClient = platformRuleClient;
+		this.thumbnailService = thumbnailService;
+		this.groupStorageQuotaService = groupStorageQuotaService;
 	}
 
 	/**
@@ -174,6 +216,12 @@ public class MediaService {
 					);
 				}
 			}
+		}
+
+		// Per-group storage quota check with pessimistic row lock for concurrent-upload safety.
+		if (groupStorageQuotaService != null) {
+			groupStorageQuotaService.checkAndReserveQuota(request.groupId(), request.fileSizeBytes());
+		} else if (platformRuleClient != null && platformRuleClient.isEnabled()) {
 			var quotaOpt = platformRuleClient.getOptionalLongRule("media.group.storage_quota_bytes", null, null);
 			if (quotaOpt.isPresent()) {
 				long usedBytes = mediaRepository.sumActiveBytesByGroupId(request.groupId());
@@ -200,6 +248,11 @@ public class MediaService {
 		media.setStorageBucket(minioProperties.getBucket());
 		media.setStorageKey(storageKey);
 		media.setUploadStatus(UploadStatus.PENDING);
+		media.setThumbnailStatus(
+				request.mediaType() == MediaType.IMAGE
+						? ThumbnailStatus.PENDING
+						: ThumbnailStatus.NOT_APPLICABLE
+		);
 		media.setCaption(request.caption());
 
 		Media saved = mediaRepository.saveAndFlush(media);
@@ -260,7 +313,17 @@ public class MediaService {
 		verifyUploadedObjectMetadata(media, objectMetadata);
 
 		media.setUploadStatus(UploadStatus.READY);
+		if (media.getMediaType() == MediaType.IMAGE && (thumbnailService == null || !thumbnailService.isEnabled())) {
+			media.setThumbnailStatus(ThumbnailStatus.NOT_APPLICABLE);
+		}
 		Media saved = mediaRepository.saveAndFlush(media);
+
+		if (saved.getMediaType() == MediaType.IMAGE && thumbnailService != null && thumbnailService.isEnabled()) {
+			UUID savedId = saved.getId();
+			UUID savedGroupId = saved.getGroupId();
+			String savedStorageKey = saved.getStorageKey();
+			scheduleAfterCommit(() -> thumbnailService.generateThumbnailAsync(savedId, savedGroupId, savedStorageKey));
+		}
 		return toMediaItemResponse(saved);
 	}
 
@@ -387,6 +450,64 @@ public class MediaService {
 	}
 
 	/**
+	 * Generates a temporary presigned download URL for a READY image thumbnail.
+	 */
+	public DownloadUrlResponse generateThumbnailUrl(UUID mediaId, UUID authenticatedUserId, boolean isAdmin) {
+		Objects.requireNonNull(mediaId, "mediaId must not be null");
+		Objects.requireNonNull(authenticatedUserId, "authenticatedUserId must not be null");
+
+		MediaDownloadView view = mediaRepository.findMediaDownloadViewById(mediaId)
+				.orElseThrow(() -> new ResourceNotFoundException("Media item not found."));
+
+		if (!groupMembershipClient.isGroupMember(view.groupId(), authenticatedUserId)) {
+			throw new GroupAccessDeniedException("User is not a member of the requested group.");
+		}
+
+		if (view.albumVisibility() == AlbumVisibility.PRIVATE
+				&& !isAdmin
+				&& !authenticatedUserId.equals(view.uploadedBy())
+				&& !authenticatedUserId.equals(view.albumCreatedBy())) {
+			throw new GroupAccessDeniedException("You do not have permission to download this private media item.");
+		}
+
+		if (view.uploadStatus() != UploadStatus.READY) {
+			throw new ResourceConflictException(
+					"Media item is not ready for download (status: " + view.uploadStatus() + ")."
+			);
+		}
+
+		if (view.thumbnailStatus() != ThumbnailStatus.READY
+				|| view.thumbnailKey() == null
+				|| view.thumbnailKey().isBlank()) {
+			throw new ResourceNotFoundException("Thumbnail is not available for this media item.");
+		}
+
+		PresignedDownloadUrl presigned = mediaStorageClient.generatePresignedGetUrl(
+				view.thumbnailKey(),
+				minioProperties.getDownloadUrlExpiry()
+		);
+		return new DownloadUrlResponse(view.id(), presigned.url(), presigned.expiresAt());
+	}
+
+	/**
+	 * Returns current active storage usage and effective quota for a group.
+	 */
+	@Transactional(readOnly = true)
+	public GroupStorageQuotaService.GroupStorageUsage getGroupStorageUsage(UUID groupId, UUID authenticatedUserId) {
+		Objects.requireNonNull(groupId, "groupId must not be null");
+		Objects.requireNonNull(authenticatedUserId, "authenticatedUserId must not be null");
+
+		if (!groupMembershipClient.isGroupMember(groupId, authenticatedUserId)) {
+			throw new GroupAccessDeniedException("User is not a member of the requested group.");
+		}
+		if (groupStorageQuotaService != null) {
+			return groupStorageQuotaService.getUsage(groupId);
+		}
+		long usedBytes = mediaRepository.sumActiveBytesByGroupId(groupId);
+		return new GroupStorageQuotaService.GroupStorageUsage(groupId, usedBytes, null, null);
+	}
+
+	/**
 	 * Cancels a PENDING upload by fencing its status to FAILED in a short transaction,
 	 * deleting any uploaded MinIO object outside the transaction, and removing the FAILED row.
 	 * If MinIO deletion fails, the FAILED record is preserved for scheduled cleanup retry.
@@ -395,7 +516,7 @@ public class MediaService {
 		Objects.requireNonNull(mediaId, "mediaId must not be null");
 		Objects.requireNonNull(authenticatedUserId, "authenticatedUserId must not be null");
 
-		String storageKey = executeInTransaction(() -> {
+		String[] keys = executeInTransaction(() -> {
 			Media media = mediaRepository.findByIdForUpdate(mediaId)
 					.orElseThrow(() -> new ResourceNotFoundException("Media item not found."));
 
@@ -415,10 +536,13 @@ public class MediaService {
 
 			media.setUploadStatus(UploadStatus.FAILED);
 			mediaRepository.saveAndFlush(media);
-			return media.getStorageKey();
+			return new String[]{media.getStorageKey(), media.getThumbnailKey()};
 		});
 
-		mediaStorageClient.deleteObject(storageKey);
+		mediaStorageClient.deleteObject(keys[0]);
+		if (keys[1] != null && !keys[1].isBlank()) {
+			mediaStorageClient.deleteObject(keys[1]);
+		}
 
 		int deletedRows = mediaRepository.deleteFailedByMediaId(mediaId);
 		if (deletedRows == 0) {
@@ -434,7 +558,7 @@ public class MediaService {
 		Objects.requireNonNull(mediaId, "mediaId must not be null");
 		Objects.requireNonNull(authenticatedUserId, "authenticatedUserId must not be null");
 
-		String storageKey = executeInTransaction(() -> {
+		String[] keys = executeInTransaction(() -> {
 			Media media = mediaRepository.findByIdForUpdate(mediaId)
 					.orElseThrow(() -> new ResourceNotFoundException("Media item not found."));
 
@@ -453,11 +577,14 @@ public class MediaService {
 				media.setUploadStatus(UploadStatus.FAILED);
 				mediaRepository.saveAndFlush(media);
 			}
-			return media.getStorageKey();
+			return new String[]{media.getStorageKey(), media.getThumbnailKey()};
 		});
 
-		// Delete object in MinIO outside any DB transaction so FAILED metadata stays intact for retry if storage fails.
-		mediaStorageClient.deleteObject(storageKey);
+		// Delete objects in MinIO outside any DB transaction so FAILED metadata stays intact for retry if storage fails.
+		mediaStorageClient.deleteObject(keys[0]);
+		if (keys[1] != null && !keys[1].isBlank()) {
+			mediaStorageClient.deleteObject(keys[1]);
+		}
 
 		int deletedRows = mediaRepository.deleteFailedByMediaId(mediaId);
 		if (deletedRows == 0) {
@@ -532,6 +659,19 @@ public class MediaService {
 		return "groups/" + groupId + "/media/" + UUID.randomUUID() + "-" + sanitizedFilename;
 	}
 
+	private void scheduleAfterCommit(Runnable action) {
+		if (TransactionSynchronizationManager.isSynchronizationActive()) {
+			TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+				@Override
+				public void afterCommit() {
+					action.run();
+				}
+			});
+		} else {
+			action.run();
+		}
+	}
+
 	private MediaItemResponse toMediaItemResponse(Media media) {
 		UUID albumId = media.getAlbum() != null ? media.getAlbum().getId() : null;
 		return new MediaItemResponse(
@@ -545,7 +685,8 @@ public class MediaService {
 				media.getFileSizeBytes(),
 				media.getUploadStatus(),
 				media.getCaption(),
-				media.getCreatedAt()
+				media.getCreatedAt(),
+				media.getThumbnailStatus()
 		);
 	}
 

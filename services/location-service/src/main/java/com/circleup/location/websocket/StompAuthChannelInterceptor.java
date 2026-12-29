@@ -6,6 +6,7 @@ import com.circleup.location.security.AccessTokenVersionStore;
 import com.circleup.location.security.JwtValidationService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpHeaders;
 import org.springframework.messaging.Message;
 import org.springframework.messaging.MessageChannel;
@@ -22,6 +23,7 @@ import org.springframework.security.oauth2.jwt.JwtException;
 import org.springframework.stereotype.Component;
 
 import java.security.Principal;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -48,11 +50,22 @@ public class StompAuthChannelInterceptor implements ChannelInterceptor {
 	private final JwtValidationService jwtValidationService;
 	private final AccessTokenVersionStore tokenVersionStore;
 	private final GroupMembershipClient groupMembershipClient;
+	private final StompSessionRegistry sessionRegistry;
 
 	public StompAuthChannelInterceptor(
 			JwtValidationService jwtValidationService,
 			AccessTokenVersionStore tokenVersionStore,
 			GroupMembershipClient groupMembershipClient
+	) {
+		this(jwtValidationService, tokenVersionStore, groupMembershipClient, new StompSessionRegistry());
+	}
+
+	@Autowired
+	public StompAuthChannelInterceptor(
+			JwtValidationService jwtValidationService,
+			AccessTokenVersionStore tokenVersionStore,
+			GroupMembershipClient groupMembershipClient,
+			StompSessionRegistry sessionRegistry
 	) {
 		this.jwtValidationService = Objects.requireNonNull(
 				jwtValidationService, "jwtValidationService must not be null"
@@ -62,6 +75,9 @@ public class StompAuthChannelInterceptor implements ChannelInterceptor {
 		);
 		this.groupMembershipClient = Objects.requireNonNull(
 				groupMembershipClient, "groupMembershipClient must not be null"
+		);
+		this.sessionRegistry = Objects.requireNonNull(
+				sessionRegistry, "sessionRegistry must not be null"
 		);
 	}
 
@@ -77,6 +93,8 @@ public class StompAuthChannelInterceptor implements ChannelInterceptor {
 			authenticateConnect(accessor);
 		} else if (StompCommand.SUBSCRIBE.equals(command)) {
 			authorizeSubscribe(accessor);
+		} else if (StompCommand.UNSUBSCRIBE.equals(command)) {
+			sessionRegistry.unregisterSubscription(accessor.getSessionId(), accessor.getSubscriptionId());
 		} else if (StompCommand.SEND.equals(command)) {
 			authorizeSend(accessor);
 		} else if (StompCommand.DISCONNECT.equals(command)) {
@@ -133,6 +151,7 @@ public class StompAuthChannelInterceptor implements ChannelInterceptor {
 		if (sessionAttributes != null) {
 			sessionAttributes.put(SESSION_AUTH_HEADER_KEY, BEARER_PREFIX + token);
 		}
+		sessionRegistry.registerConnect(accessor.getSessionId(), userId, token, Instant.now());
 	}
 
 	private void authorizeSubscribe(StompHeaderAccessor accessor) {
@@ -154,6 +173,12 @@ public class StompAuthChannelInterceptor implements ChannelInterceptor {
 		if (!isMember) {
 			throw new MessagingException("You are not authorized to subscribe to this group's location stream.");
 		}
+		sessionRegistry.registerSubscribe(
+				accessor.getSessionId(),
+				accessor.getSubscriptionId(),
+				groupId,
+				Instant.now()
+		);
 	}
 
 	private void authorizeSend(StompHeaderAccessor accessor) {
@@ -171,6 +196,7 @@ public class StompAuthChannelInterceptor implements ChannelInterceptor {
 	}
 
 	private void clearSessionAuth(StompHeaderAccessor accessor) {
+		sessionRegistry.unregisterSession(accessor.getSessionId());
 		Map<String, Object> sessionAttributes = accessor.getSessionAttributes();
 		if (sessionAttributes != null) {
 			sessionAttributes.remove(SESSION_AUTH_HEADER_KEY);

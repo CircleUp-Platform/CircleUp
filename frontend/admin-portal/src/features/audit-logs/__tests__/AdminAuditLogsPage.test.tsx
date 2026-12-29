@@ -66,7 +66,7 @@ describe('AdminAuditLogsPage', () => {
     vi.clearAllMocks();
   });
 
-  it('loads audit logs, opens event details, and supports pagination', async () => {
+  it('loads audit logs, opens event details modal, and supports pagination', async () => {
     vi.mocked(adminAuditLogsApi.listAuditLogs)
       .mockResolvedValueOnce(PAGE_ZERO)
       .mockResolvedValueOnce(PAGE_ONE);
@@ -75,10 +75,40 @@ describe('AdminAuditLogsPage', () => {
 
     expect(await screen.findByText('ADMIN_USER_DISABLED')).toBeInTheDocument();
     expect(screen.getByText('Page 1 of 2')).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: 'Actor ID' })).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'View details' }));
-    expect(await screen.findByText('corr-123')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Actions for event/i }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'View details' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Event Details' });
+    expect(dialog).toHaveAttribute('aria-modal', 'true');
+    expect(screen.getByTestId('audit-details-backdrop')).toBeInTheDocument();
+    expect(screen.getByRole('table')).toBeInTheDocument();
+    expect(screen.getByText('corr-123')).toBeInTheDocument();
     expect(screen.getByText('targetUserId=target-1')).toBeInTheDocument();
+    expect(dialog).toHaveTextContent('Actor ID');
+    expect(dialog).not.toHaveTextContent('Actor UUID');
+
+    // Clicking inside the dialog does not dismiss it
+    fireEvent.click(dialog);
+    expect(screen.getByRole('dialog', { name: 'Event Details' })).toBeInTheDocument();
+
+    // Closing via Close button dismisses modal
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    expect(screen.queryByRole('dialog', { name: 'Event Details' })).not.toBeInTheDocument();
+
+    // Closing via backdrop click dismisses modal
+    fireEvent.click(screen.getByRole('button', { name: /Actions for event/i }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'View details' }));
+    expect(await screen.findByRole('dialog', { name: 'Event Details' })).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('audit-details-backdrop'));
+    expect(screen.queryByRole('dialog', { name: 'Event Details' })).not.toBeInTheDocument();
+
+    // Closing via Escape key dismisses modal
+    fireEvent.click(screen.getByRole('button', { name: /Actions for event/i }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'View details' }));
+    expect(await screen.findByRole('dialog', { name: 'Event Details' })).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByRole('dialog', { name: 'Event Details' })).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Next' }));
     expect(await screen.findByText('LOGIN_FAILURE')).toBeInTheDocument();
@@ -87,7 +117,7 @@ describe('AdminAuditLogsPage', () => {
     );
   });
 
-  it('applies event type, outcome, actor UUID, and date range filters', async () => {
+  it('applies event type, outcome, actor ID, and date range filters', async () => {
     vi.mocked(adminAuditLogsApi.listAuditLogs).mockResolvedValue({
       ...PAGE_ZERO,
       totalElements: 1,
@@ -122,7 +152,9 @@ describe('AdminAuditLogsPage', () => {
     fireEvent.change(screen.getByLabelText('To date'), {
       target: { value: '2026-12-31' },
     });
-    fireEvent.change(screen.getByLabelText('Actor UUID'), {
+    const actorInput = screen.getByLabelText('Actor ID');
+    expect(actorInput).toHaveAttribute('placeholder', 'Enter Actor ID');
+    fireEvent.change(actorInput, {
       target: { value: ENTRY_ONE.userId },
     });
     fireEvent.click(screen.getByRole('button', { name: 'Apply' }));

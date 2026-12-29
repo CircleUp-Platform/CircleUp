@@ -8,5 +8,6 @@ public enum NotificationReferenceType {
 	CALL,
 	REPORT,
 	EVENT,
-	AUTH
+	AUTH,
+	LOCATION
 }

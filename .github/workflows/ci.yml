@@ -257,7 +257,8 @@ jobs:
             services/group-service/src/main/proto/circleup/group/v1/group_service.proto \
             services/expense-service/src/main/proto/circleup/group/v1/group_service.proto \
             services/media-service/src/main/proto/circleup/group/v1/group_service.proto \
-            services/call-service/src/main/proto/circleup/group/v1/group_service.proto; do
+            services/call-service/src/main/proto/circleup/group/v1/group_service.proto \
+            services/location-service/src/main/proto/circleup/group/v1/group_service.proto; do
             COPY_HASH=$(sha256sum "$copy" | awk '{print $1}')
             if [ "$GROUP_HASH" != "$COPY_HASH" ]; then
               echo "ERROR: Protobuf contract drift detected in $copy"

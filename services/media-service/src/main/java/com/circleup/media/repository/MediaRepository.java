@@ -52,7 +52,7 @@ public interface MediaRepository extends JpaRepository<Media, UUID>, JpaSpecific
 					SELECT new com.circleup.media.dto.MediaItemResponse(
 						m.id, a.id, m.groupId, m.uploadedBy, m.mediaType,
 						m.originalFilename, m.contentType, m.fileSizeBytes,
-						m.uploadStatus, m.caption, m.createdAt
+						m.uploadStatus, m.caption, m.createdAt, m.thumbnailStatus
 					)
 					FROM Media m
 					LEFT JOIN m.album a
@@ -72,7 +72,7 @@ public interface MediaRepository extends JpaRepository<Media, UUID>, JpaSpecific
 					SELECT new com.circleup.media.dto.MediaItemResponse(
 						m.id, a.id, m.groupId, m.uploadedBy, m.mediaType,
 						m.originalFilename, m.contentType, m.fileSizeBytes,
-						m.uploadStatus, m.caption, m.createdAt
+						m.uploadStatus, m.caption, m.createdAt, m.thumbnailStatus
 					)
 					FROM Media m
 					LEFT JOIN m.album a
@@ -109,7 +109,7 @@ public interface MediaRepository extends JpaRepository<Media, UUID>, JpaSpecific
 				new com.circleup.media.dto.MediaItemResponse(
 					m.id, a.id, m.groupId, m.uploadedBy, m.mediaType,
 					m.originalFilename, m.contentType, m.fileSizeBytes,
-					m.uploadStatus, m.caption, m.createdAt
+					m.uploadStatus, m.caption, m.createdAt, m.thumbnailStatus
 				),
 				a.visibility,
 				a.createdBy
@@ -136,7 +136,8 @@ public interface MediaRepository extends JpaRepository<Media, UUID>, JpaSpecific
 
 	@Query("""
 			SELECT new com.circleup.media.repository.MediaDownloadView(
-				m.id, m.groupId, m.uploadedBy, a.visibility, a.createdBy, m.uploadStatus, m.storageKey
+				m.id, m.groupId, m.uploadedBy, a.visibility, a.createdBy,
+				m.uploadStatus, m.storageKey, m.thumbnailKey, m.thumbnailStatus
 			)
 			FROM Media m
 			LEFT JOIN m.album a
@@ -179,7 +180,7 @@ public interface MediaRepository extends JpaRepository<Media, UUID>, JpaSpecific
 	int fencePendingToFailed(@Param("ids") List<UUID> ids, @Param("now") Instant now);
 
 	@Query("""
-			SELECT new com.circleup.media.repository.MediaCleanupCandidate(m.id, m.storageKey)
+			SELECT new com.circleup.media.repository.MediaCleanupCandidate(m.id, m.storageKey, m.thumbnailKey)
 			FROM Media m
 			WHERE m.uploadStatus = com.circleup.media.entity.UploadStatus.FAILED
 			  AND m.updatedAt < :cutoff
@@ -192,7 +193,7 @@ public interface MediaRepository extends JpaRepository<Media, UUID>, JpaSpecific
 					SELECT new com.circleup.media.dto.MediaItemResponse(
 						m.id, a.id, m.groupId, m.uploadedBy, m.mediaType,
 						m.originalFilename, m.contentType, m.fileSizeBytes,
-						m.uploadStatus, m.caption, m.createdAt
+						m.uploadStatus, m.caption, m.createdAt, m.thumbnailStatus
 					)
 					FROM Media m
 					JOIN m.album a

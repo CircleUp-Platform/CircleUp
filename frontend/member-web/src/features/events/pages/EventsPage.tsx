@@ -248,6 +248,11 @@ export function EventsPage({
     groupsState.memberUserId === effectiveCurrentUserId &&
     groupsState.unavailable;
 
+  const isLoadingGroups =
+    Boolean(effectiveCurrentUserId) &&
+    !resolvedContextGroupId &&
+    groupsState.memberUserId !== effectiveCurrentUserId;
+
   const events =
     activeGroupId && eventsState.groupId === activeGroupId
       ? eventsState.items
@@ -570,6 +575,10 @@ export function EventsPage({
         mode={formMode}
         initialGroupId={activeGroupId}
         initialEvent={editingEvent}
+        availableGroups={availableGroups}
+        isLoadingGroups={isLoadingGroups}
+        groupsUnavailable={groupDirectoryUnavailable}
+        selectedGroupName={resolvedGroupDetails?.name}
         isLoadingInitial={isLoadingEdit}
         loadError={editLoadError}
         submitError={formSubmitError}

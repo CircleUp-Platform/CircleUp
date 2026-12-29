@@ -181,6 +181,25 @@ EOF
     -extfile "$OUT_DIR/event-client.ext"
 fi
 
+# 11. Location Service client certificate (SAN: DNS:circleup-location)
+if [ ! -f "$OUT_DIR/location-client.crt" ]; then
+  cat > "$OUT_DIR/location-client.ext" <<EOF
+basicConstraints=CA:FALSE
+keyUsage=critical,digitalSignature,keyEncipherment
+extendedKeyUsage=clientAuth
+subjectAltName=DNS:circleup-location
+EOF
+
+  openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$OUT_DIR/location-client.key"
+  openssl req -new -key "$OUT_DIR/location-client.key" \
+    -subj "/CN=circleup-location/O=CircleUp" \
+    -out "$OUT_DIR/location-client.csr"
+  openssl x509 -req -in "$OUT_DIR/location-client.csr" \
+    -CA "$OUT_DIR/ca.crt" -CAkey "$OUT_DIR/ca.key" -CAcreateserial \
+    -out "$OUT_DIR/location-client.crt" -days "$DAYS" -sha256 \
+    -extfile "$OUT_DIR/location-client.ext"
+fi
+
 # Clean up temporary CSR/extension/serial files
 rm -f "$OUT_DIR"/*.csr "$OUT_DIR"/*.ext "$OUT_DIR"/*.srl
 

@@ -1,6 +1,8 @@
 package com.circleup.location.client;
 
 import com.circleup.grpc.group.v1.GroupServiceGrpc;
+import com.circleup.grpc.group.v1.ListGroupMemberIdsRequest;
+import com.circleup.grpc.group.v1.ListGroupMemberIdsResponse;
 import com.circleup.grpc.group.v1.MembershipRequest;
 import com.circleup.grpc.group.v1.MembershipResponse;
 import io.grpc.ManagedChannel;
@@ -22,7 +24,9 @@ import org.springframework.stereotype.Component;
 import javax.net.ssl.SSLException;
 import java.io.File;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
@@ -116,6 +120,40 @@ public class GrpcGroupMembershipClient implements GroupMembershipClient {
 			throw new GroupMembershipUnavailableException(
 					"Group membership verification is currently unavailable.", ex
 			);
+		}
+	}
+
+	@Override
+	public List<UUID> listGroupMemberIds(UUID groupId) {
+		Objects.requireNonNull(groupId, "Group ID must not be null");
+
+		ListGroupMemberIdsRequest request = ListGroupMemberIdsRequest.newBuilder()
+				.setGroupId(groupId.toString())
+				.build();
+		try {
+			ListGroupMemberIdsResponse response = blockingStub
+					.withDeadlineAfter(deadline.toMillis(), TimeUnit.MILLISECONDS)
+					.listGroupMemberIds(request);
+			if (response == null || response.getMemberUserIdsList().isEmpty()) {
+				return List.of();
+			}
+			List<UUID> ids = new ArrayList<>();
+			for (String rawId : response.getMemberUserIdsList()) {
+				try {
+					ids.add(UUID.fromString(rawId.trim()));
+				} catch (IllegalArgumentException ignored) {
+					log.debug("Ignoring malformed member UUID from Group Service (group={})", groupId);
+				}
+			}
+			return ids;
+		} catch (StatusRuntimeException ex) {
+			log.warn("Group Service gRPC member-list lookup failed (status={}, group={})",
+					ex.getStatus().getCode(), groupId);
+			return List.of();
+		} catch (RuntimeException ex) {
+			log.warn("Group Service gRPC member-list lookup failed unexpectedly ({}, group={})",
+					ex.getClass().getSimpleName(), groupId);
+			return List.of();
 		}
 	}
 
