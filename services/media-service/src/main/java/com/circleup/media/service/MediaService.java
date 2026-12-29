@@ -112,10 +112,11 @@ public class MediaService {
 	}
 
 	/**
-	 * Initiates a presigned upload by validating metadata/permissions, persisting a PENDING record,
-	 * and generating a presigned PUT URL. Cleans up the PENDING record if URL generation fails.
+	 * Initiates a presigned upload by validating metadata and group membership outside any
+	 * database transaction, persisting the PENDING record inside a short transaction, and
+	 * generating the presigned PUT URL outside the transaction. Cleans up the PENDING record
+	 * inside a compensating transaction if URL generation fails.
 	 */
-	@Transactional
 	public UploadUrlResponse initiateUpload(
 			CreateUploadUrlRequest request,
 			UUID authenticatedUserId,
@@ -130,28 +131,35 @@ public class MediaService {
 				request.fileSizeBytes()
 		);
 
+		// External membership check runs outside any DB transaction so HTTP/gRPC latency
+		// does not hold a HikariCP connection.
 		if (!groupMembershipClient.isGroupMember(request.groupId(), authenticatedUserId)) {
 			throw new GroupAccessDeniedException("User is not a member of the requested group.");
 		}
 
-		Album targetAlbum = resolveAndAuthorizeAlbum(request.albumId(), request.groupId(), authenticatedUserId, isAdmin);
 		String sanitizedFilename = sanitizeFilename(request.originalFilename());
 		String storageKey = buildStorageKey(request.groupId(), sanitizedFilename);
 
-		Media media = new Media();
-		media.setAlbum(targetAlbum);
-		media.setGroupId(request.groupId());
-		media.setUploadedBy(authenticatedUserId);
-		media.setMediaType(request.mediaType());
-		media.setOriginalFilename(sanitizedFilename);
-		media.setContentType(normalizedContentType);
-		media.setFileSizeBytes(request.fileSizeBytes());
-		media.setStorageBucket(minioProperties.getBucket());
-		media.setStorageKey(storageKey);
-		media.setUploadStatus(UploadStatus.PENDING);
-		media.setCaption(request.caption());
+		Media saved = executeInTransaction(() -> {
+			Album targetAlbum = resolveAndAuthorizeAlbum(
+					request.albumId(), request.groupId(), authenticatedUserId, isAdmin
+			);
 
-		Media saved = mediaRepository.saveAndFlush(media);
+			Media media = new Media();
+			media.setAlbum(targetAlbum);
+			media.setGroupId(request.groupId());
+			media.setUploadedBy(authenticatedUserId);
+			media.setMediaType(request.mediaType());
+			media.setOriginalFilename(sanitizedFilename);
+			media.setContentType(normalizedContentType);
+			media.setFileSizeBytes(request.fileSizeBytes());
+			media.setStorageBucket(minioProperties.getBucket());
+			media.setStorageKey(storageKey);
+			media.setUploadStatus(UploadStatus.PENDING);
+			media.setCaption(request.caption());
+
+			return mediaRepository.saveAndFlush(media);
+		});
 
 		PresignedUploadUrl presigned;
 		try {
@@ -161,8 +169,11 @@ public class MediaService {
 					minioProperties.getPresignedUrlExpiry()
 			);
 		} catch (RuntimeException ex) {
-			mediaRepository.delete(saved);
-			mediaRepository.flush();
+			executeInTransaction(() -> {
+				mediaRepository.delete(saved);
+				mediaRepository.flush();
+				return null;
+			});
 			throw ex;
 		}
 
