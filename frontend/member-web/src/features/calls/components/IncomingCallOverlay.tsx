@@ -66,10 +66,22 @@ export function IncomingCallOverlay({
   const previewVideoRef = useRef<HTMLVideoElement | null>(null);
   const acceptBtnRef = useRef<HTMLButtonElement | null>(null);
   const dialogRef = useRef<HTMLDivElement | null>(null);
+  const swipeStartYRef = useRef<number | null>(null);
 
-  // Focus Accept on mount + Enter accepts, Esc declines, trap focus inside popup
+  const handleTouchStart = (e: React.TouchEvent) => {
+    swipeStartYRef.current = e.touches[0]?.clientY ?? null;
+  };
+  const handleTouchEnd = (e: React.TouchEvent, action: () => void) => {
+    const startY = swipeStartYRef.current;
+    swipeStartYRef.current = null;
+    const endY = e.changedTouches[0]?.clientY ?? null;
+    if (startY !== null && endY !== null && startY - endY >= 40) {
+      action();
+    }
+  };
+
+  // Enter accepts, Esc declines, trap focus inside popup (no auto-focus box on open)
   useEffect(() => {
-    acceptBtnRef.current?.focus();
     const onKey = (e: KeyboardEvent) => {
       if (msgOpen && e.key === 'Escape') {
         setMsgOpen(false);
@@ -321,18 +333,21 @@ export function IncomingCallOverlay({
           </div>
         )}
 
-        <div className="cu-incoming-actions">
+        <div className="cu-incoming-actions cu-incoming-actions--phone">
           <button
             type="button"
             className="cu-incoming-btn cu-incoming-btn--decline"
             disabled={isBusy}
             onClick={() => onDecline(call.callId)}
+            onTouchStart={handleTouchStart}
+            onTouchEnd={(e) => handleTouchEnd(e, () => onDecline(call.callId))}
             aria-label="Decline"
           >
-            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d="M10.68 13.31a16 16 0 0 0 3.41 2.6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7 2 2 0 0 1 1.72 2v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.42 19.42 0 0 1-3.33-2.67m-2.67-3.34a19.79 19.79 0 0 1-3.07-8.63A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91" />
-              <line x1="22" y1="2" x2="2" y2="22" />
-            </svg>
+            <span className="cu-call-circle cu-call-circle--decline">
+              <svg width="32" height="32" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <path d="M12 9c-1.6 0-3.15.25-4.6.72v3.1c0 .39-.23.74-.56.9-.98.49-1.87 1.12-2.66 1.85-.18.18-.43.28-.7.28-.28 0-.53-.11-.71-.29L.29 13.08a.996.996 0 0 1 0-1.41C3.34 8.78 7.46 7 12 7s8.66 1.78 11.71 4.67c.18.18.29.43.29.71s-.11.53-.29.71l-2.48 2.48c-.18.18-.43.29-.71.29-.27 0-.52-.11-.7-.28a11.27 11.27 0 0 0-2.67-1.85.996.996 0 0 1-.56-.9v-3.1C15.15 9.25 13.6 9 12 9z" />
+              </svg>
+            </span>
             <span>Decline</span>
           </button>
 
@@ -343,9 +358,11 @@ export function IncomingCallOverlay({
             onClick={() => setMsgOpen((v) => !v)}
             aria-label="Message"
           >
-            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
-            </svg>
+            <span className="cu-call-circle cu-call-circle--msg">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <path d="M20 2H4c-1.1 0-2 .9-2 2v18l4-4h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2z" />
+              </svg>
+            </span>
             <span>Message</span>
           </button>
 
@@ -355,11 +372,24 @@ export function IncomingCallOverlay({
             className="cu-incoming-btn cu-incoming-btn--accept"
             disabled={isBusy}
             onClick={() => onAccept(call.callId, { withoutVideo: isVideo && !camPreviewOn })}
+            onTouchStart={handleTouchStart}
+            onTouchEnd={(e) =>
+              handleTouchEnd(e, () => onAccept(call.callId, { withoutVideo: isVideo && !camPreviewOn }))
+            }
             aria-label="Accept"
           >
-            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z" />
-            </svg>
+            <span className="cu-call-circle cu-call-circle--accept">
+              <span className="cu-call-circle-ring" aria-hidden="true" />
+              {isVideo ? (
+                <svg width="32" height="32" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                  <path d="M17 10.5V7c0-.55-.45-1-1-1H4c-.55 0-1 .45-1 1v10c0 .55.45 1 1 1h12c.55 0 1-.45 1-1v-3.5l4 4v-11l-4 4z" />
+                </svg>
+              ) : (
+                <svg width="32" height="32" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                  <path d="M6.62 10.79a15.053 15.053 0 0 0 6.59 6.59l2.2-2.2c.27-.27.67-.36 1.02-.24 1.12.37 2.33.57 3.57.57.55 0 1 .45 1 1V20c0 .55-.45 1-1 1-9.39 0-17-7.61-17-17 0-.55.45-1 1-1h3.5c.55 0 1 .45 1 1 0 1.25.2 2.45.57 3.57.11.35.03.74-.25 1.02l-2.2 2.2z" />
+                </svg>
+              )}
+            </span>
             <span>{isBusy ? 'Joining...' : 'Accept'}</span>
           </button>
         </div>
