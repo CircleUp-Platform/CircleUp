@@ -2,6 +2,7 @@ import { httpClient } from '../../../shared/api/httpClient';
 import type {
   ChatUserSearchResult,
   ConversationResponse,
+  MessageInfoResponse,
   MessagePageResponse,
   MessageResponse,
   ParticipantResponse,
@@ -109,6 +110,68 @@ export const chatApi = {
     const { data } = await httpClient.delete<MessageResponse>(
       `/chat/conversations/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}`,
     );
+    return data;
+  },
+
+  async editMessage(conversationId: string, messageId: string, content: string): Promise<MessageResponse> {
+    const { data } = await httpClient.patch<MessageResponse>(
+      `/chat/conversations/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}`,
+      { content },
+    );
+    return data;
+  },
+
+  async hideMessageForMe(conversationId: string, messageId: string): Promise<void> {
+    await httpClient.post(
+      `/chat/conversations/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}/hide`,
+    );
+  },
+
+  async toggleReaction(conversationId: string, messageId: string, emoji: string): Promise<MessageResponse> {
+    const { data } = await httpClient.post<MessageResponse>(
+      `/chat/conversations/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}/reactions`,
+      { emoji },
+    );
+    return data;
+  },
+
+  async toggleStar(conversationId: string, messageId: string): Promise<MessageResponse> {
+    const { data } = await httpClient.post<MessageResponse>(
+      `/chat/conversations/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}/star`,
+    );
+    return data;
+  },
+
+  async togglePinMessage(conversationId: string, messageId: string): Promise<MessageResponse> {
+    const { data } = await httpClient.post<MessageResponse>(
+      `/chat/conversations/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}/pin`,
+    );
+    return data;
+  },
+
+  async getMessageInfo(conversationId: string, messageId: string): Promise<MessageInfoResponse> {
+    const { data } = await httpClient.get<MessageInfoResponse>(
+      `/chat/conversations/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}/info`,
+    );
+    return data;
+  },
+
+  async updatePreferences(
+    conversationId: string,
+    prefs: { muted?: boolean; pinned?: boolean },
+  ): Promise<ConversationResponse> {
+    const { data } = await httpClient.patch<ConversationResponse>(
+      `/chat/conversations/${encodeURIComponent(conversationId)}/preferences`,
+      prefs,
+    );
+    return data;
+  },
+
+  async forwardMessages(messageIds: string[], targetConversationIds: string[]): Promise<MessageResponse[]> {
+    const { data } = await httpClient.post<MessageResponse[]>('/chat/messages/forward', {
+      messageIds,
+      targetConversationIds,
+    });
     return data;
   },
 

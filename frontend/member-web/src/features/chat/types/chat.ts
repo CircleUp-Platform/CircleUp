@@ -8,6 +8,19 @@ export interface ParticipantResponse {
   lastReadAt: string | null;
 }
 
+export interface ReactionSummary {
+  emoji: string;
+  count: number;
+  reactedByMe: boolean;
+}
+
+export interface MessageInfoResponse {
+  messageId: string;
+  sentAt: string;
+  editedAt: string | null;
+  participants: Array<{ userId: string; read: boolean; readAt: string | null }>;
+}
+
 export interface MessageResponse {
   messageId: string;
   conversationId: string;
@@ -24,6 +37,10 @@ export interface MessageResponse {
   replyToMessageId?: string | null;
   attachmentCategory?: string | null;
   hasPrivateAttachment?: boolean;
+  forwarded?: boolean;
+  pinned?: boolean;
+  starredByMe?: boolean;
+  reactions?: ReactionSummary[];
 }
 
 export interface ConversationResponse {
@@ -36,6 +53,8 @@ export interface ConversationResponse {
   participants: ParticipantResponse[];
   lastMessage: MessageResponse | null;
   unreadCount?: number;
+  muted?: boolean;
+  pinned?: boolean;
 }
 
 export interface MessagePageResponse {
@@ -55,7 +74,7 @@ export interface ChatUserSearchResult {
 }
 
 export interface ChatBroadcastEvent {
-  eventType: 'MESSAGE_CREATED' | 'MESSAGE_DELETED' | 'READ_UPDATED' | 'TYPING';
+  eventType: 'MESSAGE_CREATED' | 'MESSAGE_UPDATED' | 'MESSAGE_DELETED' | 'READ_UPDATED' | 'TYPING';
   conversationId: string;
   message: MessageResponse | null;
   userId: string;

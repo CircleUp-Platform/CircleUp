@@ -4,21 +4,32 @@ import com.circleup.chat.client.FriendshipClient;
 import com.circleup.chat.client.GroupMembershipClient;
 import com.circleup.chat.client.HttpUserDirectoryClient;
 import com.circleup.chat.dto.ChatDtos.ChatBroadcastEvent;
+import com.circleup.chat.dto.ChatDtos.ConversationPreferencesRequest;
 import com.circleup.chat.dto.ChatDtos.ConversationResponse;
+import com.circleup.chat.dto.ChatDtos.ForwardRequest;
+import com.circleup.chat.dto.ChatDtos.MessageInfoResponse;
 import com.circleup.chat.dto.ChatDtos.MessagePageResponse;
 import com.circleup.chat.dto.ChatDtos.MessageResponse;
+import com.circleup.chat.dto.ChatDtos.ParticipantReadStatus;
 import com.circleup.chat.dto.ChatDtos.ParticipantResponse;
 import com.circleup.chat.dto.ChatDtos.PresenceResponse;
+import com.circleup.chat.dto.ChatDtos.ReactionSummary;
 import com.circleup.chat.dto.ChatDtos.SendMessageRequest;
 import com.circleup.chat.dto.ChatDtos.UserSearchResult;
 import com.circleup.chat.entity.Conversation;
 import com.circleup.chat.entity.ConversationParticipant;
 import com.circleup.chat.entity.ConversationType;
 import com.circleup.chat.entity.Message;
+import com.circleup.chat.entity.MessageHidden;
+import com.circleup.chat.entity.MessageReaction;
+import com.circleup.chat.entity.MessageStar;
 import com.circleup.chat.entity.MessageType;
 import com.circleup.chat.repository.ConversationParticipantRepository;
 import com.circleup.chat.repository.ConversationRepository;
+import com.circleup.chat.repository.MessageHiddenRepository;
+import com.circleup.chat.repository.MessageReactionRepository;
 import com.circleup.chat.repository.MessageRepository;
+import com.circleup.chat.repository.MessageStarRepository;
 import com.circleup.chat.storage.ChatAttachmentStorage;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
@@ -31,7 +42,9 @@ import org.springframework.web.multipart.MultipartFile;
 import java.io.IOException;
 import java.io.InputStream;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -47,6 +60,7 @@ import java.util.stream.Collectors;
 public class ChatService {
 
 	private static final int MAX_PAGE_SIZE = 100;
+	private static final Duration EDIT_WINDOW = Duration.ofMinutes(15);
 
 	private final ConversationRepository conversationRepository;
 	private final ConversationParticipantRepository participantRepository;
@@ -58,6 +72,9 @@ public class ChatService {
 	private final ChatPresenceService presenceService;
 	private final ChatAttachmentValidator attachmentValidator;
 	private final ChatAttachmentStorage attachmentStorage;
+	private final MessageReactionRepository reactionRepository;
+	private final MessageStarRepository starRepository;
+	private final MessageHiddenRepository hiddenRepository;
 	private final Clock clock;
 
 	@Autowired
@@ -71,11 +88,15 @@ public class ChatService {
 			ChatBroadcastPublisher broadcastPublisher,
 			ChatPresenceService presenceService,
 			ChatAttachmentValidator attachmentValidator,
-			ChatAttachmentStorage attachmentStorage
+			ChatAttachmentStorage attachmentStorage,
+			MessageReactionRepository reactionRepository,
+			MessageStarRepository starRepository,
+			MessageHiddenRepository hiddenRepository
 	) {
 		this(conversationRepository, participantRepository, messageRepository,
 				groupMembershipClient, friendshipClient, userDirectoryClient,
-				broadcastPublisher, presenceService, attachmentValidator, attachmentStorage, Clock.systemUTC());
+				broadcastPublisher, presenceService, attachmentValidator, attachmentStorage,
+				reactionRepository, starRepository, hiddenRepository, Clock.systemUTC());
 	}
 
 	public ChatService(
@@ -90,7 +111,7 @@ public class ChatService {
 	) {
 		this(conversationRepository, participantRepository, messageRepository,
 				groupMembershipClient, friendshipClient, userDirectoryClient,
-				broadcastPublisher, null, null, null, clock);
+				broadcastPublisher, null, null, null, null, null, null, clock);
 	}
 
 	public ChatService(
@@ -106,7 +127,7 @@ public class ChatService {
 	) {
 		this(conversationRepository, participantRepository, messageRepository,
 				groupMembershipClient, friendshipClient, userDirectoryClient,
-				broadcastPublisher, presenceService, null, null, clock);
+				broadcastPublisher, presenceService, null, null, null, null, null, clock);
 	}
 
 	public ChatService(
@@ -120,6 +141,9 @@ public class ChatService {
 			ChatPresenceService presenceService,
 			ChatAttachmentValidator attachmentValidator,
 			ChatAttachmentStorage attachmentStorage,
+			MessageReactionRepository reactionRepository,
+			MessageStarRepository starRepository,
+			MessageHiddenRepository hiddenRepository,
 			Clock clock
 	) {
 		this.conversationRepository = Objects.requireNonNull(conversationRepository);
@@ -132,6 +156,9 @@ public class ChatService {
 		this.presenceService = presenceService;
 		this.attachmentValidator = attachmentValidator;
 		this.attachmentStorage = attachmentStorage;
+		this.reactionRepository = reactionRepository;
+		this.starRepository = starRepository;
+		this.hiddenRepository = hiddenRepository;
 		this.clock = Objects.requireNonNull(clock);
 	}
 
@@ -203,7 +230,26 @@ public class ChatService {
 		Page<Message> result = messageRepository.findByConversationIdOrderByCreatedAtDesc(
 				conversationId, PageRequest.of(safePage, safeSize)
 		);
-		List<MessageResponse> items = result.getContent().stream().map(this::toMessageResponse).toList();
+		List<Message> pageContent = result.getContent();
+		List<UUID> msgIds = pageContent.stream().map(Message::getId).toList();
+		Set<UUID> hiddenIds = (hiddenRepository != null && !msgIds.isEmpty())
+				? hiddenRepository.findByMessageIdInAndUserId(msgIds, callerId).stream()
+						.map(MessageHidden::getMessageId).collect(Collectors.toSet())
+				: Set.of();
+		List<Message> visible = pageContent.stream().filter(m -> !hiddenIds.contains(m.getId())).toList();
+		List<UUID> visibleIds = visible.stream().map(Message::getId).toList();
+		Set<UUID> starredIds = (starRepository != null && !visibleIds.isEmpty())
+				? starRepository.findByMessageIdInAndUserId(visibleIds, callerId).stream()
+						.map(MessageStar::getMessageId).collect(Collectors.toSet())
+				: Set.of();
+		Map<UUID, List<MessageReaction>> reactionsByMsg = (reactionRepository != null && !visibleIds.isEmpty())
+				? reactionRepository.findByMessageIdIn(visibleIds).stream()
+						.collect(Collectors.groupingBy(MessageReaction::getMessageId))
+				: Map.of();
+		List<MessageResponse> items = visible.stream()
+				.map(m -> toMessageResponse(m, callerId, starredIds.contains(m.getId()),
+						reactionsByMsg.getOrDefault(m.getId(), List.of())))
+				.toList();
 		return new MessagePageResponse(
 				items,
 				result.getNumber(),
@@ -384,6 +430,193 @@ public class ChatService {
 		return dto;
 	}
 
+	@Transactional
+	public MessageResponse editOwnMessage(UUID callerId, UUID conversationId, UUID messageId, String newContent) {
+		requireAuthorizedConversation(callerId, conversationId);
+		Message msg = messageRepository.findById(messageId)
+				.filter(m -> conversationId.equals(m.getConversationId()))
+				.orElseThrow(() -> new NoSuchElementException("Message not found."));
+		if (!callerId.equals(msg.getSenderId())) {
+			throw new AccessDeniedException("You can only edit your own messages.");
+		}
+		if (msg.getDeletedAt() != null) {
+			throw new IllegalArgumentException("Cannot edit a deleted message.");
+		}
+		if (msg.getMessageType() != MessageType.TEXT) {
+			throw new IllegalArgumentException("Only text messages can be edited.");
+		}
+		Instant now = clock.instant();
+		if (Duration.between(msg.getCreatedAt(), now).compareTo(EDIT_WINDOW) > 0) {
+			throw new IllegalArgumentException("Messages can only be edited within 15 minutes of sending.");
+		}
+		String trimmed = newContent != null ? newContent.trim() : "";
+		if (trimmed.isEmpty() || trimmed.length() > 4000) {
+			throw new IllegalArgumentException("Edited message must be between 1 and 4000 characters.");
+		}
+		msg.edit(trimmed, now);
+		Message saved = messageRepository.save(msg);
+		MessageResponse dto = toEnrichedMessage(saved, callerId);
+		broadcastPublisher.publish(new ChatBroadcastEvent(
+				ChatBroadcastEvent.TYPE_MESSAGE_UPDATED, conversationId, dto, callerId, null, now));
+		return dto;
+	}
+
+	@Transactional
+	public void hideMessageForMe(UUID callerId, UUID conversationId, UUID messageId) {
+		requireAuthorizedConversation(callerId, conversationId);
+		if (!messageRepository.existsByIdAndConversationId(messageId, conversationId)) {
+			throw new NoSuchElementException("Message not found.");
+		}
+		if (hiddenRepository != null && !hiddenRepository.existsByMessageIdAndUserId(messageId, callerId)) {
+			hiddenRepository.save(new MessageHidden(UUID.randomUUID(), messageId, callerId, clock.instant()));
+		}
+	}
+
+	@Transactional
+	public MessageResponse toggleReaction(UUID callerId, UUID conversationId, UUID messageId, String emoji) {
+		requireAuthorizedConversation(callerId, conversationId);
+		Message msg = messageRepository.findById(messageId)
+				.filter(m -> conversationId.equals(m.getConversationId()))
+				.orElseThrow(() -> new NoSuchElementException("Message not found."));
+		if (msg.getDeletedAt() != null) {
+			throw new IllegalArgumentException("Cannot react to a deleted message.");
+		}
+		String clean = emoji != null ? emoji.trim() : "";
+		if (clean.isEmpty() || clean.length() > 16) {
+			throw new IllegalArgumentException("Emoji must be 1 to 16 characters.");
+		}
+		if (reactionRepository != null) {
+			Optional<MessageReaction> existing = reactionRepository.findByMessageIdAndUserIdAndEmoji(messageId, callerId, clean);
+			if (existing.isPresent()) {
+				reactionRepository.delete(existing.get());
+			} else {
+				reactionRepository.save(new MessageReaction(UUID.randomUUID(), messageId, callerId, clean, clock.instant()));
+			}
+		}
+		MessageResponse dto = toEnrichedMessage(msg, callerId);
+		broadcastPublisher.publish(new ChatBroadcastEvent(
+				ChatBroadcastEvent.TYPE_MESSAGE_UPDATED, conversationId, dto, callerId, null, clock.instant()));
+		return dto;
+	}
+
+	@Transactional
+	public MessageResponse toggleStar(UUID callerId, UUID conversationId, UUID messageId) {
+		requireAuthorizedConversation(callerId, conversationId);
+		Message msg = messageRepository.findById(messageId)
+				.filter(m -> conversationId.equals(m.getConversationId()))
+				.orElseThrow(() -> new NoSuchElementException("Message not found."));
+		if (starRepository != null) {
+			Optional<MessageStar> existing = starRepository.findByMessageIdAndUserId(messageId, callerId);
+			if (existing.isPresent()) {
+				starRepository.delete(existing.get());
+			} else {
+				starRepository.save(new MessageStar(UUID.randomUUID(), messageId, callerId, clock.instant()));
+			}
+		}
+		return toEnrichedMessage(msg, callerId);
+	}
+
+	@Transactional
+	public MessageResponse togglePinMessage(UUID callerId, UUID conversationId, UUID messageId) {
+		requireAuthorizedConversation(callerId, conversationId);
+		Message msg = messageRepository.findById(messageId)
+				.filter(m -> conversationId.equals(m.getConversationId()))
+				.orElseThrow(() -> new NoSuchElementException("Message not found."));
+		if (msg.getDeletedAt() != null) {
+			throw new IllegalArgumentException("Cannot pin a deleted message.");
+		}
+		Instant now = clock.instant();
+		msg.togglePin(callerId, now);
+		Message saved = messageRepository.save(msg);
+		MessageResponse dto = toEnrichedMessage(saved, callerId);
+		broadcastPublisher.publish(new ChatBroadcastEvent(
+				ChatBroadcastEvent.TYPE_MESSAGE_UPDATED, conversationId, dto, callerId, null, now));
+		return dto;
+	}
+
+	@Transactional(readOnly = true)
+	public MessageInfoResponse getMessageInfo(UUID callerId, UUID conversationId, UUID messageId) {
+		requireAuthorizedConversation(callerId, conversationId);
+		Message msg = messageRepository.findById(messageId)
+				.filter(m -> conversationId.equals(m.getConversationId()))
+				.orElseThrow(() -> new NoSuchElementException("Message not found."));
+		List<ParticipantReadStatus> statuses = participantRepository.findByConversationId(conversationId).stream()
+				.filter(p -> !p.getUserId().equals(msg.getSenderId()))
+				.map(p -> {
+					boolean read = p.getLastReadAt() != null && !p.getLastReadAt().isBefore(msg.getCreatedAt());
+					return new ParticipantReadStatus(p.getUserId(), read, read ? p.getLastReadAt() : null);
+				})
+				.toList();
+		return new MessageInfoResponse(msg.getId(), msg.getCreatedAt(), msg.getEditedAt(), statuses);
+	}
+
+	@Transactional
+	public ConversationResponse updatePreferences(UUID callerId, UUID conversationId, ConversationPreferencesRequest req) {
+		Conversation conversation = requireAuthorizedConversation(callerId, conversationId);
+		ConversationParticipant self = participantRepository.findByConversationIdAndUserId(conversationId, callerId)
+				.orElseGet(() -> participantRepository.save(
+						new ConversationParticipant(UUID.randomUUID(), conversationId, callerId, clock.instant())
+				));
+		if (req.muted() != null) self.setMuted(req.muted());
+		if (req.pinned() != null) self.setPinned(req.pinned());
+		participantRepository.save(self);
+		return toResponse(conversation, callerId);
+	}
+
+	/**
+	 * Forwards one or many messages to multiple authorized target conversations.
+	 * Copies real MinIO attachment objects under each target conversation prefix so
+	 * every copy has its own independent access check.
+	 */
+	@Transactional
+	public List<MessageResponse> forwardMessages(UUID callerId, ForwardRequest req) {
+		if (req.messageIds().isEmpty() || req.targetConversationIds().isEmpty()) {
+			throw new IllegalArgumentException("Select at least one message and one destination chat.");
+		}
+		List<Conversation> targets = new ArrayList<>();
+		for (UUID targetId : req.targetConversationIds().stream().distinct().toList()) {
+			targets.add(requireAuthorizedConversation(callerId, targetId));
+		}
+		List<Message> sources = new ArrayList<>();
+		for (UUID msgId : req.messageIds().stream().distinct().toList()) {
+			Message src = messageRepository.findById(msgId)
+					.orElseThrow(() -> new NoSuchElementException("Message not found."));
+			requireAuthorizedConversation(callerId, src.getConversationId());
+			if (src.getDeletedAt() != null) {
+				throw new IllegalArgumentException("Deleted messages cannot be forwarded.");
+			}
+			sources.add(src);
+		}
+		List<MessageResponse> created = new ArrayList<>();
+		Instant now = clock.instant();
+		for (Conversation target : targets) {
+			for (Message src : sources) {
+				UUID newId = UUID.randomUUID();
+				Message copy = new Message(newId, target.getId(), callerId, src.getContent(), src.getMessageType(), now);
+				copy.setForwarded(true);
+				if (src.getAttachmentObjectKey() != null && attachmentStorage != null) {
+					String safeName = (src.getAttachmentFilename() != null ? src.getAttachmentFilename() : "attachment")
+							.replaceAll("\\s+", "_");
+					String newKey = "chat/" + target.getId() + "/" + newId + "-" + safeName;
+					attachmentStorage.copyObject(src.getAttachmentObjectKey(), newKey);
+					copy.setPrivateAttachment(newKey, src.getAttachmentMimeType(), src.getAttachmentSizeBytes(),
+							src.getAttachmentFilename(), src.getAttachmentCategory());
+				} else if (src.getAttachmentMediaId() != null) {
+					copy.setAttachment(src.getAttachmentMediaId(), src.getAttachmentMimeType(),
+							src.getAttachmentSizeBytes(), src.getAttachmentFilename());
+				}
+				Message saved = messageRepository.save(copy);
+				target.touch(now);
+				conversationRepository.save(target);
+				MessageResponse dto = toMessageResponse(saved);
+				created.add(dto);
+				broadcastPublisher.publish(new ChatBroadcastEvent(
+						ChatBroadcastEvent.TYPE_MESSAGE_CREATED, target.getId(), dto, callerId, null, now));
+			}
+		}
+		return created;
+	}
+
 	@Transactional(readOnly = true)
 	public List<MessageResponse> searchMessages(UUID callerId, UUID conversationId, String query) {
 		requireAuthorizedConversation(callerId, conversationId);
@@ -559,6 +792,9 @@ public class ChatService {
 				.map(this::toMessageResponse)
 				.orElse(null);
 		long unreadCount = computeUnreadCount(conversation.getId(), callerId, participantEntities);
+		ConversationParticipant self = participantEntities.stream()
+				.filter(p -> callerId != null && callerId.equals(p.getUserId()))
+				.findFirst().orElse(null);
 		return new ConversationResponse(
 				conversation.getId(),
 				conversation.getType(),
@@ -568,7 +804,9 @@ public class ChatService {
 				conversation.getUpdatedAt(),
 				participants,
 				lastMessage,
-				unreadCount
+				unreadCount,
+				self != null && self.isMuted(),
+				self != null && self.isPinned()
 		);
 	}
 
@@ -605,14 +843,37 @@ public class ChatService {
 		return new ParticipantResponse(p.getUserId(), p.getJoinedAt(), p.getLastReadMessageId(), p.getLastReadAt());
 	}
 
+	private MessageResponse toEnrichedMessage(Message m, UUID callerId) {
+		boolean starred = starRepository != null && callerId != null
+				&& starRepository.existsByMessageIdAndUserId(m.getId(), callerId);
+		List<MessageReaction> reactions = reactionRepository != null
+				? reactionRepository.findByMessageId(m.getId())
+				: List.of();
+		return toMessageResponse(m, callerId, starred, reactions);
+	}
+
 	private MessageResponse toMessageResponse(Message m) {
+		return toMessageResponse(m, null, false, List.of());
+	}
+
+	private MessageResponse toMessageResponse(Message m, UUID callerId, boolean starredByMe, List<MessageReaction> reactions) {
+		List<ReactionSummary> summaries = reactions.stream()
+				.collect(Collectors.groupingBy(MessageReaction::getEmoji, LinkedHashMap::new, Collectors.toList()))
+				.entrySet().stream()
+				.map(e -> new ReactionSummary(
+						e.getKey(),
+						e.getValue().size(),
+						callerId != null && e.getValue().stream().anyMatch(r -> callerId.equals(r.getUserId()))
+				))
+				.toList();
 		return new MessageResponse(
 				m.getId(), m.getConversationId(), m.getSenderId(), m.getContent(),
 				m.getMessageType(), m.getCreatedAt(), m.getEditedAt(), m.getDeletedAt(),
 				m.getAttachmentMediaId(), m.getAttachmentMimeType(),
 				m.getAttachmentSizeBytes(), m.getAttachmentFilename(),
 				m.getReplyToMessageId(), m.getAttachmentCategory(),
-				m.getAttachmentObjectKey() != null && m.getDeletedAt() == null
+				m.getAttachmentObjectKey() != null && m.getDeletedAt() == null,
+				m.isForwarded(), m.isPinned(), starredByMe, summaries
 		);
 	}
 }

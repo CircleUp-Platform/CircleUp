@@ -17,16 +17,22 @@ import {
 } from '../../groups/utils/memberProfiles';
 import { mediaApi } from '../../media/api/mediaApi';
 import { chatApi } from '../api/chatApi';
+import { ChatTicks, type TickState } from '../components/ChatTicks';
+import { FileViewerModal } from '../components/FileViewerModal';
+import { ForwardModal } from '../components/ForwardModal';
 import '../styles/chat.css';
 import type {
   ChatUserSearchResult,
   ConversationResponse,
+  MessageInfoResponse,
   MessageResponse,
 } from '../types/chat';
 import { createChatStompClient } from '../websocket/chatStompClient';
 
 const QUICK_EMOJIS = ['😀', '😂', '❤️', '👍', '🎉', '🔥', '👏', '🙏', '😊', '😎', '✅', '🚀'];
+const REACT_EMOJIS = ['👍', '❤️', '😂', '😮', '😢', '🙏'];
 const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
+const EDIT_WINDOW_MS = 15 * 60 * 1000;
 const BLOCKED_EXTENSIONS = new Set([
   '.exe', '.msi', '.bat', '.cmd', '.sh', '.bash', '.ps1', '.dll', '.so',
   '.jar', '.com', '.scr', '.vbs', '.js', '.mjs', '.php', '.py', '.rb',
@@ -79,8 +85,11 @@ function getInitial(name: string): string {
   return trimmed.length > 0 ? trimmed.charAt(0).toUpperCase() : '?';
 }
 
-function sortByLatest(list: ConversationResponse[]): ConversationResponse[] {
+function sortConversations(list: ConversationResponse[]): ConversationResponse[] {
   return [...list].sort((a, b) => {
+    const aPin = a.pinned ? 1 : 0;
+    const bPin = b.pinned ? 1 : 0;
+    if (aPin !== bPin) return bPin - aPin;
     const aTime = new Date(a.lastMessage?.createdAt ?? a.updatedAt).getTime();
     const bTime = new Date(b.lastMessage?.createdAt ?? b.updatedAt).getTime();
     return bTime - aTime;
@@ -95,17 +104,49 @@ function formatCallDuration(startedAt: string, endedAt: string | null): string {
   return mins > 0 ? `${mins}m ${secs}s` : `${secs}s`;
 }
 
-function getCallEntryLabel(call: CallSessionResponse, currentUserId?: string): { text: string; missed: boolean } {
-  const kind = call.callType === 'VIDEO' ? 'Video call' : 'Audio call';
-  if (call.status === 'ACTIVE') return { text: `${kind} in progress`, missed: false };
-  const myPart = call.participants.find((p) => p.userId === currentUserId);
-  if (call.participants.some((p) => p.status === 'BUSY')) return { text: `${kind} · Busy`, missed: true };
-  if (myPart?.status === 'MISSED' || myPart?.status === 'NO_ANSWER') {
-    return { text: `Missed ${kind.toLowerCase()}`, missed: true };
+function getCallEntryMeta(call: CallSessionResponse, currentUserId?: string) {
+  const outgoing = call.createdByUserId === currentUserId;
+  const kind = call.callType === 'VIDEO' ? 'Video' : 'Audio';
+  if (call.status === 'ACTIVE') {
+    return { text: `${kind} call in progress`, missed: false, outgoing };
   }
-  if (myPart?.status === 'DECLINED') return { text: `Declined ${kind.toLowerCase()}`, missed: true };
+  const myPart = call.participants.find((p) => p.userId === currentUserId);
+  if (call.participants.some((p) => p.status === 'BUSY')) {
+    return { text: `${outgoing ? 'Outgoing' : 'Incoming'} ${kind.toLowerCase()} call · Busy`, missed: true, outgoing };
+  }
+  if (myPart?.status === 'MISSED' || myPart?.status === 'NO_ANSWER') {
+    return { text: `Missed ${kind.toLowerCase()} call`, missed: true, outgoing };
+  }
+  if (myPart?.status === 'DECLINED') {
+    return { text: `Declined ${kind.toLowerCase()} call`, missed: true, outgoing };
+  }
   const dur = formatCallDuration(call.startedAt, call.endedAt);
-  return { text: dur ? `${kind} · ${dur}` : `${kind} ended`, missed: false };
+  const dir = outgoing ? 'Outgoing' : 'Incoming';
+  return {
+    text: dur ? `${dir} ${kind.toLowerCase()} call · ${dur}` : `${dir} ${kind.toLowerCase()} call`,
+    missed: false,
+    outgoing,
+  };
+}
+
+function renderLinkifiedText(text: string) {
+  const urlRegex = /(https?:\/\/[^\s]+)/g;
+  const parts = text.split(urlRegex);
+  return parts.map((part, i) =>
+    /^https?:\/\//.test(part) ? (
+      <a
+        key={i}
+        href={part}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="cu-chat__link"
+      >
+        {part}
+      </a>
+    ) : (
+      <span key={i}>{part}</span>
+    ),
+  );
 }
 
 function PhoneSvg() {
@@ -144,12 +185,24 @@ function InfoSvg() {
   );
 }
 
+function MicSvg() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
+      <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+      <line x1="12" y1="19" x2="12" y2="22" />
+    </svg>
+  );
+}
+
 function PrivateAttachmentView({
   msg,
-  onOpenLightbox,
+  onOpenViewer,
+  onResolvedUrl,
 }: {
   msg: MessageResponse;
-  onOpenLightbox: (url: string, alt: string) => void;
+  onOpenViewer: (msg: MessageResponse, url: string) => void;
+  onResolvedUrl?: (messageId: string, url: string) => void;
 }) {
   const [objectUrl, setObjectUrl] = useState<string | null>(null);
   const [error, setError] = useState(false);
@@ -157,13 +210,15 @@ function PrivateAttachmentView({
   useEffect(() => {
     let cancelled = false;
     let created: string | null = null;
-
     if (msg.hasPrivateAttachment) {
       chatApi
         .fetchAttachmentBlob(msg.conversationId, msg.messageId)
         .then((blob) => {
           created = URL.createObjectURL(blob);
-          if (!cancelled) setObjectUrl(created);
+          if (!cancelled) {
+            setObjectUrl(created);
+            onResolvedUrl?.(msg.messageId, created);
+          }
         })
         .catch(() => {
           if (!cancelled) setError(true);
@@ -172,36 +227,24 @@ function PrivateAttachmentView({
       mediaApi
         .getDownloadUrl(msg.attachmentMediaId)
         .then((res) => {
-          if (!cancelled) setObjectUrl(res.downloadUrl);
+          if (!cancelled) {
+            setObjectUrl(res.downloadUrl);
+            onResolvedUrl?.(msg.messageId, res.downloadUrl);
+          }
         })
         .catch(() => {
           if (!cancelled) setError(true);
         });
     }
-
     return () => {
       cancelled = true;
       if (created) URL.revokeObjectURL(created);
     };
-  }, [msg.conversationId, msg.messageId, msg.hasPrivateAttachment, msg.attachmentMediaId]);
+  }, [msg.conversationId, msg.messageId, msg.hasPrivateAttachment, msg.attachmentMediaId, onResolvedUrl]);
 
   const filename = msg.attachmentFilename || 'attachment';
   const sizeLabel = formatBytes(msg.attachmentSizeBytes);
-
-  const handleDownload = async () => {
-    try {
-      const url = objectUrl;
-      if (!url) return;
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = filename;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-    } catch {
-      setError(true);
-    }
-  };
+  const isPdf = (msg.attachmentMimeType || '').toLowerCase() === 'application/pdf' || filename.toLowerCase().endsWith('.pdf');
 
   if (error) return <span className="cu-chat__meta">Attachment unavailable</span>;
   if (!objectUrl) return <span className="cu-chat__meta">Loading attachment...</span>;
@@ -213,17 +256,22 @@ function PrivateAttachmentView({
           src={objectUrl}
           alt={filename}
           className="cu-chat__image"
-          onClick={() => onOpenLightbox(objectUrl, filename)}
+          onClick={() => onOpenViewer(msg, objectUrl)}
         />
-        {msg.content && msg.content !== filename && <div>{msg.content}</div>}
+        {msg.content && msg.content !== filename && <div>{renderLinkifiedText(msg.content)}</div>}
       </div>
     );
   }
   if (msg.messageType === 'VIDEO') {
     return (
       <div className="cu-chat__image-wrap">
-        <video src={objectUrl} controls className="cu-chat__video" />
-        {msg.content && msg.content !== filename && <div>{msg.content}</div>}
+        <video
+          src={objectUrl}
+          controls
+          className="cu-chat__video"
+          onDoubleClick={() => onOpenViewer(msg, objectUrl)}
+        />
+        {msg.content && msg.content !== filename && <div>{renderLinkifiedText(msg.content)}</div>}
       </div>
     );
   }
@@ -232,18 +280,43 @@ function PrivateAttachmentView({
       <div className="cu-chat__image-wrap">
         <audio src={objectUrl} controls className="cu-chat__audio" />
         <span className="cu-chat__meta">{filename}</span>
-        {msg.content && msg.content !== filename && <div>{msg.content}</div>}
+      </div>
+    );
+  }
+  if (isPdf) {
+    return (
+      <div className="cu-chat__pdf-card" onClick={() => onOpenViewer(msg, objectUrl)} role="button" tabIndex={0}>
+        <div className="cu-chat__pdf-thumb" aria-hidden="true">
+          <span>PDF</span>
+          <span style={{ fontWeight: 500, fontSize: '0.55rem' }}>p.1</span>
+        </div>
+        <div className="cu-chat__file-meta">
+          <div className="cu-chat__file-name" title={filename}>{filename}</div>
+          <div className="cu-chat__meta" style={{ marginTop: 0 }}>{sizeLabel} · Click to open</div>
+        </div>
       </div>
     );
   }
   return (
-    <div className="cu-chat__file-card">
+    <div className="cu-chat__file-card" onClick={() => onOpenViewer(msg, objectUrl)} style={{ cursor: 'pointer' }}>
       <span aria-hidden="true">📄</span>
       <div className="cu-chat__file-meta">
         <div className="cu-chat__file-name" title={filename}>{filename}</div>
         {sizeLabel && <div className="cu-chat__meta" style={{ marginTop: 0 }}>{sizeLabel}</div>}
       </div>
-      <button type="button" className="cu-btn cu-btn--secondary cu-btn--sm" onClick={() => void handleDownload()}>
+      <button
+        type="button"
+        className="cu-btn cu-btn--secondary cu-btn--sm"
+        onClick={(e) => {
+          e.stopPropagation();
+          const a = document.createElement('a');
+          a.href = objectUrl;
+          a.download = filename;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+        }}
+      >
         Download
       </button>
     </div>
@@ -269,6 +342,15 @@ export function ChatPage() {
   const [pendingPreviewUrl, setPendingPreviewUrl] = useState<string | null>(null);
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const [replyTo, setReplyTo] = useState<MessageResponse | null>(null);
+  const [editingMsg, setEditingMsg] = useState<MessageResponse | null>(null);
+  const [ctxMenu, setCtxMenu] = useState<{ msg: MessageResponse; x: number; y: number; openedAt: number } | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<MessageResponse | null>(null);
+  const [infoModal, setInfoModal] = useState<MessageInfoResponse | null>(null);
+  const [selectMode, setSelectMode] = useState(false);
+  const [selectedMsgIds, setSelectedMsgIds] = useState<Set<string>>(new Set());
+  const [forwardMsgIds, setForwardMsgIds] = useState<string[] | null>(null);
+  const [viewer, setViewer] = useState<{ msg: MessageResponse; url: string } | null>(null);
+  const [recording, setRecording] = useState(false);
   const [filterQuery, setFilterQuery] = useState('');
   const [chatSearchOpen, setChatSearchOpen] = useState(false);
   const [chatSearchQuery, setChatSearchQuery] = useState('');
@@ -279,7 +361,6 @@ export function ChatPage() {
   const [sharedFiles, setSharedFiles] = useState<MessageResponse[]>([]);
   const [dragActive, setDragActive] = useState(false);
   const [newMsgJumpCount, setNewMsgJumpCount] = useState(0);
-  const [lightbox, setLightbox] = useState<{ url: string; alt: string } | null>(null);
   const [newChatOpen, setNewChatOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState<ChatUserSearchResult[]>([]);
@@ -295,10 +376,14 @@ export function ChatPage() {
   const messagesRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const uploadAbortRef = useRef<AbortController | null>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const recordedChunksRef = useRef<Blob[]>([]);
+  const [resolvedUrls, setResolvedUrls] = useState<Record<string, string>>({});
   const typingTimeoutRef = useRef<number | null>(null);
   const lastTypingSentRef = useRef<number>(0);
   const handledDirectParamRef = useRef<string | null>(null);
   const nearBottomRef = useRef(true);
+  const longPressTimerRef = useRef<number | null>(null);
 
   const friendIds = useMemo(() => new Set(friends.map((f) => f.userId)), [friends]);
   const selected = useMemo(
@@ -310,6 +395,10 @@ export function ChatPage() {
     messages.forEach((m) => map.set(m.messageId, m));
     return map;
   }, [messages]);
+  const pinnedMsg = useMemo(
+    () => messages.find((m) => m.pinned && !m.deletedAt) ?? null,
+    [messages],
+  );
 
   const participantIds = useMemo(() => {
     const ids = new Set<string>();
@@ -351,7 +440,7 @@ export function ChatPage() {
 
   const filteredConversations = useMemo(() => {
     const seen = new Set<string>();
-    const deduped = sortByLatest(conversations).filter((c) => {
+    const deduped = sortConversations(conversations).filter((c) => {
       const key = c.type === 'GROUP' && c.groupId ? `G:${c.groupId}` : `C:${c.conversationId}`;
       if (seen.has(key)) return false;
       seen.add(key);
@@ -374,6 +463,41 @@ export function ChatPage() {
     () => groups.filter((g) => !existingGroupIds.has(g.groupId)),
     [groups, existingGroupIds],
   );
+
+  const onResolvedUrl = useCallback((messageId: string, url: string) => {
+    setResolvedUrls((prev) => (prev[messageId] === url ? prev : { ...prev, [messageId]: url }));
+  }, []);
+
+  // Draft persistence per conversation
+  useEffect(() => {
+    if (!selectedId) return;
+    try {
+      const saved = window.localStorage.getItem(`cu:chat:draft:${selectedId}`) ?? '';
+      const handle = window.setTimeout(() => setDraft(saved), 0);
+      return () => window.clearTimeout(handle);
+    } catch {
+      return undefined;
+    }
+  }, [selectedId]);
+
+  const updateDraft = (val: string) => {
+    setDraft(val);
+    if (selectedId && !editingMsg) {
+      try {
+        if (val) window.localStorage.setItem(`cu:chat:draft:${selectedId}`, val);
+        else window.localStorage.removeItem(`cu:chat:draft:${selectedId}`);
+      } catch {
+        // ignore storage quota errors
+      }
+    }
+  };
+
+  useEffect(() => {
+    if (!ctxMenu) return;
+    const close = () => setCtxMenu(null);
+    window.addEventListener('click', close);
+    return () => window.removeEventListener('click', close);
+  }, [ctxMenu]);
 
   const clearPendingFile = useCallback(() => {
     setPendingFile(null);
@@ -408,10 +532,9 @@ export function ChatPage() {
 
   const refreshConversations = useCallback(async () => {
     try {
-      const list = await chatApi.listConversations();
-      setConversations(sortByLatest(list));
+      setConversations(sortConversations(await chatApi.listConversations()));
     } catch {
-      // ignore transient reconnect refresh failure
+      // ignore transient reconnect failure
     }
   }, []);
 
@@ -427,7 +550,7 @@ export function ChatPage() {
       ]);
       if (cancelled) return;
       setNotice(null);
-      if (convRes.status === 'fulfilled') setConversations(sortByLatest(convRes.value));
+      if (convRes.status === 'fulfilled') setConversations(sortConversations(convRes.value));
       else setNotice('Chat Service is not reachable yet. Confirm chat-service is started.');
       if (groupRes.status === 'fulfilled') setGroups(groupRes.value);
       if (friendsRes.status === 'fulfilled') setFriends(friendsRes.value);
@@ -509,8 +632,21 @@ export function ChatPage() {
         if (incoming.senderId !== user?.id && !nearBottomRef.current) {
           setNewMsgJumpCount((c) => c + 1);
         }
+        // Desktop notification when tab is hidden and chat isn't muted
+        const conv = conversations.find((c) => c.conversationId === incoming.conversationId);
+        if (
+          incoming.senderId !== user?.id &&
+          document.hidden &&
+          !conv?.muted &&
+          typeof Notification !== 'undefined' &&
+          Notification.permission === 'granted'
+        ) {
+          new Notification(formatMemberDisplayName(incoming.senderId, profiles), {
+            body: incoming.content,
+          });
+        }
         setConversations((prev) =>
-          sortByLatest(
+          sortConversations(
             prev.map((c) =>
               c.conversationId === incoming.conversationId
                 ? {
@@ -526,10 +662,15 @@ export function ChatPage() {
         if (incoming.senderId !== user?.id) {
           void chatApi.updateReadPosition(selectedId, incoming.messageId).catch(() => {});
         }
-      } else if (event.eventType === 'MESSAGE_DELETED' && event.message) {
-        const deleted = event.message;
-        setMessages((prev) => prev.map((m) => (m.messageId === deleted.messageId ? deleted : m)));
-        setSharedFiles((prev) => prev.filter((m) => m.messageId !== deleted.messageId));
+      } else if (
+        (event.eventType === 'MESSAGE_DELETED' || event.eventType === 'MESSAGE_UPDATED') &&
+        event.message
+      ) {
+        const updated = event.message;
+        setMessages((prev) => prev.map((m) => (m.messageId === updated.messageId ? updated : m)));
+        if (event.eventType === 'MESSAGE_DELETED') {
+          setSharedFiles((prev) => prev.filter((m) => m.messageId !== updated.messageId));
+        }
       } else if (event.eventType === 'READ_UPDATED' && event.lastReadMessageId) {
         setConversations((prev) =>
           prev.map((c) =>
@@ -555,7 +696,7 @@ export function ChatPage() {
       unsubscribe();
       client.disconnect();
     };
-  }, [selectedId, user?.id, refreshConversations]);
+  }, [selectedId, user?.id, refreshConversations, conversations, profiles]);
 
   useEffect(() => {
     if (!selected) return;
@@ -605,6 +746,9 @@ export function ChatPage() {
     setChatSearchHits([]);
     setChatSearchQuery('');
     setReplyTo(null);
+    setEditingMsg(null);
+    setSelectMode(false);
+    setSelectedMsgIds(new Set());
     setNewMsgJumpCount(0);
     setHasMore(false);
     setTypingByUserId({});
@@ -664,12 +808,8 @@ export function ChatPage() {
     if (!el) return;
     const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
     nearBottomRef.current = distFromBottom < 120;
-    if (nearBottomRef.current && newMsgJumpCount > 0) {
-      setNewMsgJumpCount(0);
-    }
-    if (el.scrollTop < 48 && hasMore && !loadingOlder) {
-      void handleLoadOlder();
-    }
+    if (nearBottomRef.current && newMsgJumpCount > 0) setNewMsgJumpCount(0);
+    if (el.scrollTop < 48 && hasMore && !loadingOlder) void handleLoadOlder();
   };
 
   const handleSearch = async () => {
@@ -712,7 +852,7 @@ export function ChatPage() {
     try {
       const conv = await chatApi.createOrGetDirect(targetUserId);
       setConversations((prev) =>
-        sortByLatest(prev.some((c) => c.conversationId === conv.conversationId) ? prev : [conv, ...prev]),
+        sortConversations(prev.some((c) => c.conversationId === conv.conversationId) ? prev : [conv, ...prev]),
       );
       selectConversation(conv.conversationId);
       setSearchResults([]);
@@ -744,7 +884,7 @@ export function ChatPage() {
     try {
       const conv = await chatApi.createOrGetGroup(groupId);
       setConversations((prev) =>
-        sortByLatest(prev.some((c) => c.conversationId === conv.conversationId) ? prev : [conv, ...prev]),
+        sortConversations(prev.some((c) => c.conversationId === conv.conversationId) ? prev : [conv, ...prev]),
       );
       selectConversation(conv.conversationId);
       setNewChatOpen(false);
@@ -769,7 +909,7 @@ export function ChatPage() {
   const appendSentMessage = (sent: MessageResponse, convId: string) => {
     setMessages((prev) => (prev.some((m) => m.messageId === sent.messageId) ? prev : [...prev, sent]));
     setConversations((prev) =>
-      sortByLatest(
+      sortConversations(
         prev.map((c) =>
           c.conversationId === convId ? { ...c, lastMessage: sent, updatedAt: sent.createdAt } : c,
         ),
@@ -779,7 +919,22 @@ export function ChatPage() {
 
   const sendContent = async (content: string, file?: File | null, retryId?: string, retryReplyId?: string | null) => {
     const trimmed = content.trim();
-    if (!selectedId || (!trimmed && !file) || sending) return;
+    if (!selectedId || sending) return;
+    if (editingMsg && !file && !retryId) {
+      setSending(true);
+      try {
+        const edited = await chatApi.editMessage(selectedId, editingMsg.messageId, trimmed);
+        setMessages((prev) => prev.map((m) => (m.messageId === edited.messageId ? edited : m)));
+        setEditingMsg(null);
+        updateDraft('');
+      } catch (err) {
+        setNotice(err instanceof ApiClientError ? err.message : 'Unable to edit message.');
+      } finally {
+        setSending(false);
+      }
+      return;
+    }
+    if (!trimmed && !file) return;
     const replyId = retryId ? retryReplyId : replyTo?.messageId ?? null;
     setSending(true);
     setNotice(null);
@@ -801,7 +956,7 @@ export function ChatPage() {
       }
       if (retryId) setFailedDrafts((prev) => prev.filter((f) => f.id !== retryId));
       else {
-        setDraft('');
+        updateDraft('');
         setReplyTo(null);
       }
       appendSentMessage(sent, selectedId);
@@ -822,7 +977,7 @@ export function ChatPage() {
               createdAt: new Date().toISOString(),
             },
           ]);
-          setDraft('');
+          updateDraft('');
           if (file) clearPendingFile();
         }
         setNotice(err instanceof ApiClientError ? err.message : 'Failed to send. Use Retry below.');
@@ -834,14 +989,47 @@ export function ChatPage() {
     }
   };
 
-  const handleDeleteMessage = async (msg: MessageResponse) => {
-    if (!selectedId || msg.senderId !== user?.id) return;
+  const toggleVoiceRecording = async () => {
+    if (recording && mediaRecorderRef.current) {
+      mediaRecorderRef.current.stop();
+      setRecording(false);
+      return;
+    }
+    if (typeof MediaRecorder === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+      setNotice('Voice note recording is not supported in this browser.');
+      return;
+    }
     try {
-      const deleted = await chatApi.deleteMessage(selectedId, msg.messageId);
-      setMessages((prev) => prev.map((m) => (m.messageId === deleted.messageId ? deleted : m)));
-      setSharedFiles((prev) => prev.filter((m) => m.messageId !== deleted.messageId));
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const mime = MediaRecorder.isTypeSupported('audio/webm') ? 'audio/webm' : 'audio/ogg';
+      const rec = new MediaRecorder(stream, { mimeType: mime });
+      recordedChunksRef.current = [];
+      rec.ondataavailable = (evt) => {
+        if (evt.data.size > 0) recordedChunksRef.current.push(evt.data);
+      };
+      rec.onstop = () => {
+        stream.getTracks().forEach((t) => t.stop());
+        const blob = new Blob(recordedChunksRef.current, { type: mime });
+        const ext = mime.includes('ogg') ? 'ogg' : 'webm';
+        const file = new File([blob], `voice-note-${Date.now()}.${ext}`, { type: mime });
+        stageFile(file);
+      };
+      mediaRecorderRef.current = rec;
+      rec.start();
+      setRecording(true);
     } catch {
-      setNotice('Could not delete message.');
+      setNotice('Microphone permission denied.');
+    }
+  };
+
+  const handleToggleConvPref = async (conv: ConversationResponse, prefs: { muted?: boolean; pinned?: boolean }) => {
+    try {
+      const updated = await chatApi.updatePreferences(conv.conversationId, prefs);
+      setConversations((prev) =>
+        sortConversations(prev.map((c) => (c.conversationId === updated.conversationId ? updated : c))),
+      );
+    } catch {
+      setNotice('Could not update chat preference.');
     }
   };
 
@@ -909,27 +1097,56 @@ export function ChatPage() {
     }
   };
 
+  const openCtxMenu = (msg: MessageResponse, x: number, y: number) => {
+    const clampedX = Math.min(x, window.innerWidth - 200);
+    const clampedY = Math.min(y, window.innerHeight - 360);
+    setCtxMenu({ msg, x: Math.max(8, clampedX), y: Math.max(8, clampedY), openedAt: Date.now() });
+  };
+
+  const getTickState = (m: MessageResponse): TickState => {
+    if (!selected) return 'sent';
+    const others = selected.participants.filter((p) => p.userId !== user?.id);
+    if (others.length === 0) return 'sent';
+    const msgTime = new Date(m.createdAt).getTime();
+    const allRead = others.every(
+      (p) => p.lastReadMessageId === m.messageId || Boolean(p.lastReadAt && new Date(p.lastReadAt).getTime() >= msgTime),
+    );
+    if (allRead) return 'read';
+    const anyReadOrOnline = others.some(
+      (p) => Boolean(onlineByUserId[p.userId]) || Boolean(p.lastReadAt && new Date(p.lastReadAt).getTime() >= msgTime),
+    );
+    return anyReadOrOnline ? 'delivered' : 'sent';
+  };
+
   const activeGroupCall = useMemo(
-    () =>
-      selected?.type === 'GROUP' ? conversationCalls.find((c) => c.status === 'ACTIVE') ?? null : null,
+    () => (selected?.type === 'GROUP' ? conversationCalls.find((c) => c.status === 'ACTIVE') ?? null : null),
     [selected, conversationCalls],
   );
 
-  const isMessageReadByOther = (m: MessageResponse): boolean => {
-    if (!selected || m.senderId !== user?.id) return false;
-    const msgTime = new Date(m.createdAt).getTime();
-    return selected.participants.some((p) => {
-      if (p.userId === user?.id) return false;
-      if (p.lastReadMessageId === m.messageId) return true;
-      return Boolean(p.lastReadAt && new Date(p.lastReadAt).getTime() >= msgTime);
-    });
-  };
+  const allChatImages = useMemo(
+    () =>
+      messages
+        .filter((m) => m.messageType === 'IMAGE' && !m.deletedAt && Boolean(resolvedUrls[m.messageId]))
+        .map((m) => ({ message: m, url: resolvedUrls[m.messageId] })),
+    [messages, resolvedUrls],
+  );
 
   const activeTypingNames = Object.entries(typingByUserId)
     .filter(([uid, isTyping]) => isTyping && uid !== user?.id)
     .map(([uid]) => formatMemberDisplayName(uid, profiles));
 
   const visibleFailed = failedDrafts.filter((f) => f.conversationId === selectedId);
+  const canEditMsg = (m: MessageResponse, refNowMs: number) =>
+    m.senderId === user?.id &&
+    !m.deletedAt &&
+    m.messageType === 'TEXT' &&
+    refNowMs - new Date(m.createdAt).getTime() <= EDIT_WINDOW_MS;
+  const canCopyMsg = (m: MessageResponse) => {
+    if (m.deletedAt) return false;
+    const isFile = m.hasPrivateAttachment || Boolean(m.attachmentMediaId);
+    if (!isFile) return Boolean(m.content);
+    return Boolean(m.content && m.content !== m.attachmentFilename);
+  };
 
   return (
     <div className="cu-chat-shell">
@@ -943,11 +1160,7 @@ export function ChatPage() {
           <div className="cu-chat__sidebar-header">
             <div className="cu-chat__sidebar-top">
               <h1 className="cu-chat__sidebar-title">Chats</h1>
-              <button
-                type="button"
-                className="cu-btn cu-btn--primary cu-btn--sm"
-                onClick={() => setNewChatOpen(true)}
-              >
+              <button type="button" className="cu-btn cu-btn--primary cu-btn--sm" onClick={() => setNewChatOpen(true)}>
                 New chat
               </button>
             </div>
@@ -992,8 +1205,14 @@ export function ChatPage() {
                     </span>
                     <div className="cu-chat__item-body">
                       <div className="cu-chat__item-row">
-                        <span className="cu-chat__item-name">{title}</span>
-                        <span className="cu-chat__meta" style={{ marginTop: 0 }}>{formatTime(timeIso)}</span>
+                        <span className="cu-chat__item-name">
+                          {c.pinned ? '📌 ' : ''}
+                          {title}
+                        </span>
+                        <span className="cu-chat__meta" style={{ marginTop: 0 }}>
+                          {c.muted ? '🔇 ' : ''}
+                          {formatTime(timeIso)}
+                        </span>
                       </div>
                       <div className="cu-chat__item-row">
                         <span className="cu-chat__item-preview">
@@ -1028,9 +1247,8 @@ export function ChatPage() {
           onDrop={(e) => {
             e.preventDefault();
             setDragActive(false);
-            if (!selected) return;
             const dropped = e.dataTransfer.files?.[0];
-            if (dropped) stageFile(dropped);
+            if (selected && dropped) stageFile(dropped);
           }}
         >
           {!selected ? (
@@ -1073,22 +1291,10 @@ export function ChatPage() {
                   </div>
                 </div>
                 <div className="cu-chat__header-actions">
-                  <button
-                    type="button"
-                    className="cu-chat__icon-btn"
-                    onClick={() => void handleStartCall('AUDIO')}
-                    aria-label="Start voice call"
-                    title="Voice call"
-                  >
+                  <button type="button" className="cu-chat__icon-btn" onClick={() => void handleStartCall('AUDIO')} aria-label="Start voice call" title="Voice call">
                     <PhoneSvg />
                   </button>
-                  <button
-                    type="button"
-                    className="cu-chat__icon-btn"
-                    onClick={() => void handleStartCall('VIDEO')}
-                    aria-label="Start video call"
-                    title="Video call"
-                  >
+                  <button type="button" className="cu-chat__icon-btn" onClick={() => void handleStartCall('VIDEO')} aria-label="Start video call" title="Video call">
                     <VideoSvg />
                   </button>
                   <button
@@ -1105,12 +1311,20 @@ export function ChatPage() {
                     className={`cu-chat__icon-btn${infoOpen ? ' cu-chat__icon-btn--active' : ''}`}
                     onClick={() => setInfoOpen((v) => !v)}
                     aria-label="Conversation info"
-                    title="Members & shared files"
+                    title="Details"
                   >
                     <InfoSvg />
                   </button>
                 </div>
               </header>
+
+              {pinnedMsg && (
+                <div className="cu-chat__pinned-bar" onClick={() => jumpToMessage(pinnedMsg.messageId)}>
+                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    📌 <strong>Pinned:</strong> {pinnedMsg.content}
+                  </span>
+                </div>
+              )}
 
               {chatSearchOpen && (
                 <>
@@ -1123,27 +1337,14 @@ export function ChatPage() {
                       value={chatSearchQuery}
                       onChange={(e) => void handleSearchInChat(e.target.value)}
                     />
-                    <button
-                      type="button"
-                      className="cu-btn cu-btn--secondary cu-btn--sm"
-                      onClick={() => {
-                        setChatSearchOpen(false);
-                        setChatSearchHits([]);
-                        setChatSearchQuery('');
-                      }}
-                    >
+                    <button type="button" className="cu-btn cu-btn--secondary cu-btn--sm" onClick={() => { setChatSearchOpen(false); setChatSearchHits([]); setChatSearchQuery(''); }}>
                       Close
                     </button>
                   </div>
                   {chatSearchHits.length > 0 && (
                     <div className="cu-chat__search-results">
                       {chatSearchHits.map((hit) => (
-                        <button
-                          key={hit.messageId}
-                          type="button"
-                          className="cu-chat__search-hit"
-                          onClick={() => jumpToMessage(hit.messageId)}
-                        >
+                        <button key={hit.messageId} type="button" className="cu-chat__search-hit" onClick={() => jumpToMessage(hit.messageId)}>
                           <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                             <strong>{formatMemberDisplayName(hit.senderId, profiles)}:</strong> {hit.content}
                           </span>
@@ -1158,25 +1359,15 @@ export function ChatPage() {
               {activeGroupCall && (
                 <div className="cu-chat__call-banner" role="status">
                   <span>Active {activeGroupCall.callType === 'VIDEO' ? 'video' : 'audio'} call in this group</span>
-                  <button
-                    type="button"
-                    className="cu-btn cu-btn--primary cu-btn--sm"
-                    onClick={() => void handleJoinActiveCall(activeGroupCall.id)}
-                  >
+                  <button type="button" className="cu-btn cu-btn--primary cu-btn--sm" onClick={() => void handleJoinActiveCall(activeGroupCall.id)}>
                     Join call
                   </button>
                 </div>
               )}
 
               <div className="cu-chat__messages-wrap">
-                <div
-                  className="cu-chat__messages"
-                  ref={messagesRef}
-                  onScroll={handleMessagesScroll}
-                >
-                  {loadingOlder && (
-                    <div className="cu-chat__meta" style={{ alignSelf: 'center' }}>Loading older messages...</div>
-                  )}
+                <div className="cu-chat__messages" ref={messagesRef} onScroll={handleMessagesScroll}>
+                  {loadingOlder && <div className="cu-chat__meta" style={{ alignSelf: 'center' }}>Loading older messages...</div>}
                   {(() => {
                     type TimelineItem =
                       | { kind: 'msg'; time: number; msg: MessageResponse }
@@ -1187,6 +1378,7 @@ export function ChatPage() {
                     ].sort((a, b) => a.time - b.time);
 
                     let prevDateLabel: string | null = null;
+                    let prevSenderId: string | null = null;
                     return items.map((item) => {
                       const iso = item.kind === 'msg' ? item.msg.createdAt : item.call.startedAt;
                       const dateLabel = formatDateLabel(iso);
@@ -1194,13 +1386,22 @@ export function ChatPage() {
                       prevDateLabel = dateLabel;
 
                       if (item.kind === 'call') {
-                        const entry = getCallEntryLabel(item.call, user?.id);
+                        prevSenderId = null;
+                        const entry = getCallEntryMeta(item.call, user?.id);
                         return (
                           <div key={`call-${item.call.id}`} style={{ display: 'flex', flexDirection: 'column' }}>
                             {showDateSep && <span className="cu-chat__date-sep">{dateLabel}</span>}
                             <div className={`cu-chat__call-entry${entry.missed ? ' cu-chat__call-entry--missed' : ''}`}>
-                              <span>{entry.text}</span>
+                              {item.call.callType === 'VIDEO' ? <VideoSvg /> : <PhoneSvg />}
+                              <span>{entry.outgoing ? '↗' : '↙'} {entry.text}</span>
                               <span>· {formatTime(item.call.startedAt)}</span>
+                              <button
+                                type="button"
+                                className="cu-chat__msg-action-btn"
+                                onClick={() => void handleStartCall(item.call.callType)}
+                              >
+                                Call again
+                              </button>
                             </div>
                           </div>
                         );
@@ -1209,16 +1410,30 @@ export function ChatPage() {
                       const m = item.msg;
                       const mine = m.senderId === user?.id;
                       const isDeleted = Boolean(m.deletedAt);
-                      const read = mine && !isDeleted && isMessageReadByOther(m);
+                      const grouped = !showDateSep && prevSenderId === m.senderId;
+                      prevSenderId = m.senderId;
                       const senderName = formatMemberDisplayName(m.senderId, profiles);
                       const replied = m.replyToMessageId ? messageById.get(m.replyToMessageId) : null;
-                      const isAttachment =
-                        !isDeleted && (m.hasPrivateAttachment || Boolean(m.attachmentMediaId));
+                      const isAttachment = !isDeleted && (m.hasPrivateAttachment || Boolean(m.attachmentMediaId));
 
                       return (
                         <div key={m.messageId} id={`chat-msg-${m.messageId}`} style={{ display: 'flex', flexDirection: 'column' }}>
                           {showDateSep && <span className="cu-chat__date-sep">{dateLabel}</span>}
-                          <div className={`cu-chat__msg-row${mine ? ' cu-chat__msg-row--mine' : ''}`}>
+                          <div className={`cu-chat__msg-row${mine ? ' cu-chat__msg-row--mine' : ''}${grouped ? ' cu-chat__msg-row--grouped' : ''}`}>
+                            {selectMode && !isDeleted && (
+                              <input
+                                type="checkbox"
+                                checked={selectedMsgIds.has(m.messageId)}
+                                onChange={() =>
+                                  setSelectedMsgIds((prev) => {
+                                    const next = new Set(prev);
+                                    if (next.has(m.messageId)) next.delete(m.messageId);
+                                    else next.add(m.messageId);
+                                    return next;
+                                  })
+                                }
+                              />
+                            )}
                             {!mine && selected.type === 'GROUP' && (
                               <span className="cu-chat__avatar cu-chat__avatar--sm" title={senderName} aria-hidden="true">
                                 {getInitial(senderName)}
@@ -1226,11 +1441,41 @@ export function ChatPage() {
                             )}
                             <div
                               className={`cu-chat__bubble${mine ? ' cu-chat__bubble--mine' : ''}${isDeleted ? ' cu-chat__bubble--deleted' : ''}${highlightMsgId === m.messageId ? ' cu-chat__bubble--highlight' : ''}`}
+                              onContextMenu={(e) => {
+                                if (isDeleted) return;
+                                e.preventDefault();
+                                openCtxMenu(m, e.clientX, e.clientY);
+                              }}
+                              onTouchStart={(e) => {
+                                if (isDeleted) return;
+                                const t = e.touches[0];
+                                longPressTimerRef.current = window.setTimeout(() => openCtxMenu(m, t.clientX, t.clientY), 500);
+                              }}
+                              onTouchEnd={() => {
+                                if (longPressTimerRef.current) window.clearTimeout(longPressTimerRef.current);
+                              }}
                             >
-                              {!mine && selected.type === 'GROUP' && (
+                              {!isDeleted && (
+                                <button
+                                  type="button"
+                                  className="cu-chat__chevron"
+                                  aria-label="Message actions"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    const r = e.currentTarget.getBoundingClientRect();
+                                    openCtxMenu(m, r.left, r.bottom + 4);
+                                  }}
+                                >
+                                  ▾
+                                </button>
+                              )}
+                              {!mine && selected.type === 'GROUP' && !grouped && (
                                 <div className="cu-chat__meta" style={{ marginTop: 0, marginBottom: '0.15rem', fontWeight: 600 }}>
                                   {senderName}
                                 </div>
+                              )}
+                              {m.forwarded && !isDeleted && (
+                                <div className="cu-chat__forwarded">↱ Forwarded</div>
                               )}
                               {replied && !isDeleted && (
                                 <div className="cu-chat__reply-quote">
@@ -1241,42 +1486,37 @@ export function ChatPage() {
                               {isAttachment ? (
                                 <PrivateAttachmentView
                                   msg={m}
-                                  onOpenLightbox={(url, alt) => setLightbox({ url, alt })}
+                                  onOpenViewer={(msg, url) => setViewer({ msg, url })}
+                                  onResolvedUrl={onResolvedUrl}
                                 />
                               ) : (
-                                <div style={{ whiteSpace: 'pre-wrap' }}>{m.content}</div>
+                                <div style={{ whiteSpace: 'pre-wrap' }}>{renderLinkifiedText(m.content)}</div>
                               )}
                               <div className="cu-chat__meta">
+                                {m.pinned && !isDeleted && <span title="Pinned">📌</span>}
+                                {m.starredByMe && !isDeleted && <span title="Starred">⭐</span>}
+                                {m.editedAt && !isDeleted && <span>edited</span>}
                                 <span>{formatTime(m.createdAt)}</span>
-                                {mine && !isDeleted && (
-                                  <span aria-label={read ? 'Read' : 'Sent'}>
-                                    {read ? '✓✓ Read' : '✓ Sent'}
-                                  </span>
-                                )}
-                                {!isDeleted && (
-                                  <span className="cu-chat__msg-actions">
-                                    <button type="button" className="cu-chat__msg-action-btn" onClick={() => setReplyTo(m)}>
-                                      Reply
-                                    </button>
-                                    <button
-                                      type="button"
-                                      className="cu-chat__msg-action-btn"
-                                      onClick={() => void navigator.clipboard?.writeText(m.content)}
-                                    >
-                                      Copy
-                                    </button>
-                                    {mine && (
-                                      <button
-                                        type="button"
-                                        className="cu-chat__msg-action-btn"
-                                        onClick={() => void handleDeleteMessage(m)}
-                                      >
-                                        Delete
-                                      </button>
-                                    )}
-                                  </span>
-                                )}
+                                {mine && !isDeleted && <ChatTicks state={getTickState(m)} />}
                               </div>
+                              {!isDeleted && m.reactions && m.reactions.length > 0 && (
+                                <div className="cu-chat__reactions">
+                                  {m.reactions.map((r) => (
+                                    <button
+                                      key={r.emoji}
+                                      type="button"
+                                      className={`cu-chat__reaction-pill${r.reactedByMe ? ' cu-chat__reaction-pill--mine' : ''}`}
+                                      onClick={() =>
+                                        void chatApi
+                                          .toggleReaction(selected.conversationId, m.messageId, r.emoji)
+                                          .then((u) => setMessages((prev) => prev.map((x) => (x.messageId === u.messageId ? u : x))))
+                                      }
+                                    >
+                                      {r.emoji} {r.count}
+                                    </button>
+                                  ))}
+                                </div>
+                              )}
                             </div>
                           </div>
                         </div>
@@ -1288,12 +1528,8 @@ export function ChatPage() {
                       <div className="cu-chat__bubble cu-chat__bubble--mine cu-chat__bubble--failed">
                         <div>{f.file ? `${f.file.name} ${f.content}` : f.content}</div>
                         <div className="cu-chat__meta">
-                          <span>Failed to send</span>
-                          <button
-                            type="button"
-                            className="cu-btn cu-btn--secondary cu-btn--sm"
-                            onClick={() => void sendContent(f.content, f.file, f.id, f.replyToMessageId)}
-                          >
+                          <ChatTicks state="failed" />
+                          <button type="button" className="cu-btn cu-btn--secondary cu-btn--sm" onClick={() => void sendContent(f.content, f.file, f.id, f.replyToMessageId)}>
                             Retry
                           </button>
                         </div>
@@ -1309,11 +1545,42 @@ export function ChatPage() {
                 )}
               </div>
 
+              {selectMode && (
+                <div className="cu-chat__forward-bar">
+                  <span>{selectedMsgIds.size} selected</span>
+                  <div style={{ display: 'flex', gap: '0.4rem' }}>
+                    <button
+                      type="button"
+                      className="cu-btn cu-btn--primary cu-btn--sm"
+                      disabled={selectedMsgIds.size === 0}
+                      onClick={() => setForwardMsgIds(Array.from(selectedMsgIds))}
+                    >
+                      Forward
+                    </button>
+                    <button
+                      type="button"
+                      className="cu-btn cu-btn--secondary cu-btn--sm"
+                      onClick={() => { setSelectMode(false); setSelectedMsgIds(new Set()); }}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              )}
+
               <div className="cu-chat__typing" aria-live="polite">
                 {activeTypingNames.length > 0 ? `${activeTypingNames.join(', ')} typing...` : ''}
               </div>
 
               <div className="cu-chat__composer-wrap">
+                {editingMsg && (
+                  <div className="cu-chat__reply-bar">
+                    <span>Editing message</span>
+                    <button type="button" className="cu-btn cu-btn--secondary cu-btn--sm" onClick={() => { setEditingMsg(null); updateDraft(''); }}>
+                      Cancel
+                    </button>
+                  </div>
+                )}
                 {replyTo && (
                   <div className="cu-chat__reply-bar">
                     <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
@@ -1324,7 +1591,6 @@ export function ChatPage() {
                     </button>
                   </div>
                 )}
-
                 {pendingFile && (
                   <div className="cu-chat__preview-bar">
                     <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flex: 1, minWidth: 0 }}>
@@ -1358,25 +1624,15 @@ export function ChatPage() {
                     </button>
                   </div>
                 )}
-
                 {emojiOpen && (
                   <div className="cu-chat__emoji-popover" role="dialog" aria-label="Emoji picker">
                     {QUICK_EMOJIS.map((emoji) => (
-                      <button
-                        key={emoji}
-                        type="button"
-                        className="cu-chat__emoji-btn"
-                        onClick={() => {
-                          setDraft((prev) => prev + emoji);
-                          setEmojiOpen(false);
-                        }}
-                      >
+                      <button key={emoji} type="button" className="cu-chat__emoji-btn" onClick={() => { updateDraft(draft + emoji); setEmojiOpen(false); }}>
                         {emoji}
                       </button>
                     ))}
                   </div>
                 )}
-
                 <form
                   className="cu-chat__composer"
                   onSubmit={(e) => {
@@ -1384,39 +1640,31 @@ export function ChatPage() {
                     void sendContent(draft, pendingFile);
                   }}
                 >
-                  <button
-                    type="button"
-                    className="cu-chat__icon-btn"
-                    aria-label="Toggle emoji picker"
-                    onClick={() => setEmojiOpen((prev) => !prev)}
-                  >
+                  <button type="button" className="cu-chat__icon-btn" aria-label="Toggle emoji picker" onClick={() => setEmojiOpen((prev) => !prev)}>
                     😊
                   </button>
-                  <input
-                    ref={fileInputRef}
-                    type="file"
-                    accept={ACCEPTED_FILE_TYPES}
-                    style={{ display: 'none' }}
-                    onChange={(e) => stageFile(e.target.files?.[0] ?? null)}
-                  />
+                  <input ref={fileInputRef} type="file" accept={ACCEPTED_FILE_TYPES} style={{ display: 'none' }} onChange={(e) => stageFile(e.target.files?.[0] ?? null)} />
+                  <button type="button" className="cu-chat__icon-btn" aria-label="Attach file" title="Attach file (max 25 MB)" disabled={sending} onClick={() => fileInputRef.current?.click()}>
+                    📎
+                  </button>
                   <button
                     type="button"
-                    className="cu-chat__icon-btn"
-                    aria-label="Attach file"
-                    title="Attach photo, video, audio, or document (max 25 MB)"
+                    className={`cu-chat__icon-btn${recording ? ' cu-chat__icon-btn--active' : ''}`}
+                    aria-label={recording ? 'Stop voice note' : 'Record voice note'}
+                    title={recording ? 'Stop recording' : 'Voice note'}
                     disabled={sending}
-                    onClick={() => fileInputRef.current?.click()}
+                    onClick={() => void toggleVoiceRecording()}
                   >
-                    📎
+                    <MicSvg />
                   </button>
                   <textarea
                     className="cu-chat__textarea"
                     aria-label="Message"
                     rows={1}
-                    placeholder={pendingFile ? 'Add an optional caption...' : 'Type a message... (Enter to send, Shift+Enter for new line)'}
+                    placeholder={pendingFile ? 'Add an optional caption...' : 'Type a message...'}
                     value={draft}
                     onChange={(e) => {
-                      setDraft(e.target.value);
+                      updateDraft(e.target.value);
                       emitTyping(e.target.value);
                     }}
                     onKeyDown={(e) => {
@@ -1434,12 +1682,8 @@ export function ChatPage() {
                     }}
                     disabled={sending}
                   />
-                  <button
-                    type="submit"
-                    className="cu-btn cu-btn--primary"
-                    disabled={(!draft.trim() && !pendingFile) || sending}
-                  >
-                    {sending ? 'Sending...' : 'Send'}
+                  <button type="submit" className="cu-btn cu-btn--primary" disabled={(!draft.trim() && !pendingFile) || sending}>
+                    {editingMsg ? 'Save' : sending ? '...' : 'Send'}
                   </button>
                 </form>
               </div>
@@ -1451,23 +1695,26 @@ export function ChatPage() {
           <aside className="cu-chat__info-panel" aria-label="Conversation info">
             <div className="cu-chat__info-header">
               <strong>Details</strong>
-              <button type="button" className="cu-btn cu-btn--secondary cu-btn--sm" onClick={() => setInfoOpen(false)}>
-                Close
+              <button type="button" className="cu-btn cu-btn--secondary cu-btn--sm" onClick={() => setInfoOpen(false)}>Close</button>
+            </div>
+            <div style={{ display: 'flex', gap: '0.4rem', padding: '0.5rem 0.85rem', borderBottom: '1px solid var(--cu-color-border)' }}>
+              <button type="button" className="cu-btn cu-btn--secondary cu-btn--sm" onClick={() => void handleToggleConvPref(selected, { muted: !selected.muted })}>
+                {selected.muted ? 'Unmute' : 'Mute'}
               </button>
+              <button type="button" className="cu-btn cu-btn--secondary cu-btn--sm" onClick={() => void handleToggleConvPref(selected, { pinned: !selected.pinned })}>
+                {selected.pinned ? 'Unpin chat' : 'Pin chat'}
+              </button>
+              {typeof Notification !== 'undefined' && Notification.permission === 'default' && (
+                <button type="button" className="cu-btn cu-btn--secondary cu-btn--sm" onClick={() => void Notification.requestPermission()}>
+                  Alerts
+                </button>
+              )}
             </div>
             <div className="cu-chat__info-tabs">
-              <button
-                type="button"
-                className={`cu-chat__info-tab${infoTab === 'members' ? ' cu-chat__info-tab--active' : ''}`}
-                onClick={() => setInfoTab('members')}
-              >
+              <button type="button" className={`cu-chat__info-tab${infoTab === 'members' ? ' cu-chat__info-tab--active' : ''}`} onClick={() => setInfoTab('members')}>
                 Members ({selected.participants.length})
               </button>
-              <button
-                type="button"
-                className={`cu-chat__info-tab${infoTab === 'files' ? ' cu-chat__info-tab--active' : ''}`}
-                onClick={() => setInfoTab('files')}
-              >
+              <button type="button" className={`cu-chat__info-tab${infoTab === 'files' ? ' cu-chat__info-tab--active' : ''}`} onClick={() => setInfoTab('files')}>
                 Shared files
               </button>
             </div>
@@ -1482,10 +1729,7 @@ export function ChatPage() {
                         <span className="cu-chat__avatar cu-chat__avatar--sm">{getInitial(name)}</span>
                         {online && <span className="cu-chat__presence-dot" />}
                       </span>
-                      <span>
-                        {name}
-                        {p.userId === user?.id ? ' (You)' : ''}
-                      </span>
+                      <span>{name}{p.userId === user?.id ? ' (You)' : ''}</span>
                     </div>
                   );
                 })
@@ -1509,32 +1753,180 @@ export function ChatPage() {
         )}
       </section>
 
-      {lightbox && (
+      {ctxMenu && selected && (
         <div
-          className="cu-chat__lightbox"
-          role="dialog"
-          aria-modal="true"
-          aria-label={lightbox.alt}
-          onClick={() => setLightbox(null)}
+          className="cu-chat__ctx-menu"
+          style={{ left: ctxMenu.x, top: ctxMenu.y }}
+          onClick={(e) => e.stopPropagation()}
         >
-          <img src={lightbox.url} alt={lightbox.alt} onClick={(e) => e.stopPropagation()} />
+          <div className="cu-chat__ctx-react-row">
+            {REACT_EMOJIS.map((em) => (
+              <button
+                key={em}
+                type="button"
+                className="cu-chat__emoji-btn"
+                onClick={() => {
+                  void chatApi
+                    .toggleReaction(selected.conversationId, ctxMenu.msg.messageId, em)
+                    .then((u) => setMessages((prev) => prev.map((x) => (x.messageId === u.messageId ? u : x))));
+                  setCtxMenu(null);
+                }}
+              >
+                {em}
+              </button>
+            ))}
+          </div>
+          <button type="button" className="cu-chat__ctx-item" onClick={() => { setReplyTo(ctxMenu.msg); setCtxMenu(null); }}>Reply</button>
+          <button type="button" className="cu-chat__ctx-item" onClick={() => { setForwardMsgIds([ctxMenu.msg.messageId]); setCtxMenu(null); }}>Forward</button>
+          <button type="button" className="cu-chat__ctx-item" onClick={() => { setSelectMode(true); setSelectedMsgIds(new Set([ctxMenu.msg.messageId])); setCtxMenu(null); }}>Select & Forward</button>
+          <button
+            type="button"
+            className="cu-chat__ctx-item"
+            disabled={!canCopyMsg(ctxMenu.msg)}
+            onClick={() => { void navigator.clipboard?.writeText(ctxMenu.msg.content); setCtxMenu(null); }}
+          >
+            Copy
+          </button>
+          {canEditMsg(ctxMenu.msg, ctxMenu.openedAt) && (
+            <button type="button" className="cu-chat__ctx-item" onClick={() => { setEditingMsg(ctxMenu.msg); updateDraft(ctxMenu.msg.content); setCtxMenu(null); }}>
+              Edit
+            </button>
+          )}
+          <button
+            type="button"
+            className="cu-chat__ctx-item"
+            onClick={() => {
+              void chatApi
+                .toggleStar(selected.conversationId, ctxMenu.msg.messageId)
+                .then((u) => setMessages((prev) => prev.map((x) => (x.messageId === u.messageId ? u : x))));
+              setCtxMenu(null);
+            }}
+          >
+            {ctxMenu.msg.starredByMe ? 'Unstar' : 'Star'}
+          </button>
+          <button
+            type="button"
+            className="cu-chat__ctx-item"
+            onClick={() => {
+              void chatApi
+                .togglePinMessage(selected.conversationId, ctxMenu.msg.messageId)
+                .then((u) => setMessages((prev) => prev.map((x) => (x.messageId === u.messageId ? u : x))));
+              setCtxMenu(null);
+            }}
+          >
+            {ctxMenu.msg.pinned ? 'Unpin' : 'Pin'}
+          </button>
+          <button
+            type="button"
+            className="cu-chat__ctx-item"
+            onClick={() => {
+              void chatApi.getMessageInfo(selected.conversationId, ctxMenu.msg.messageId).then(setInfoModal);
+              setCtxMenu(null);
+            }}
+          >
+            Info
+          </button>
+          <button type="button" className="cu-chat__ctx-item cu-chat__ctx-item--danger" onClick={() => { setDeleteTarget(ctxMenu.msg); setCtxMenu(null); }}>
+            Delete
+          </button>
         </div>
       )}
 
+      {deleteTarget && selected && (
+        <div className="cu-chat__modal-backdrop" role="dialog" aria-modal="true" aria-label="Delete message" onClick={() => setDeleteTarget(null)}>
+          <div className="cu-chat__modal" onClick={(e) => e.stopPropagation()}>
+            <strong>Delete message?</strong>
+            <button
+              type="button"
+              className="cu-btn cu-btn--secondary"
+              onClick={() => {
+                void chatApi.hideMessageForMe(selected.conversationId, deleteTarget.messageId).then(() => {
+                  setMessages((prev) => prev.filter((m) => m.messageId !== deleteTarget.messageId));
+                  setDeleteTarget(null);
+                });
+              }}
+            >
+              Delete for me
+            </button>
+            {deleteTarget.senderId === user?.id && (
+              <button
+                type="button"
+                className="cu-btn cu-btn--primary"
+                style={{ background: 'var(--cu-danger, #dc2626)' }}
+                onClick={() => {
+                  void chatApi.deleteMessage(selected.conversationId, deleteTarget.messageId).then((deleted) => {
+                    setMessages((prev) => prev.map((m) => (m.messageId === deleted.messageId ? deleted : m)));
+                    setSharedFiles((prev) => prev.filter((m) => m.messageId !== deleted.messageId));
+                    setDeleteTarget(null);
+                  });
+                }}
+              >
+                Delete for everyone
+              </button>
+            )}
+            <button type="button" className="cu-btn cu-btn--secondary" onClick={() => setDeleteTarget(null)}>Cancel</button>
+          </div>
+        </div>
+      )}
+
+      {infoModal && (
+        <div className="cu-chat__modal-backdrop" role="dialog" aria-modal="true" aria-label="Message info" onClick={() => setInfoModal(null)}>
+          <div className="cu-chat__modal" onClick={(e) => e.stopPropagation()}>
+            <div className="cu-chat__item-row">
+              <strong>Message info</strong>
+              <button type="button" className="cu-btn cu-btn--secondary cu-btn--sm" onClick={() => setInfoModal(null)}>Close</button>
+            </div>
+            <div className="cu-chat__meta">Sent: {new Date(infoModal.sentAt).toLocaleString()}</div>
+            {infoModal.editedAt && <div className="cu-chat__meta">Edited: {new Date(infoModal.editedAt).toLocaleString()}</div>}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
+              {infoModal.participants.map((p) => (
+                <div key={p.userId} className="cu-chat__item-row" style={{ fontSize: '0.84rem' }}>
+                  <span>{formatMemberDisplayName(p.userId, profiles)}</span>
+                  <span className="cu-chat__meta" style={{ marginTop: 0 }}>
+                    {p.read && p.readAt ? `Read ${formatTime(p.readAt)}` : 'Not read yet'}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {forwardMsgIds && (
+        <ForwardModal
+          conversations={conversations}
+          getTitle={getConversationTitle}
+          count={forwardMsgIds.length}
+          onConfirm={async (targetIds) => {
+            await chatApi.forwardMessages(forwardMsgIds, targetIds);
+            setSelectMode(false);
+            setSelectedMsgIds(new Set());
+            setNotice(`Forwarded to ${targetIds.length} ${targetIds.length === 1 ? 'chat' : 'chats'}.`);
+          }}
+          onClose={() => setForwardMsgIds(null)}
+        />
+      )}
+
+      {viewer && (
+        <FileViewerModal
+          message={viewer.msg}
+          objectUrl={viewer.url}
+          allImages={allChatImages}
+          onSelectImage={(msg, url) => setViewer({ msg, url })}
+          onForward={(msg) => {
+            setViewer(null);
+            setForwardMsgIds([msg.messageId]);
+          }}
+          onClose={() => setViewer(null)}
+        />
+      )}
+
       {newChatOpen && (
-        <div
-          className="cu-chat__modal-backdrop"
-          role="dialog"
-          aria-modal="true"
-          aria-label="New chat"
-          onClick={() => setNewChatOpen(false)}
-        >
+        <div className="cu-chat__modal-backdrop" role="dialog" aria-modal="true" aria-label="New chat" onClick={() => setNewChatOpen(false)}>
           <div className="cu-chat__modal" onClick={(e) => e.stopPropagation()}>
             <div className="cu-chat__item-row">
               <strong>New chat</strong>
-              <button type="button" className="cu-btn cu-btn--secondary cu-btn--sm" onClick={() => setNewChatOpen(false)}>
-                Close
-              </button>
+              <button type="button" className="cu-btn cu-btn--secondary cu-btn--sm" onClick={() => setNewChatOpen(false)}>Close</button>
             </div>
             <div style={{ display: 'flex', gap: '0.4rem' }}>
               <input
@@ -1544,13 +1936,9 @@ export function ChatPage() {
                 placeholder="Search users by name or email..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') void handleSearch();
-                }}
+                onKeyDown={(e) => { if (e.key === 'Enter') void handleSearch(); }}
               />
-              <button type="button" className="cu-btn cu-btn--secondary" onClick={() => void handleSearch()}>
-                Find
-              </button>
+              <button type="button" className="cu-btn cu-btn--secondary" onClick={() => void handleSearch()}>Find</button>
             </div>
             {searchResults.length > 0 && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
@@ -1565,11 +1953,7 @@ export function ChatPage() {
                         </div>
                       </div>
                       {isFriend ? (
-                        <button
-                          type="button"
-                          className="cu-btn cu-btn--primary cu-btn--sm"
-                          onClick={() => void handleStartDirect(u.userId)}
-                        >
+                        <button type="button" className="cu-btn cu-btn--primary cu-btn--sm" onClick={() => void handleStartDirect(u.userId)}>
                           Message
                         </button>
                       ) : (
@@ -1584,9 +1968,7 @@ export function ChatPage() {
             )}
             {groupsWithoutConversation.length > 0 && (
               <div>
-                <div className="cu-chat__meta" style={{ marginBottom: '0.35rem', fontWeight: 600 }}>
-                  Open a group chat
-                </div>
+                <div className="cu-chat__meta" style={{ marginBottom: '0.35rem', fontWeight: 600 }}>Open a group chat</div>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem' }}>
                   {groupsWithoutConversation.map((g) => (
                     <button

@@ -1,11 +1,16 @@
 package com.circleup.chat.controller;
 
+import com.circleup.chat.dto.ChatDtos.ConversationPreferencesRequest;
 import com.circleup.chat.dto.ChatDtos.ConversationResponse;
 import com.circleup.chat.dto.ChatDtos.CreateDirectConversationRequest;
+import com.circleup.chat.dto.ChatDtos.EditMessageRequest;
+import com.circleup.chat.dto.ChatDtos.ForwardRequest;
+import com.circleup.chat.dto.ChatDtos.MessageInfoResponse;
 import com.circleup.chat.dto.ChatDtos.MessagePageResponse;
 import com.circleup.chat.dto.ChatDtos.MessageResponse;
 import com.circleup.chat.dto.ChatDtos.ParticipantResponse;
 import com.circleup.chat.dto.ChatDtos.PresenceResponse;
+import com.circleup.chat.dto.ChatDtos.ReactRequest;
 import com.circleup.chat.dto.ChatDtos.SendMessageRequest;
 import com.circleup.chat.dto.ChatDtos.TypingRequest;
 import com.circleup.chat.dto.ChatDtos.UpdateReadPositionRequest;
@@ -22,6 +27,7 @@ import org.springframework.security.authentication.InsufficientAuthenticationExc
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -142,6 +148,88 @@ public class ChatController {
 	) {
 		UUID callerId = extractUserId(authentication);
 		return ResponseEntity.ok(chatService.deleteOwnMessage(callerId, conversationId, messageId));
+	}
+
+	@PatchMapping("/conversations/{conversationId}/messages/{messageId}")
+	public ResponseEntity<MessageResponse> editMessage(
+			@PathVariable UUID conversationId,
+			@PathVariable UUID messageId,
+			@Valid @RequestBody EditMessageRequest request,
+			Authentication authentication
+	) {
+		UUID callerId = extractUserId(authentication);
+		return ResponseEntity.ok(chatService.editOwnMessage(callerId, conversationId, messageId, request.content()));
+	}
+
+	@PostMapping("/conversations/{conversationId}/messages/{messageId}/hide")
+	public ResponseEntity<Void> hideMessageForMe(
+			@PathVariable UUID conversationId,
+			@PathVariable UUID messageId,
+			Authentication authentication
+	) {
+		UUID callerId = extractUserId(authentication);
+		chatService.hideMessageForMe(callerId, conversationId, messageId);
+		return ResponseEntity.noContent().build();
+	}
+
+	@PostMapping("/conversations/{conversationId}/messages/{messageId}/reactions")
+	public ResponseEntity<MessageResponse> toggleReaction(
+			@PathVariable UUID conversationId,
+			@PathVariable UUID messageId,
+			@Valid @RequestBody ReactRequest request,
+			Authentication authentication
+	) {
+		UUID callerId = extractUserId(authentication);
+		return ResponseEntity.ok(chatService.toggleReaction(callerId, conversationId, messageId, request.emoji()));
+	}
+
+	@PostMapping("/conversations/{conversationId}/messages/{messageId}/star")
+	public ResponseEntity<MessageResponse> toggleStar(
+			@PathVariable UUID conversationId,
+			@PathVariable UUID messageId,
+			Authentication authentication
+	) {
+		UUID callerId = extractUserId(authentication);
+		return ResponseEntity.ok(chatService.toggleStar(callerId, conversationId, messageId));
+	}
+
+	@PostMapping("/conversations/{conversationId}/messages/{messageId}/pin")
+	public ResponseEntity<MessageResponse> togglePinMessage(
+			@PathVariable UUID conversationId,
+			@PathVariable UUID messageId,
+			Authentication authentication
+	) {
+		UUID callerId = extractUserId(authentication);
+		return ResponseEntity.ok(chatService.togglePinMessage(callerId, conversationId, messageId));
+	}
+
+	@GetMapping("/conversations/{conversationId}/messages/{messageId}/info")
+	public ResponseEntity<MessageInfoResponse> getMessageInfo(
+			@PathVariable UUID conversationId,
+			@PathVariable UUID messageId,
+			Authentication authentication
+	) {
+		UUID callerId = extractUserId(authentication);
+		return ResponseEntity.ok(chatService.getMessageInfo(callerId, conversationId, messageId));
+	}
+
+	@PatchMapping("/conversations/{conversationId}/preferences")
+	public ResponseEntity<ConversationResponse> updatePreferences(
+			@PathVariable UUID conversationId,
+			@RequestBody ConversationPreferencesRequest request,
+			Authentication authentication
+	) {
+		UUID callerId = extractUserId(authentication);
+		return ResponseEntity.ok(chatService.updatePreferences(callerId, conversationId, request));
+	}
+
+	@PostMapping("/messages/forward")
+	public ResponseEntity<List<MessageResponse>> forwardMessages(
+			@Valid @RequestBody ForwardRequest request,
+			Authentication authentication
+	) {
+		UUID callerId = extractUserId(authentication);
+		return ResponseEntity.status(HttpStatus.CREATED).body(chatService.forwardMessages(callerId, request));
 	}
 
 	@GetMapping("/conversations/{conversationId}/messages/search")

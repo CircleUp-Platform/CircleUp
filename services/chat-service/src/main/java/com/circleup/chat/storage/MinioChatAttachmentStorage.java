@@ -1,6 +1,8 @@
 package com.circleup.chat.storage;
 
 import io.minio.BucketExistsArgs;
+import io.minio.CopyObjectArgs;
+import io.minio.CopySource;
 import io.minio.GetObjectArgs;
 import io.minio.MakeBucketArgs;
 import io.minio.MinioClient;
@@ -106,6 +108,23 @@ public class MinioChatAttachmentStorage implements ChatAttachmentStorage {
 		} catch (Exception ex) {
 			log.error("Failed to retrieve chat attachment key={} ({})", objectKey, ex.getClass().getSimpleName());
 			throw new RuntimeException("Failed to retrieve attachment from object storage.", ex);
+		}
+	}
+
+	@Override
+	public void copyObject(String sourceObjectKey, String targetObjectKey) {
+		try {
+			requireClient().copyObject(
+					CopyObjectArgs.builder()
+							.bucket(bucket)
+							.object(targetObjectKey)
+							.source(CopySource.builder().bucket(bucket).object(sourceObjectKey).build())
+							.build()
+			);
+		} catch (Exception ex) {
+			log.error("Failed to copy chat attachment from={} to={} ({})",
+					sourceObjectKey, targetObjectKey, ex.getClass().getSimpleName());
+			throw new RuntimeException("Failed to copy attachment in object storage.", ex);
 		}
 	}
 

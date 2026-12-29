@@ -61,6 +61,18 @@ public class Message {
 	@Column(name = "attachment_category", length = 20)
 	private String attachmentCategory;
 
+	@Column(name = "forwarded", nullable = false)
+	private boolean forwarded;
+
+	@Column(name = "pinned", nullable = false)
+	private boolean pinned;
+
+	@Column(name = "pinned_at")
+	private Instant pinnedAt;
+
+	@Column(name = "pinned_by")
+	private UUID pinnedBy;
+
 	protected Message() {}
 
 	public Message(UUID id, UUID conversationId, UUID senderId, String content, MessageType messageType, Instant createdAt) {
@@ -91,6 +103,27 @@ public class Message {
 		this.replyToMessageId = replyToMessageId;
 	}
 
+	public void setForwarded(boolean forwarded) {
+		this.forwarded = forwarded;
+	}
+
+	public void edit(String newContent, Instant now) {
+		this.content = newContent;
+		this.editedAt = now;
+	}
+
+	public void togglePin(UUID actorId, Instant now) {
+		if (this.pinned) {
+			this.pinned = false;
+			this.pinnedAt = null;
+			this.pinnedBy = null;
+		} else {
+			this.pinned = true;
+			this.pinnedAt = now;
+			this.pinnedBy = actorId;
+		}
+	}
+
 	public void softDelete(Instant now) {
 		this.deletedAt = now;
 		this.content = "This message was deleted";
@@ -117,4 +150,8 @@ public class Message {
 	public UUID getReplyToMessageId() { return replyToMessageId; }
 	public String getAttachmentObjectKey() { return attachmentObjectKey; }
 	public String getAttachmentCategory() { return attachmentCategory; }
+	public boolean isForwarded() { return forwarded; }
+	public boolean isPinned() { return pinned; }
+	public Instant getPinnedAt() { return pinnedAt; }
+	public UUID getPinnedBy() { return pinnedBy; }
 }

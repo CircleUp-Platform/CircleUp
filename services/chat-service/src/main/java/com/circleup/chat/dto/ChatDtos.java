@@ -43,6 +43,28 @@ public final class ChatDtos {
 
 	public record TypingRequest(boolean typing) {}
 
+	public record EditMessageRequest(@Size(max = 4000) String content) {}
+
+	public record ReactRequest(@Size(min = 1, max = 16) String emoji) {}
+
+	public record ForwardRequest(
+			@NotNull List<UUID> messageIds,
+			@NotNull List<UUID> targetConversationIds
+	) {}
+
+	public record ConversationPreferencesRequest(Boolean muted, Boolean pinned) {}
+
+	public record ReactionSummary(String emoji, long count, boolean reactedByMe) {}
+
+	public record MessageInfoResponse(
+			UUID messageId,
+			Instant sentAt,
+			Instant editedAt,
+			List<ParticipantReadStatus> participants
+	) {}
+
+	public record ParticipantReadStatus(UUID userId, boolean read, Instant readAt) {}
+
 	public record PresenceResponse(Map<String, Boolean> online) {}
 
 	public record ParticipantResponse(
@@ -67,7 +89,11 @@ public final class ChatDtos {
 			String attachmentFilename,
 			UUID replyToMessageId,
 			String attachmentCategory,
-			boolean hasPrivateAttachment
+			boolean hasPrivateAttachment,
+			boolean forwarded,
+			boolean pinned,
+			boolean starredByMe,
+			List<ReactionSummary> reactions
 	) {
 		public MessageResponse(
 				UUID messageId,
@@ -80,7 +106,7 @@ public final class ChatDtos {
 				Instant deletedAt
 		) {
 			this(messageId, conversationId, senderId, content, messageType, createdAt, editedAt, deletedAt,
-					null, null, null, null, null, null, false);
+					null, null, null, null, null, null, false, false, false, false, List.of());
 		}
 	}
 
@@ -93,8 +119,24 @@ public final class ChatDtos {
 			Instant updatedAt,
 			List<ParticipantResponse> participants,
 			MessageResponse lastMessage,
-			long unreadCount
-	) {}
+			long unreadCount,
+			boolean muted,
+			boolean pinned
+	) {
+		public ConversationResponse(
+				UUID conversationId,
+				ConversationType type,
+				UUID groupId,
+				UUID createdBy,
+				Instant createdAt,
+				Instant updatedAt,
+				List<ParticipantResponse> participants,
+				MessageResponse lastMessage,
+				long unreadCount
+		) {
+			this(conversationId, type, groupId, createdBy, createdAt, updatedAt, participants, lastMessage, unreadCount, false, false);
+		}
+	}
 
 	public record MessagePageResponse(
 			List<MessageResponse> items,
@@ -122,6 +164,7 @@ public final class ChatDtos {
 			Boolean typing
 	) {
 		public static final String TYPE_MESSAGE_CREATED = "MESSAGE_CREATED";
+		public static final String TYPE_MESSAGE_UPDATED = "MESSAGE_UPDATED";
 		public static final String TYPE_MESSAGE_DELETED = "MESSAGE_DELETED";
 		public static final String TYPE_READ_UPDATED = "READ_UPDATED";
 		public static final String TYPE_TYPING = "TYPING";
