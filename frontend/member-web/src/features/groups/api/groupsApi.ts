@@ -1,4 +1,5 @@
 import { httpClient } from '../../../shared/api/httpClient';
+import { getCachedGroups, invalidateGroupsCache } from './groupsCache';
 import type {
   CreateGroupRequest,
   GroupDetails,
@@ -17,10 +18,12 @@ export const groupsApi = {
     memberUserId: string,
     includeArchived = false,
   ): Promise<GroupSummary[]> {
-    const response = await httpClient.get<GroupSummary[]>('/groups', {
-      params: includeArchived ? { memberUserId, includeArchived: true } : { memberUserId },
+    return getCachedGroups(memberUserId, includeArchived, async () => {
+      const response = await httpClient.get<GroupSummary[]>('/groups', {
+        params: includeArchived ? { memberUserId, includeArchived: true } : { memberUserId },
+      });
+      return response.data;
     });
-    return response.data;
   },
 
   async getGroupById(groupId: string): Promise<GroupDetails> {
@@ -30,16 +33,19 @@ export const groupsApi = {
 
   async createGroup(payload: CreateGroupRequest): Promise<GroupDetails> {
     const response = await httpClient.post<GroupDetails>('/groups', payload);
+    invalidateGroupsCache();
     return response.data;
   },
 
   async updateGroup(groupId: string, payload: UpdateGroupRequest): Promise<GroupDetails> {
     const response = await httpClient.put<GroupDetails>(`/groups/${groupId}`, payload);
+    invalidateGroupsCache();
     return response.data;
   },
 
   async archiveGroup(groupId: string): Promise<GroupDetails> {
     const response = await httpClient.post<GroupDetails>(`/groups/${groupId}/archive`);
+    invalidateGroupsCache();
     return response.data;
   },
 
@@ -57,14 +63,17 @@ export const groupsApi = {
       `/groups/${groupId}/members/${userId}/role`,
       { role },
     );
+    invalidateGroupsCache();
     return response.data;
   },
 
   async removeMember(groupId: string, userId: string): Promise<void> {
     await httpClient.delete(`/groups/${groupId}/members/${userId}`);
+    invalidateGroupsCache();
   },
 
   async leaveGroup(groupId: string): Promise<void> {
     await httpClient.post(`/groups/${groupId}/leave`);
+    invalidateGroupsCache();
   },
 };

@@ -3,6 +3,7 @@ import type { AxiosResponse } from 'axios';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { httpClient } from '../../../shared/api/httpClient';
 import { GroupsPage } from '../GroupsPage';
+import { clearGroupsCache } from '../api/groupsCache';
 import { clearMemberProfileCache } from '../utils/memberProfiles';
 import type { GroupDetails, GroupSummary } from '../types';
 
@@ -54,6 +55,7 @@ function resolvedWith<T>(data: T): AxiosResponse<T> {
 
 describe('GroupsPage', () => {
   beforeEach(() => {
+    clearGroupsCache();
     clearMemberProfileCache();
     mockedGet.mockReset();
     mockedPost.mockReset();
