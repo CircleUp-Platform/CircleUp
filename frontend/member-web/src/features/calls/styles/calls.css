@@ -351,6 +351,37 @@
   color: var(--cu-color-text-muted);
 }
 
+.cu-calls-grid--many {
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+}
+
+@media (min-width: 1200px) {
+  .cu-calls-grid--many {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+.cu-calls-tile--screenshare {
+  grid-column: 1 / -1;
+  max-height: calc(100dvh - 260px);
+}
+
+.cu-calls-video--contain {
+  object-fit: contain;
+  background: #060d0e;
+}
+
+.cu-calls-ctrl-btn--active {
+  background: rgba(20, 184, 166, 0.28);
+  border-color: rgba(45, 212, 191, 0.55);
+  color: #99f6e4;
+}
+
+.cu-calls-status-tag--warn {
+  background: rgba(245, 158, 11, 0.18);
+  color: #b45309;
+}
+
 .cu-calls-status-tag--active {
   background: var(--cu-color-success-soft);
   color: var(--cu-color-success);
