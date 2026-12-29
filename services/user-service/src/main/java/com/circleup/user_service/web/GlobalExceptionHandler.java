@@ -17,7 +17,9 @@ import com.circleup.user_service.exception.EmailAlreadyInUseException;
 import com.circleup.user_service.exception.FriendRequestConflictException;
 import com.circleup.user_service.exception.FriendRequestNotFoundException;
 import com.circleup.user_service.exception.FriendshipNotFoundException;
+import com.circleup.user_service.exception.RateLimitExceededException;
 import com.circleup.user_service.exception.UserAlreadyExistsException;
+import com.circleup.user_service.exception.UserBlockedException;
 import com.circleup.user_service.exception.UserNotFoundException;
 
 import jakarta.servlet.http.HttpServletRequest;
@@ -64,6 +66,18 @@ public class GlobalExceptionHandler {
     public ResponseEntity<ErrorResponse> handleFriendRequestConflict(FriendRequestConflictException ex,
             HttpServletRequest request) {
         return build(HttpStatus.CONFLICT, ex.getCode(), ex.getMessage(), request, null);
+    }
+
+    @ExceptionHandler(UserBlockedException.class)
+    public ResponseEntity<ErrorResponse> handleUserBlocked(UserBlockedException ex,
+            HttpServletRequest request) {
+        return build(HttpStatus.FORBIDDEN, "USER_BLOCKED", ex.getMessage(), request, null);
+    }
+
+    @ExceptionHandler(RateLimitExceededException.class)
+    public ResponseEntity<ErrorResponse> handleRateLimit(RateLimitExceededException ex,
+            HttpServletRequest request) {
+        return build(HttpStatus.TOO_MANY_REQUESTS, "RATE_LIMIT_EXCEEDED", ex.getMessage(), request, null);
     }
 
     @ExceptionHandler(AccessDeniedException.class)

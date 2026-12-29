@@ -10,6 +10,15 @@ public record FriendSummaryDTO(
         String fullName,
         String email,
         String profileImage,
-        Instant friendsSince
+        Instant friendsSince,
+        boolean favorite
 ) {
+    public FriendSummaryDTO(
+            String userId,
+            String fullName,
+            String email,
+            String profileImage,
+            Instant friendsSince) {
+        this(userId, fullName, email, profileImage, friendsSince, false);
+    }
 }

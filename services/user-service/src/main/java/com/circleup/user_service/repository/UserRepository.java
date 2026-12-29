@@ -26,13 +26,34 @@ public interface UserRepository extends JpaRepository<User, String> {
     @Query("""
             SELECT u FROM User u
             WHERE u.userId <> :excludeUserId
-              AND (LOWER(u.userId) = LOWER(:query)
-                   OR LOWER(u.fullName) LIKE LOWER(CONCAT('%', :query, '%'))
-                   OR LOWER(u.email) LIKE LOWER(CONCAT('%', :query, '%')))
+              AND (LOWER(u.email) = LOWER(:query)
+                   OR LOWER(u.fullName) LIKE LOWER(CONCAT('%', :query, '%')))
             ORDER BY u.fullName ASC, u.email ASC
             """)
     List<User> searchByNameOrEmailExcludingUser(
             @Param("query") String query,
+            @Param("excludeUserId") String excludeUserId,
+            Pageable pageable);
+
+    @Query("""
+            SELECT u FROM User u
+            WHERE u.userId <> :excludeUserId
+              AND LOWER(u.email) = LOWER(:email)
+            ORDER BY u.fullName ASC
+            """)
+    List<User> searchByExactEmailExcludingUser(
+            @Param("email") String email,
+            @Param("excludeUserId") String excludeUserId,
+            Pageable pageable);
+
+    @Query("""
+            SELECT u FROM User u
+            WHERE u.userId <> :excludeUserId
+              AND LOWER(u.fullName) LIKE LOWER(CONCAT('%', :nameQuery, '%'))
+            ORDER BY u.fullName ASC
+            """)
+    List<User> searchByNameExcludingUser(
+            @Param("nameQuery") String nameQuery,
             @Param("excludeUserId") String excludeUserId,
             Pageable pageable);
 }

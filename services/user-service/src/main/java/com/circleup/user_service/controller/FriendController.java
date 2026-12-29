@@ -10,11 +10,16 @@ import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.circleup.user_service.dto.AcceptInviteResponseDTO;
+import com.circleup.user_service.dto.BlockedUserDTO;
+import com.circleup.user_service.dto.FavoriteToggleResponseDTO;
+import com.circleup.user_service.dto.FriendInviteLinkDTO;
 import com.circleup.user_service.dto.FriendRequestResponseDTO;
 import com.circleup.user_service.dto.FriendSummaryDTO;
 import com.circleup.user_service.dto.FriendshipCheckResponseDTO;
@@ -100,6 +105,71 @@ public class FriendController {
             @RequestParam(name = "size", defaultValue = "20") int size) {
         String callerUserId = JwtClaimsValidator.canonicalUuid(jwt.getSubject());
         return friendService.listFriends(callerUserId, page, size);
+    }
+
+    @GetMapping("/blocks")
+    public List<BlockedUserDTO> listBlockedUsers(@AuthenticationPrincipal Jwt jwt) {
+        String callerUserId = JwtClaimsValidator.canonicalUuid(jwt.getSubject());
+        return friendService.listBlockedUsers(callerUserId);
+    }
+
+    @PostMapping("/blocks/{userId}")
+    public ResponseEntity<Void> blockUser(
+            @AuthenticationPrincipal Jwt jwt,
+            @PathVariable String userId) {
+        String callerUserId = JwtClaimsValidator.canonicalUuid(jwt.getSubject());
+        friendService.blockUser(callerUserId, userId);
+        return ResponseEntity.noContent().build();
+    }
+
+    @DeleteMapping("/blocks/{userId}")
+    public ResponseEntity<Void> unblockUser(
+            @AuthenticationPrincipal Jwt jwt,
+            @PathVariable String userId) {
+        String callerUserId = JwtClaimsValidator.canonicalUuid(jwt.getSubject());
+        friendService.unblockUser(callerUserId, userId);
+        return ResponseEntity.noContent().build();
+    }
+
+    @PostMapping("/invites")
+    public ResponseEntity<FriendInviteLinkDTO> createInviteLink(
+            @AuthenticationPrincipal Jwt jwt,
+            @RequestParam(name = "ttlHours", required = false) Integer ttlHours) {
+        String callerUserId = JwtClaimsValidator.canonicalUuid(jwt.getSubject());
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(friendService.createInviteLink(callerUserId, ttlHours));
+    }
+
+    @GetMapping("/invites")
+    public List<FriendInviteLinkDTO> listInviteLinks(@AuthenticationPrincipal Jwt jwt) {
+        String callerUserId = JwtClaimsValidator.canonicalUuid(jwt.getSubject());
+        return friendService.listInviteLinks(callerUserId);
+    }
+
+    @DeleteMapping("/invites/{inviteId}")
+    public ResponseEntity<Void> revokeInviteLink(
+            @AuthenticationPrincipal Jwt jwt,
+            @PathVariable String inviteId) {
+        String callerUserId = JwtClaimsValidator.canonicalUuid(jwt.getSubject());
+        friendService.revokeInviteLink(callerUserId, inviteId);
+        return ResponseEntity.noContent().build();
+    }
+
+    @PostMapping("/invites/{token}/accept")
+    public AcceptInviteResponseDTO acceptInviteLink(
+            @AuthenticationPrincipal Jwt jwt,
+            @PathVariable String token) {
+        String callerUserId = JwtClaimsValidator.canonicalUuid(jwt.getSubject());
+        return friendService.acceptInviteLink(callerUserId, token);
+    }
+
+    @PutMapping("/{userId}/favorite")
+    public FavoriteToggleResponseDTO setFavorite(
+            @AuthenticationPrincipal Jwt jwt,
+            @PathVariable String userId,
+            @RequestParam(name = "favorite", defaultValue = "true") boolean favorite) {
+        String callerUserId = JwtClaimsValidator.canonicalUuid(jwt.getSubject());
+        return friendService.setFavorite(callerUserId, userId, favorite);
     }
 
     @GetMapping("/{userId}/status")

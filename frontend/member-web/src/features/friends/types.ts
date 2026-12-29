@@ -26,6 +26,7 @@ export interface FriendSummary {
   email: string | null;
   profileImage: string | null;
   friendsSince: string;
+  favorite?: boolean;
 }
 
 export interface FriendshipStatusResponse {
@@ -39,4 +40,31 @@ export interface FriendshipCheckResponse {
   userId2: string;
   areFriends: boolean;
   status: 'FRIENDS' | 'NONE';
+}
+
+export interface BlockedUser {
+  userId: string;
+  fullName: string | null;
+  profileImage: string | null;
+  blockedAt: string;
+}
+
+export interface FriendInviteLink {
+  inviteId: string;
+  token: string | null;
+  expiresAt: string;
+  revoked: boolean;
+  createdAt: string;
+}
+
+export interface FavoriteToggleResponse {
+  friendUserId: string;
+  favorite: boolean;
+}
+
+export interface AcceptInviteResponse {
+  inviterUserId: string;
+  inviterFullName: string | null;
+  status: 'FRIENDS' | 'ALREADY_FRIENDS' | 'REQUEST_SENT';
+  requestId: string | null;
 }

@@ -181,9 +181,9 @@ class UserServiceTest {
     }
 
     @Test
-    void searchUsersNormalizesQueryExcludesCallerAndOmitsBio() {
+    void searchUsersNormalizesQueryExcludesCallerAndOmitsBioAndNonFriendEmail() {
         User bob = storedUser("u2", "Bob Smith", "bob@example.com");
-        when(userRepository.searchByNameOrEmailExcludingUser(
+        when(userRepository.searchByNameExcludingUser(
                 org.mockito.ArgumentMatchers.eq("bob"),
                 org.mockito.ArgumentMatchers.eq("u1"),
                 any(org.springframework.data.domain.Pageable.class)))
@@ -194,16 +194,33 @@ class UserServiceTest {
         assertEquals(1, results.size());
         assertEquals("u2", results.get(0).userId());
         assertEquals("Bob Smith", results.get(0).fullName());
-        assertEquals("bob@example.com", results.get(0).email());
+        // Non-friends never expose email in search results.
+        org.junit.jupiter.api.Assertions.assertNull(results.get(0).email());
         assertEquals("original image", results.get(0).profileImage());
+    }
+
+    @Test
+    void searchUsersMatchesEmailExactly() {
+        User bob = storedUser("u2", "Bob Smith", "bob@example.com");
+        when(userRepository.searchByExactEmailExcludingUser(
+                org.mockito.ArgumentMatchers.eq("bob@example.com"),
+                org.mockito.ArgumentMatchers.eq("u1"),
+                any(org.springframework.data.domain.Pageable.class)))
+                .thenReturn(java.util.List.of(bob));
+
+        var results = userService.searchUsers("  BOB@Example.com  ", "u1", 10);
+        assertEquals(1, results.size());
+        assertEquals("u2", results.get(0).userId());
+        org.junit.jupiter.api.Assertions.assertNull(results.get(0).email());
     }
 
     @Test
     void searchUsersRejectsShortQueryAndInvalidLimit() {
         assertThrows(IllegalArgumentException.class, () -> userService.searchUsers("a", "u1", 10));
+        assertThrows(IllegalArgumentException.class, () -> userService.searchUsers("ab", "u1", 10));
         assertThrows(IllegalArgumentException.class, () -> userService.searchUsers("   ", "u1", 10));
-        assertThrows(IllegalArgumentException.class, () -> userService.searchUsers("ab", "u1", 0));
-        assertThrows(IllegalArgumentException.class, () -> userService.searchUsers("ab", "u1", 21));
+        assertThrows(IllegalArgumentException.class, () -> userService.searchUsers("abc", "u1", 0));
+        assertThrows(IllegalArgumentException.class, () -> userService.searchUsers("abc", "u1", 21));
     }
 
     @Test

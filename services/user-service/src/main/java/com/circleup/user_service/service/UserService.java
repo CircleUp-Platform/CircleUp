@@ -1,6 +1,8 @@
 package com.circleup.user_service.service;
 
+import java.time.Duration;
 import java.util.Collection;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -18,11 +20,15 @@ import com.circleup.user_service.dto.UserCreateRequestDTO;
 import com.circleup.user_service.dto.UserResponseDTO;
 import com.circleup.user_service.dto.UserSearchResultDTO;
 import com.circleup.user_service.dto.UserUpdateRequestDTO;
+import com.circleup.user_service.entity.FriendshipId;
 import com.circleup.user_service.entity.User;
 import com.circleup.user_service.exception.EmailAlreadyInUseException;
 import com.circleup.user_service.exception.UserAlreadyExistsException;
 import com.circleup.user_service.exception.UserNotFoundException;
+import com.circleup.user_service.repository.FriendshipRepository;
+import com.circleup.user_service.repository.UserBlockRepository;
 import com.circleup.user_service.repository.UserRepository;
+import com.circleup.user_service.security.SimpleRateLimiter;
 
 /**
  * Business layer for user profiles.
@@ -38,32 +44,59 @@ import com.circleup.user_service.repository.UserRepository;
 public class UserService {
 
     static final String PRIMARY_KEY_CONSTRAINT = "pk_users";
-    static final int MIN_SEARCH_QUERY_LENGTH = 2;
+    static final int MIN_SEARCH_QUERY_LENGTH = 3;
     static final int MAX_SEARCH_QUERY_LENGTH = 100;
     static final int DEFAULT_SEARCH_LIMIT = 10;
     static final int MAX_SEARCH_LIMIT = 20;
     static final int MAX_BATCH_LOOKUP_SIZE = 100;
+    static final int SEARCH_RATE_LIMIT_PER_MINUTE = 30;
     private static final String POSTGRES_UNIQUE_VIOLATION_SQL_STATE = "23505";
 
     private final UserRepository userRepository;
     private final UserProfileCacheService profileCacheService;
+    private final FriendshipRepository friendshipRepository;
+    private final UserBlockRepository userBlockRepository;
+    private final SimpleRateLimiter rateLimiter;
 
     @Autowired
-    public UserService(UserRepository userRepository, UserProfileCacheService profileCacheService) {
+    public UserService(
+            UserRepository userRepository,
+            UserProfileCacheService profileCacheService,
+            FriendshipRepository friendshipRepository,
+            UserBlockRepository userBlockRepository,
+            SimpleRateLimiter rateLimiter) {
         this.userRepository = userRepository;
         this.profileCacheService = profileCacheService;
+        this.friendshipRepository = friendshipRepository;
+        this.userBlockRepository = userBlockRepository;
+        this.rateLimiter = rateLimiter;
+    }
+
+    /**
+     * Backwards-compatible constructor for unit tests without Valkey cache or friend/block repos.
+     */
+    public UserService(UserRepository userRepository, UserProfileCacheService profileCacheService) {
+        this(userRepository, profileCacheService, null, null, null);
     }
 
     /**
      * Backwards-compatible constructor for unit tests without Valkey cache.
      */
     public UserService(UserRepository userRepository) {
-        this(userRepository, null);
+        this(userRepository, null, null, null, null);
     }
 
     @Transactional(readOnly = true)
     public List<UserSearchResultDTO> searchUsers(String rawQuery, String callerUserId, int limit) {
+        if (rateLimiter != null && callerUserId != null) {
+            rateLimiter.checkAllowed(
+                    "user-search:" + callerUserId,
+                    SEARCH_RATE_LIMIT_PER_MINUTE,
+                    Duration.ofMinutes(1),
+                    "Too many search requests. Please wait a moment and try again.");
+        }
         String normalizedQuery = rawQuery == null ? "" : rawQuery.trim().toLowerCase(Locale.ROOT);
+        boolean looksLikeEmail = normalizedQuery.contains("@");
         if (normalizedQuery.length() < MIN_SEARCH_QUERY_LENGTH
                 || normalizedQuery.length() > MAX_SEARCH_QUERY_LENGTH) {
             throw new IllegalArgumentException(
@@ -74,14 +107,32 @@ public class UserService {
             throw new IllegalArgumentException(
                     "Search limit must be between 1 and " + MAX_SEARCH_LIMIT + ".");
         }
-        return userRepository
-                .searchByNameOrEmailExcludingUser(normalizedQuery, callerUserId, PageRequest.of(0, limit))
-                .stream()
-                .map(user -> new UserSearchResultDTO(
-                        user.getUserId(),
-                        user.getFullName(),
-                        user.getEmail(),
-                        user.getProfileImage()))
+
+        // Fetch slightly more rows if block filtering is active so pagination stays full.
+        int fetchSize = userBlockRepository != null ? Math.min(limit + 20, 50) : limit;
+        List<User> matched = looksLikeEmail
+                ? userRepository.searchByExactEmailExcludingUser(normalizedQuery, callerUserId, PageRequest.of(0, fetchSize))
+                : userRepository.searchByNameExcludingUser(normalizedQuery, callerUserId, PageRequest.of(0, fetchSize));
+
+        Set<String> blockedIds = (userBlockRepository != null && callerUserId != null)
+                ? new HashSet<>(userBlockRepository.findAllBlockedCounterpartIds(callerUserId))
+                : Set.of();
+
+        return matched.stream()
+                .filter(user -> !blockedIds.contains(user.getUserId()))
+                .limit(limit)
+                .map(user -> {
+                    boolean isFriend = friendshipRepository != null
+                            && callerUserId != null
+                            && friendshipRepository.existsById(FriendshipId.canonical(callerUserId, user.getUserId()));
+                    // Privacy: never expose email of non-friends in search results.
+                    String visibleEmail = isFriend ? user.getEmail() : null;
+                    return new UserSearchResultDTO(
+                            user.getUserId(),
+                            user.getFullName(),
+                            visibleEmail,
+                            user.getProfileImage());
+                })
                 .toList();
     }
 
