@@ -342,6 +342,12 @@ jobs:
             -e STAGING_LIVEKIT_HOST=live.example.test -e STAGING_ADMIN_CIDR=192.0.2.10/32 \
             -v "$PWD/infrastructure/staging/Caddyfile:/etc/caddy/Caddyfile:ro" \
             caddy:2-alpine caddy adapt --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null
+          docker run --rm --network none \
+            -e STAGING_WEB_HOST=app.circleup.test -e STAGING_MEDIA_HOST=media.circleup.test \
+            -e STAGING_LIVEKIT_HOST=live.circleup.test -e STAGING_ADMIN_CIDR=192.0.2.10/32 \
+            -v "$PWD/infrastructure/staging/Caddyfile:/etc/caddy/Caddyfile:ro" \
+            -v "$PWD/infrastructure/staging/edge-private.caddy:/etc/caddy/private-tls/edge.caddy:ro" \
+            caddy:2-alpine caddy adapt --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null
           ./scripts/setup-local.sh
           bash tests/local/check-postgres.sh
           bash tests/local/check-postgres.sh staging
@@ -833,6 +839,7 @@ jobs:
             "location-service=circleup-location-service:1.0"
             "notification-service=circleup-notification-service:1.0"
             "gateway=circleup-gateway:1.0"
+            "chat-service=circleup-chat-service:1.0"
           )
           for entry in "${required_images[@]}"; do
             svc="${entry%%=*}"

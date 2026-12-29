@@ -1,0 +1,15 @@
+services:
+  edge:
+    ports: !override
+      - "127.0.0.1:443:443/tcp"
+    volumes:
+      - ./infrastructure/staging/edge-private.caddy:/etc/caddy/private-tls/edge.caddy:ro
+      - ${STAGING_STATE_DIR:?set STAGING_STATE_DIR}/private-edge/edge.crt:/run/private-edge/edge.crt:ro
+      - ${STAGING_STATE_DIR:?set STAGING_STATE_DIR}/private-edge/edge.key:/run/private-edge/edge.key:ro
+  livekit:
+    ports: !reset []
+  call-service:
+    environment:
+      JDK_JAVA_OPTIONS: -Djavax.net.ssl.trustStore=/run/private-edge-trust/cacerts
+    volumes:
+      - ${STAGING_STATE_DIR:?set STAGING_STATE_DIR}/private-edge/call-cacerts:/run/private-edge-trust/cacerts:ro

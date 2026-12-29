@@ -4,7 +4,7 @@ circleup_schemas() {
     'auth auth 1' 'user user_service 2' 'group group_service 2' \
     'expense expense_service 3' 'event event_service 3' \
     'media media_service 4' 'call call_service 4' 'report report_service 4' \
-    'location location_service 4' 'notification notification_service 4'
+    'location location_service 4' 'notification notification_service 4' 'chat chat_service 4'
 }
 
 circleup_db_role() {

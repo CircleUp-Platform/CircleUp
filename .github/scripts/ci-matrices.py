@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+import runpy
 import sys
 
 
@@ -50,8 +51,15 @@ def main():
                 "dockerfile": dockerfile.relative_to(root).as_posix(),
                 "image": f"circleup-ci:{dockerfile.parent.name}",
             })
-    if not images:
-        raise ValueError("No project Docker images found")
+    image_names = [item["name"] for item in images]
+    expected = set(runpy.run_path(root / "scripts/verify-release.py")["SERVICES"])
+    found = set(image_names)
+    if found != expected or len(found) != len(image_names):
+        raise ValueError(
+            f"CI image inventory does not match the deployment contract. "
+            f"Missing: {sorted(expected - found)}; unexpected: {sorted(found - expected)}; "
+            f"duplicates: {sorted(name for name in found if image_names.count(name) > 1)}"
+        )
 
     e2e_images = set()
     for filename in sys.argv[1:]:

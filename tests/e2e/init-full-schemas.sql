@@ -6,3 +6,4 @@ CREATE SCHEMA IF NOT EXISTS expense_service;
 CREATE SCHEMA IF NOT EXISTS media_service;
 CREATE SCHEMA IF NOT EXISTS location_service;
 CREATE SCHEMA IF NOT EXISTS notification_service;
+CREATE SCHEMA IF NOT EXISTS chat_service;

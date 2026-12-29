@@ -3,6 +3,7 @@
 }
 
 {$STAGING_WEB_HOST} {
+	import /etc/caddy/private-tls/*.caddy
 	@admin_outside {
 		path /admin /admin/* /api/admin /api/admin/*
 		not remote_ip {$STAGING_ADMIN_CIDR}
@@ -25,6 +26,7 @@
 }
 
 {$STAGING_MEDIA_HOST} {
+	import /etc/caddy/private-tls/*.caddy
 	# Publish only the object path used by presigned URLs. The console stays private.
 	@media {
 		path /circleup-media/*
@@ -35,5 +37,6 @@
 }
 
 {$STAGING_LIVEKIT_HOST} {
+	import /etc/caddy/private-tls/*.caddy
 	reverse_proxy livekit:7880
 }

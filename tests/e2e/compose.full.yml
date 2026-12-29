@@ -160,6 +160,8 @@ services:
     environment:
       NOTIFICATION_GRPC_ENABLED: "true"
       NOTIFICATION_SERVICE_GRPC_TARGET: circleup-notification:9092
+      GRPC_SERVER_ENABLED: "true"
+      GRPC_ALLOWED_CLIENTS: circleup-location
       GRPC_TLS_ENABLED: "true"
       GRPC_SERVER_CERT_CHAIN_PATH: /run/e2e-certs/group-server.crt
       GRPC_SERVER_PRIVATE_KEY_PATH: /run/e2e-certs/group-server.key
@@ -188,7 +190,8 @@ services:
       - ${E2E_CERTS_DIR:-./certs}/group-server.key:/run/e2e-certs/group-server.key:ro
       - ${E2E_CERTS_DIR:-./certs}/ca.crt:/run/e2e-certs/ca.crt:ro
     networks:
-      - circleup-e2e-full-net
+      circleup-e2e-full-net:
+        aliases: [circleup-group]
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://localhost:8083/actuator/health"]
       interval: 5s
@@ -287,6 +290,7 @@ services:
       full-postgres: { condition: service_healthy }
       full-valkey: { condition: service_healthy }
       full-group: { condition: service_healthy }
+      full-notification: { condition: service_healthy }
     environment:
       SPRING_PROFILES_ACTIVE: prod
       LOCATION_DB_URL: jdbc:postgresql://full-postgres:5432/circleup_e2e_full?currentSchema=location_service&sslmode=disable
@@ -302,9 +306,20 @@ services:
       VALKEY_HOST: full-valkey
       VALKEY_PORT: 6379
       VALKEY_SSL_ENABLED: "false"
-      GROUP_SERVICE_TRANSPORT: rest
+      GROUP_SERVICE_TRANSPORT: grpc
+      GROUP_SERVICE_GRPC_TARGET: circleup-group:9093
+      NOTIFICATION_GRPC_ENABLED: "true"
+      NOTIFICATION_GRPC_TARGET: circleup-notification:9092
+      GRPC_TLS_ENABLED: "true"
+      GRPC_CLIENT_CERT_CHAIN_PATH: /run/e2e-certs/location-client.crt
+      GRPC_CLIENT_PRIVATE_KEY_PATH: /run/e2e-certs/location-client.key
+      GRPC_TRUST_CERT_PATH: /run/e2e-certs/ca.crt
       GROUP_SERVICE_URL: http://full-group:8083
       LOCATION_WS_ALLOWED_ORIGINS: http://localhost:18085
+    volumes:
+      - ${E2E_CERTS_DIR:-./certs}/location-client.crt:/run/e2e-certs/location-client.crt:ro
+      - ${E2E_CERTS_DIR:-./certs}/location-client.key:/run/e2e-certs/location-client.key:ro
+      - ${E2E_CERTS_DIR:-./certs}/ca.crt:/run/e2e-certs/ca.crt:ro
     networks:
       - circleup-e2e-full-net
     healthcheck:
@@ -332,7 +347,7 @@ services:
       VALKEY_HOST: full-valkey
       NOTIFICATION_GRPC_SERVER_ENABLED: "true"
       NOTIFICATION_GRPC_TLS_ENABLED: "true"
-      NOTIFICATION_GRPC_ALLOWED_CLIENTS: circleup-group
+      NOTIFICATION_GRPC_ALLOWED_CLIENTS: circleup-group,circleup-location
       NOTIFICATION_GRPC_SERVER_CERT_CHAIN_PATH: /run/e2e-certs/notification-server.crt
       NOTIFICATION_GRPC_SERVER_PRIVATE_KEY_PATH: /run/e2e-certs/notification-server.key
       NOTIFICATION_GRPC_TRUST_CERT_PATH: /run/e2e-certs/ca.crt
@@ -345,6 +360,37 @@ services:
         aliases: [circleup-notification]
     healthcheck:
       test: [CMD-SHELL, "wget -qO- http://localhost:8092/actuator/health | grep -q UP"]
+      interval: 5s
+      timeout: 3s
+      start_period: 25s
+      retries: 15
+
+  full-chat:
+    image: circleup-chat-service:1.0
+    read_only: true
+    tmpfs: ["/tmp:rw,noexec,nosuid,size=64m"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    depends_on:
+      full-postgres: { condition: service_healthy }
+      full-valkey: { condition: service_healthy }
+      full-group: { condition: service_healthy }
+      full-user: { condition: service_healthy }
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      CHAT_DB_URL: jdbc:postgresql://full-postgres:5432/circleup_e2e_full?currentSchema=chat_service&sslmode=disable
+      CHAT_DB_USERNAME: e2e_user
+      CHAT_DB_PASSWORD: ${E2E_DB_PASSWORD:?E2E_DB_PASSWORD required}
+      SPRING_FLYWAY_ENABLED: "true"
+      CIRCLEUP_JWT_SECRET: ${E2E_JWT_SECRET:?E2E_JWT_SECRET required}
+      VALKEY_HOST: full-valkey
+      GROUP_SERVICE_URL: http://full-group:8083
+      USER_SERVICE_URL: http://full-user:8081
+      CHAT_WS_ALLOWED_ORIGINS: http://localhost:18085
+    networks:
+      - circleup-e2e-full-net
+    healthcheck:
+      test: [CMD-SHELL, "wget -qO- http://localhost:8093/actuator/health | grep -q UP"]
       interval: 5s
       timeout: 3s
       start_period: 25s
@@ -367,6 +413,7 @@ services:
       full-media: { condition: service_healthy }
       full-location: { condition: service_healthy }
       full-notification: { condition: service_healthy }
+      full-chat: { condition: service_healthy }
     environment:
       AUTH_UPSTREAM_HOST: full-auth
       USER_UPSTREAM_HOST: full-user
@@ -375,6 +422,7 @@ services:
       MEDIA_UPSTREAM_HOST: full-media
       LOCATION_UPSTREAM_HOST: full-location
       NOTIFICATION_UPSTREAM_HOST: full-notification
+      CHAT_UPSTREAM_HOST: full-chat
     networks:
       - circleup-e2e-full-net
     healthcheck:

@@ -10,7 +10,7 @@ from pathlib import Path
 SERVICES = (
     "auth-service", "user-service", "group-service", "expense-service", "event-service",
     "media-service", "call-service", "report-service", "location-service",
-    "notification-service", "gateway", "member-web", "admin-portal",
+    "notification-service", "chat-service", "gateway", "member-web", "admin-portal",
 )
 
 
@@ -41,7 +41,7 @@ def main():
             raise ValueError("The release frontend build settings do not match staging.")
         images = data.get("images")
         if not isinstance(images, dict) or set(images) != set(SERVICES):
-            raise ValueError("The manifest must contain exactly thirteen application images.")
+            raise ValueError(f"The manifest must contain exactly {len(SERVICES)} application images.")
 
         output = []
         for service in SERVICES:
