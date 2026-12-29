@@ -146,7 +146,7 @@ services = model["services"]
 if model["name"] != "circleup-local" or "migrate" not in services or "postgres" not in services:
     sys.exit("Unset the Compose project or file override and rerun setup.")
 backends = [name for name in services if name.endswith("-service")]
-expected = 10 if sys.argv[1] == "full" else 4
+expected = 11 if sys.argv[1] == "full" else 4
 if len(backends) != expected:
     sys.exit("Unexpected local profile. Unset COMPOSE_PROFILES and rerun setup.")
 for name, service in services.items():

@@ -20,7 +20,7 @@ if [[ "$mode" == staging ]]; then
   chmod 644 "$fixture/ca.crt" "$fixture/server.crt"
   # The staging PostgreSQL Alpine image runs as UID 70.
   sudo chown 70 "$fixture/server.key"
-  for role in AUTH USER GROUP EXPENSE EVENT MEDIA CALL REPORT LOCATION NOTIFICATION; do
+  for role in AUTH USER GROUP EXPENSE EVENT MEDIA CALL REPORT LOCATION NOTIFICATION CHAT; do
     printf 'DB_%s_PASSWORD=%s\n' "$role" "$(openssl rand -hex 24)"
   done > "$fixture/staging.env"
   cat > "$fixture/override.yaml" <<YAML
@@ -64,7 +64,7 @@ fi
       exit 1
     fi
     export PGSSLMODE=require
-    for service in auth user group expense event media call report location notification; do
+    for service in auth user group expense event media call report location notification chat; do
       password_var="DB_$(printf "%s" "$service" | tr "[:lower:]" "[:upper:]")_PASSWORD"
       PGPASSWORD="$(printenv "$password_var")" psql -X -h postgres -U "cu_$service" -d "$POSTGRES_DB" -Atc "SELECT current_user" | grep -qx "cu_$service"
     done
@@ -84,7 +84,7 @@ BEGIN
       ('auth', 'auth', 1), ('user_service', 'user', 2), ('group_service', 'group', 2),
       ('expense_service', 'expense', 3), ('event_service', 'event', 3),
       ('media_service', 'media', 4), ('call_service', 'call', 4), ('report_service', 'report', 4),
-      ('location_service', 'location', 4), ('notification_service', 'notification', 4)
+      ('location_service', 'location', 4), ('notification_service', 'notification', 4), ('chat_service', 'chat', 4)
     ) AS mapping(schema_name, service_name, agent);
   FOR expected IN SELECT * FROM expected_access LOOP
     IF NOT has_schema_privilege(expected.role_name, expected.schema_name, 'USAGE')

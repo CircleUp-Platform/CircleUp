@@ -314,11 +314,45 @@ try {
         return [pscustomobject]@{ Socket = $ws; Reply = $reply }
     }
 
+    Assert-Status "Chat requires authentication" (Invoke-Api GET "/api/chat/conversations").Status 401
+    Assert-Status "Chat WebSocket requires a WebSocket handshake" (Invoke-Api GET "/api/chat/ws").Status 400
+    Assert-Status "Non-member cannot open group chat" (Invoke-Api POST "/api/chat/conversations/group/$groupId" @{} -Token $outsiderToken).Status 403
+    $chat = Invoke-Api POST "/api/chat/conversations/group/$groupId" @{} -Token $ownerToken
+    Assert-Status "Group member opens Chat conversation" $chat.Status 200
+    $chatId = $chat.Json.conversationId
+    $chatRead = Invoke-Api POST "/api/chat/conversations/group/$groupId" @{} -Token $inviteeToken
+    Assert-Status "Second member opens same Chat conversation" $chatRead.Status 200
+    Assert-True "Both members share the same conversation" ($chatId -eq $chatRead.Json.conversationId)
+    $chatSocket = Connect-Stomp "ws://localhost:18085/api/chat/ws" $Origin $inviteeToken
+    try {
+        Assert-True "Chat WebSocket accepts a member JWT" ($chatSocket.Reply -match "^CONNECTED")
+    } finally {
+        $chatSocket.Socket.Dispose()
+    }
+    $message = Invoke-Api POST "/api/chat/conversations/$chatId/messages" @{content="CircleUp CI message";messageType="TEXT"} -Token $ownerToken
+    Assert-Status "Chat message persisted" $message.Status 201
+    $history = Invoke-Api GET "/api/chat/conversations/$chatId/messages" -Token $inviteeToken
+    Assert-Status "Second member reads Chat history" $history.Status 200
+    Assert-True "Chat history contains the persisted message" ([bool]($history.Json.items | Where-Object { $_.messageId -eq $message.Json.messageId }))
+
     Assert-Status "Location session inactive before start" (Invoke-Api GET "/api/location/groups/$groupId/sessions/me" -Token $ownerToken).Status 404
 
     $locStart = Invoke-Api POST "/api/location/groups/$groupId/sessions/start" @{ durationMinutes = 30 } -Token $ownerToken
     Assert-Status "Location start session (owner)" $locStart.Status 200
     Assert-True "Location session status is ACTIVE" ($locStart.Json.status -eq "ACTIVE" -and $locStart.Json.userId -eq $ownerId)
+    $receivedLocation = $false
+    for ($attempt = 0; $attempt -lt 10; $attempt++) {
+        $notifications = Invoke-Api GET "/api/notifications" -Token $inviteeToken
+        if ($notifications.Status -eq 200 -and ($notifications.Json.content | Where-Object {
+            $_.type -eq "LOCATION_SHARING_STARTED" -and $_.groupId -eq $groupId
+        })) {
+            $receivedLocation = $true
+            break
+        }
+        Start-Sleep -Seconds 1
+    }
+    Assert-True "Location sharing notifies the other member over mTLS" $receivedLocation
+
 
     $lat = 12.9716
     $lng = 77.5946

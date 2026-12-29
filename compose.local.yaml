@@ -118,6 +118,7 @@ services:
       - ./services/report-service/src/main/resources/db/migration:/migrations/report:ro
       - ./services/location-service/src/main/resources/db/migration:/migrations/location:ro
       - ./services/notification-service/src/main/resources/db/migration:/migrations/notification:ro
+      - ./services/chat-service/src/main/resources/db/migration:/migrations/chat:ro
 
   valkey:
     image: valkey/valkey:8.1.3-alpine
@@ -398,10 +399,15 @@ services:
     env_file: [.circleup/local/jwt.env, .circleup/local/valkey.env, .circleup/local/agent4.env]
     environment:
       <<: [*spring, *group-client]
+      NOTIFICATION_GRPC_ENABLED: "true"
+      NOTIFICATION_GRPC_TARGET: circleup-notification:9092
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/circleup_local?currentSchema=location_service&sslmode=disable
       LOCATION_WS_ALLOWED_ORIGINS: http://localhost:5173
     networks: [app, data, grpc]
-    depends_on: *group-dependent
+    depends_on:
+      <<: *group-dependent
+      notification-service:
+        condition: service_healthy
     volumes:
       - ./.circleup/local/certs/ca.crt:/run/certs/ca.crt:ro
       - ./.circleup/local/certs/location-client.crt:/run/certs/client.crt:ro
@@ -419,6 +425,7 @@ services:
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/circleup_local?currentSchema=notification_service&sslmode=disable
       NOTIFICATION_GRPC_SERVER_ENABLED: "true"
       NOTIFICATION_GRPC_TLS_ENABLED: "true"
+      NOTIFICATION_GRPC_ALLOWED_CLIENTS: circleup-group,circleup-expense,circleup-call,circleup-report,circleup-event,circleup-auth,circleup-location
       NOTIFICATION_GRPC_SERVER_CERT_CHAIN_PATH: /run/certs/server.crt
       NOTIFICATION_GRPC_SERVER_PRIVATE_KEY_PATH: /run/certs/server.key
       NOTIFICATION_GRPC_TRUST_CERT_PATH: /run/certs/ca.crt
@@ -434,6 +441,26 @@ services:
     healthcheck:
       <<: *health
       test: [CMD-SHELL, "wget -qO- http://127.0.0.1:8092/actuator/health | grep -q UP"]
+
+  chat-service:
+    <<: *app
+    mem_limit: 448m
+    profiles: [full]
+    build: ./services/chat-service
+    env_file: [.circleup/local/jwt.env, .circleup/local/valkey.env, .circleup/local/agent4.env]
+    environment:
+      <<: *spring
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/circleup_local?currentSchema=chat_service&sslmode=disable
+      CHAT_WS_ALLOWED_ORIGINS: http://localhost:5173
+      GROUP_SERVICE_URL: http://group-service:8083
+      USER_SERVICE_URL: http://user-service:8081
+    depends_on:
+      <<: *group-dependent
+      user-service:
+        condition: service_healthy
+    healthcheck:
+      <<: *health
+      test: [CMD-SHELL, "wget -qO- http://127.0.0.1:8093/actuator/health | grep -q UP"]
 
   minio:
     image: cgr.dev/chainguard/minio:latest@sha256:a983f12acfd924339915814eac52147034055aaf58d3f1374f1f51dd4a1bc8e9
@@ -509,6 +536,7 @@ services:
       CALL_UPSTREAM_HOST: call-service
       REPORT_UPSTREAM_HOST: report-service
       NOTIFICATION_UPSTREAM_HOST: notification-service
+      CHAT_UPSTREAM_HOST: chat-service
       LOCATION_UPSTREAM_HOST: location-service
     healthcheck:
       <<: *health
