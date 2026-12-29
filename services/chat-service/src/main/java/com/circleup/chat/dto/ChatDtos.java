@@ -8,6 +8,7 @@ import jakarta.validation.constraints.Size;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 public final class ChatDtos {
@@ -21,6 +22,10 @@ public final class ChatDtos {
 	) {}
 
 	public record UpdateReadPositionRequest(@NotNull UUID lastReadMessageId) {}
+
+	public record TypingRequest(boolean typing) {}
+
+	public record PresenceResponse(Map<String, Boolean> online) {}
 
 	public record ParticipantResponse(
 			UUID userId,
@@ -48,7 +53,8 @@ public final class ChatDtos {
 			Instant createdAt,
 			Instant updatedAt,
 			List<ParticipantResponse> participants,
-			MessageResponse lastMessage
+			MessageResponse lastMessage,
+			long unreadCount
 	) {}
 
 	public record MessagePageResponse(
@@ -73,9 +79,22 @@ public final class ChatDtos {
 			MessageResponse message,
 			UUID userId,
 			UUID lastReadMessageId,
-			Instant timestamp
+			Instant timestamp,
+			Boolean typing
 	) {
 		public static final String TYPE_MESSAGE_CREATED = "MESSAGE_CREATED";
 		public static final String TYPE_READ_UPDATED = "READ_UPDATED";
+		public static final String TYPE_TYPING = "TYPING";
+
+		public ChatBroadcastEvent(
+				String eventType,
+				UUID conversationId,
+				MessageResponse message,
+				UUID userId,
+				UUID lastReadMessageId,
+				Instant timestamp
+		) {
+			this(eventType, conversationId, message, userId, lastReadMessageId, timestamp, null);
+		}
 	}
 }

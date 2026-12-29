@@ -8,6 +8,7 @@ import com.circleup.chat.dto.ChatDtos.ConversationResponse;
 import com.circleup.chat.dto.ChatDtos.MessagePageResponse;
 import com.circleup.chat.dto.ChatDtos.MessageResponse;
 import com.circleup.chat.dto.ChatDtos.ParticipantResponse;
+import com.circleup.chat.dto.ChatDtos.PresenceResponse;
 import com.circleup.chat.dto.ChatDtos.SendMessageRequest;
 import com.circleup.chat.dto.ChatDtos.UserSearchResult;
 import com.circleup.chat.entity.Conversation;
@@ -27,11 +28,16 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
 import java.time.Instant;
+import java.util.Collection;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.NoSuchElementException;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 @Service
 public class ChatService {
@@ -45,6 +51,7 @@ public class ChatService {
 	private final FriendshipClient friendshipClient;
 	private final HttpUserDirectoryClient userDirectoryClient;
 	private final ChatBroadcastPublisher broadcastPublisher;
+	private final ChatPresenceService presenceService;
 	private final Clock clock;
 
 	@Autowired
@@ -55,10 +62,12 @@ public class ChatService {
 			GroupMembershipClient groupMembershipClient,
 			FriendshipClient friendshipClient,
 			HttpUserDirectoryClient userDirectoryClient,
-			ChatBroadcastPublisher broadcastPublisher
+			ChatBroadcastPublisher broadcastPublisher,
+			ChatPresenceService presenceService
 	) {
 		this(conversationRepository, participantRepository, messageRepository,
-				groupMembershipClient, friendshipClient, userDirectoryClient, broadcastPublisher, Clock.systemUTC());
+				groupMembershipClient, friendshipClient, userDirectoryClient,
+				broadcastPublisher, presenceService, Clock.systemUTC());
 	}
 
 	public ChatService(
@@ -71,6 +80,22 @@ public class ChatService {
 			ChatBroadcastPublisher broadcastPublisher,
 			Clock clock
 	) {
+		this(conversationRepository, participantRepository, messageRepository,
+				groupMembershipClient, friendshipClient, userDirectoryClient,
+				broadcastPublisher, null, clock);
+	}
+
+	public ChatService(
+			ConversationRepository conversationRepository,
+			ConversationParticipantRepository participantRepository,
+			MessageRepository messageRepository,
+			GroupMembershipClient groupMembershipClient,
+			FriendshipClient friendshipClient,
+			HttpUserDirectoryClient userDirectoryClient,
+			ChatBroadcastPublisher broadcastPublisher,
+			ChatPresenceService presenceService,
+			Clock clock
+	) {
 		this.conversationRepository = Objects.requireNonNull(conversationRepository);
 		this.participantRepository = Objects.requireNonNull(participantRepository);
 		this.messageRepository = Objects.requireNonNull(messageRepository);
@@ -78,6 +103,7 @@ public class ChatService {
 		this.friendshipClient = Objects.requireNonNull(friendshipClient);
 		this.userDirectoryClient = Objects.requireNonNull(userDirectoryClient);
 		this.broadcastPublisher = Objects.requireNonNull(broadcastPublisher);
+		this.presenceService = presenceService;
 		this.clock = Objects.requireNonNull(clock);
 	}
 
@@ -94,7 +120,7 @@ public class ChatService {
 
 		Optional<Conversation> existing = conversationRepository.findByDirectUserAAndDirectUserB(first, second);
 		if (existing.isPresent()) {
-			return toResponse(existing.get());
+			return toResponse(existing.get(), callerId);
 		}
 
 		Instant now = clock.instant();
@@ -102,7 +128,7 @@ public class ChatService {
 		conversationRepository.save(created);
 		participantRepository.save(new ConversationParticipant(UUID.randomUUID(), created.getId(), first, now));
 		participantRepository.save(new ConversationParticipant(UUID.randomUUID(), created.getId(), second, now));
-		return toResponse(created);
+		return toResponse(created, callerId);
 	}
 
 	@Transactional
@@ -118,7 +144,7 @@ public class ChatService {
 		if (!participantRepository.existsByConversationIdAndUserId(conversation.getId(), callerId)) {
 			participantRepository.save(new ConversationParticipant(UUID.randomUUID(), conversation.getId(), callerId, now));
 		}
-		return toResponse(conversation);
+		return toResponse(conversation, callerId);
 	}
 
 	@Transactional(readOnly = true)
@@ -131,14 +157,14 @@ public class ChatService {
 			return List.of();
 		}
 		return conversationRepository.findByIdInOrderByUpdatedAtDesc(ids).stream()
-				.map(this::toResponse)
+				.map(c -> toResponse(c, callerId))
 				.toList();
 	}
 
 	@Transactional(readOnly = true)
 	public ConversationResponse getConversationDetails(UUID callerId, UUID conversationId) {
 		Conversation conversation = requireAuthorizedConversation(callerId, conversationId);
-		return toResponse(conversation);
+		return toResponse(conversation, callerId);
 	}
 
 	@Transactional(readOnly = true)
@@ -216,6 +242,84 @@ public class ChatService {
 		return toParticipantResponse(saved);
 	}
 
+	/**
+	 * Broadcasts a typing indicator event only after verifying current group membership
+	 * or accepted direct friendship (never trusts client-supplied membership).
+	 */
+	@Transactional(readOnly = true)
+	public void publishTyping(UUID callerId, UUID conversationId, boolean typing) {
+		requireAuthorizedConversation(callerId, conversationId);
+		broadcastPublisher.publish(new ChatBroadcastEvent(
+				ChatBroadcastEvent.TYPE_TYPING,
+				conversationId,
+				null,
+				callerId,
+				null,
+				clock.instant(),
+				typing
+		));
+	}
+
+	public void heartbeatPresence(UUID callerId) {
+		if (presenceService != null) {
+			presenceService.markOnline(callerId);
+		}
+	}
+
+	/**
+	 * Returns online presence ONLY for accepted friends and fellow members of active
+	 * group conversations the caller currently belongs to. Strangers are omitted.
+	 */
+	@Transactional(readOnly = true)
+	public PresenceResponse getPresenceForCaller(UUID callerId, Collection<UUID> requestedUserIds) {
+		if (requestedUserIds == null || requestedUserIds.isEmpty() || presenceService == null) {
+			return new PresenceResponse(Map.of());
+		}
+		Set<UUID> fellowGroupMembers = collectVerifiedGroupPeerIds(callerId);
+		Map<String, Boolean> result = new LinkedHashMap<>();
+		for (UUID targetId : requestedUserIds) {
+			if (targetId == null || targetId.equals(callerId)) {
+				continue;
+			}
+			boolean allowed = fellowGroupMembers.contains(targetId);
+			if (!allowed) {
+				try {
+					allowed = friendshipClient.areFriends(callerId, targetId);
+				} catch (RuntimeException ex) {
+					// Fail closed: omit presence if friendship verification fails.
+					allowed = false;
+				}
+			}
+			if (allowed) {
+				result.put(targetId.toString(), presenceService.isOnline(targetId));
+			}
+		}
+		return new PresenceResponse(result);
+	}
+
+	private Set<UUID> collectVerifiedGroupPeerIds(UUID callerId) {
+		List<UUID> convIds = participantRepository.findByUserId(callerId).stream()
+				.map(ConversationParticipant::getConversationId)
+				.distinct()
+				.toList();
+		if (convIds.isEmpty()) {
+			return Set.of();
+		}
+		return conversationRepository.findByIdInOrderByUpdatedAtDesc(convIds).stream()
+				.filter(c -> c.getType() == ConversationType.GROUP && c.getGroupId() != null)
+				.filter(c -> {
+					try {
+						return groupMembershipClient.isGroupMember(c.getGroupId(), callerId);
+					} catch (RuntimeException ex) {
+						return false;
+					}
+				})
+				.flatMap(c -> participantRepository.findByConversationId(c.getId()).stream())
+				.map(ConversationParticipant::getUserId)
+				.filter(uid -> !uid.equals(callerId))
+				.collect(Collectors.toSet());
+	}
+
 	public List<UserSearchResult> searchUsers(String query, int limit) {
 		if (query == null || query.trim().length() < 2) {
 			throw new IllegalArgumentException("Search query must be at least 2 characters.");
@@ -245,13 +349,16 @@ public class ChatService {
 		return conversation;
 	}
 
-	private ConversationResponse toResponse(Conversation conversation) {
-		List<ParticipantResponse> participants = participantRepository.findByConversationId(conversation.getId())
-				.stream().map(this::toParticipantResponse).toList();
+	private ConversationResponse toResponse(Conversation conversation, UUID callerId) {
+		List<ConversationParticipant> participantEntities = participantRepository.findByConversationId(conversation.getId());
+		List<ParticipantResponse> participants = participantEntities.stream()
+				.map(this::toParticipantResponse)
+				.toList();
 		MessageResponse lastMessage = messageRepository
 				.findTopByConversationIdOrderByCreatedAtDesc(conversation.getId())
 				.map(this::toMessageResponse)
 				.orElse(null);
+		long unreadCount = computeUnreadCount(conversation.getId(), callerId, participantEntities);
 		return new ConversationResponse(
 				conversation.getId(),
 				conversation.getType(),
@@ -260,8 +367,38 @@ public class ChatService {
 				conversation.getCreatedAt(),
 				conversation.getUpdatedAt(),
 				participants,
-				lastMessage
+				lastMessage,
+				unreadCount
 		);
+	}
+
+	private long computeUnreadCount(
+			UUID conversationId,
+			UUID callerId,
+			List<ConversationParticipant> participants
+	) {
+		if (callerId == null) {
+			return 0L;
+		}
+		ConversationParticipant self = participants.stream()
+				.filter(p -> callerId.equals(p.getUserId()))
+				.findFirst()
+				.orElse(null);
+		if (self == null) {
+			return 0L;
+		}
+		Instant after = null;
+		if (self.getLastReadMessageId() != null) {
+			after = messageRepository.findById(self.getLastReadMessageId())
+					.map(Message::getCreatedAt)
+					.orElse(self.getLastReadAt());
+		} else {
+			after = self.getLastReadAt();
+		}
+		if (after == null) {
+			return messageRepository.countByConversationIdAndSenderIdNot(conversationId, callerId);
+		}
+		return messageRepository.countByConversationIdAndSenderIdNotAndCreatedAtAfter(conversationId, callerId, after);
 	}
 
 	private ParticipantResponse toParticipantResponse(ConversationParticipant p) {

@@ -21,6 +21,14 @@ function IconBase({ size = 18, children, ...props }: IconProps) {
   );
 }
 
+export function MessageSquareIcon({ size = 18, ...props }: IconProps) {
+  return (
+    <IconBase size={size} {...props}>
+      <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+    </IconBase>
+  );
+}
+
 export function BrandMarkIcon({ size = 18, ...props }: IconProps) {
   return (
     <svg

@@ -20,6 +20,9 @@ vi.mock('../api/chatApi', () => ({
     searchUsers: vi.fn(),
     createOrGetDirect: vi.fn(),
     createOrGetGroup: vi.fn(),
+    sendTyping: vi.fn().mockResolvedValue(undefined),
+    heartbeatPresence: vi.fn().mockResolvedValue(undefined),
+    getPresence: vi.fn().mockResolvedValue({ online: {} }),
   },
 }));
 
@@ -134,17 +137,21 @@ describe('ChatPage', () => {
     });
 
     renderChat();
+    await waitFor(() => expect(screen.getByText('Select a conversation')).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: /Bob/i }));
     await waitFor(() => expect(screen.getByText('Hey there!')).toBeInTheDocument());
 
     fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'Hi Bob!' } });
     fireEvent.click(screen.getByRole('button', { name: 'Send' }));
 
     await waitFor(() => expect(chatApi.sendMessage).toHaveBeenCalledWith('conv-1', 'Hi Bob!'));
-    expect(screen.getByText('Hi Bob!')).toBeInTheDocument();
+    expect(screen.getAllByText('Hi Bob!').length).toBeGreaterThanOrEqual(2);
   });
 
   it('shows honest notice when attempting direct 1-to-1 call without groupId', async () => {
     renderChat();
+    await waitFor(() => expect(screen.getByRole('button', { name: /Bob/i })).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: /Bob/i }));
     await waitFor(() => expect(screen.getByRole('button', { name: 'Start voice call' })).toBeInTheDocument());
     fireEvent.click(screen.getByRole('button', { name: 'Start voice call' }));
     await waitFor(() =>
@@ -163,6 +170,8 @@ describe('ChatPage', () => {
     );
 
     renderChat();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'New chat' })).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: 'New chat' }));
     await waitFor(() => expect(screen.getByLabelText('Search users')).toBeInTheDocument());
     fireEvent.change(screen.getByLabelText('Search users'), { target: { value: 'bo' } });
     fireEvent.click(screen.getByRole('button', { name: 'Find' }));

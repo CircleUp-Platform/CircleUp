@@ -12,6 +12,7 @@ import {
   MailIcon,
   MapPinIcon,
   MenuIcon,
+  MessageSquareIcon,
   PhoneIcon,
   UserIcon,
   UsersIcon,
@@ -41,6 +42,8 @@ function renderNavIcon(icon: NavIconKey, size = 17) {
       return <WalletIcon size={size} />;
     case 'events':
       return <CalendarIcon size={size} />;
+    case 'chat':
+      return <MessageSquareIcon size={size} />;
     case 'media':
       return <ImageIcon size={size} />;
     case 'location':
@@ -79,6 +82,10 @@ function getPageTitle(pathname: string): string {
       return 'Invitations';
     case '/media':
       return 'Media Albums';
+    case '/events':
+      return 'Events';
+    case '/chat':
+      return 'Chat';
     case '/calls':
       return 'Calls';
     case '/notifications':

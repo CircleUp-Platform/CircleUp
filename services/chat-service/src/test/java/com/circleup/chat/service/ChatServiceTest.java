@@ -214,4 +214,48 @@ class ChatServiceTest {
 		assertEquals(msgId, res.lastReadMessageId());
 		verify(publisher).publish(any(ChatBroadcastEvent.class));
 	}
+
+	@Test
+	void enforcesGroupMembershipOnTypingAndRestrictsPresenceToFriendsAndGroupMembers() {
+		Conversation groupConv = Conversation.createGroup(UUID.randomUUID(), groupId, alice, NOW);
+		when(conversationRepo.findById(groupConv.getId())).thenReturn(Optional.of(groupConv));
+		when(groupClient.isGroupMember(groupId, outsider)).thenReturn(false);
+		when(groupClient.isGroupMember(groupId, alice)).thenReturn(true);
+
+		assertThrows(AccessDeniedException.class, () -> service.publishTyping(outsider, groupConv.getId(), true));
+		verify(publisher, never()).publish(any());
+
+		service.publishTyping(alice, groupConv.getId(), true);
+		verify(publisher).publish(any(ChatBroadcastEvent.class));
+
+		ChatPresenceService presence = mock(ChatPresenceService.class);
+		ChatService presenceService = new ChatService(
+				conversationRepo, participantRepo, messageRepo,
+				groupClient, friendshipClient, userClient, publisher, presence,
+				Clock.fixed(NOW, ZoneOffset.UTC));
+		when(presence.isOnline(bob)).thenReturn(true);
+		when(presence.isOnline(outsider)).thenReturn(true);
+		when(friendshipClient.areFriends(alice, bob)).thenReturn(true);
+		when(friendshipClient.areFriends(alice, outsider)).thenReturn(false);
+		when(participantRepo.findByUserId(alice)).thenReturn(List.of());
+
+		var res = presenceService.getPresenceForCaller(alice, List.of(bob, outsider));
+		assertEquals(Boolean.TRUE, res.online().get(bob.toString()));
+		assertTrue(!res.online().containsKey(outsider.toString()));
+	}
+
+	@Test
+	void computesAccurateUnreadCountExcludingOwnMessages() {
+		Conversation conv = Conversation.createDirect(UUID.randomUUID(), alice, bob, alice, NOW);
+		ConversationParticipant p = new ConversationParticipant(UUID.randomUUID(), conv.getId(), alice, NOW);
+		when(participantRepo.findByUserId(alice)).thenReturn(List.of(p));
+		when(conversationRepo.findByIdInOrderByUpdatedAtDesc(List.of(conv.getId()))).thenReturn(List.of(conv));
+		when(participantRepo.findByConversationId(conv.getId())).thenReturn(List.of(p));
+		when(messageRepo.findTopByConversationIdOrderByCreatedAtDesc(conv.getId())).thenReturn(Optional.empty());
+		when(messageRepo.countByConversationIdAndSenderIdNot(conv.getId(), alice)).thenReturn(3L);
+
+		List<ConversationResponse> list = service.listMyConversations(alice);
+		assertEquals(1, list.size());
+		assertEquals(3L, list.get(0).unreadCount());
+	}
 }

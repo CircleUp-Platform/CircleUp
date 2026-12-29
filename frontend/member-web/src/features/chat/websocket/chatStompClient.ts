@@ -134,12 +134,13 @@ export function createChatStompClient(options: {
           settled = true;
           reject(new Error('Chat WebSocket closed.'));
         }
-        if (!intentional && attempts < 5 && subs.size > 0) {
+        if (!intentional && subs.size > 0) {
           attempts += 1;
+          const delayMs = Math.min(30_000, 1500 * Math.pow(2, Math.min(attempts - 1, 4)));
           reconnectTimer = setTimeout(() => {
             reconnectTimer = null;
             void connect().catch(() => {});
-          }, 3000);
+          }, delayMs);
         }
       };
     });

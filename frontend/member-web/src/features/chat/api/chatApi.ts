@@ -5,6 +5,7 @@ import type {
   MessagePageResponse,
   MessageResponse,
   ParticipantResponse,
+  PresenceResponse,
 } from '../types/chat';
 
 export const chatApi = {
@@ -70,5 +71,23 @@ export const chatApi = {
       params: { q: query, limit },
     });
     return data;
+  },
+
+  async sendTyping(conversationId: string, typing: boolean): Promise<void> {
+    await httpClient.post(`/chat/conversations/${encodeURIComponent(conversationId)}/typing`, {
+      typing,
+    });
+  },
+
+  async heartbeatPresence(): Promise<void> {
+    await httpClient.post('/chat/presence/heartbeat');
+  },
+
+  async getPresence(userIds: string[]): Promise<PresenceResponse> {
+    if (userIds.length === 0) return { online: {} };
+    const { data } = await httpClient.get<PresenceResponse>('/chat/presence', {
+      params: { userIds: userIds.join(',') },
+    });
+    return data ?? { online: {} };
   },
 };

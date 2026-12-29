@@ -28,6 +28,7 @@ export interface ConversationResponse {
   updatedAt: string;
   participants: ParticipantResponse[];
   lastMessage: MessageResponse | null;
+  unreadCount?: number;
 }
 
 export interface MessagePageResponse {
@@ -47,10 +48,15 @@ export interface ChatUserSearchResult {
 }
 
 export interface ChatBroadcastEvent {
-  eventType: 'MESSAGE_CREATED' | 'READ_UPDATED';
+  eventType: 'MESSAGE_CREATED' | 'READ_UPDATED' | 'TYPING';
   conversationId: string;
   message: MessageResponse | null;
   userId: string;
   lastReadMessageId: string | null;
   timestamp: string;
+  typing?: boolean | null;
+}
+
+export interface PresenceResponse {
+  online: Record<string, boolean>;
 }

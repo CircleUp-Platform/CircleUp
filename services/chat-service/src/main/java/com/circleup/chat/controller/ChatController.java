@@ -5,7 +5,9 @@ import com.circleup.chat.dto.ChatDtos.CreateDirectConversationRequest;
 import com.circleup.chat.dto.ChatDtos.MessagePageResponse;
 import com.circleup.chat.dto.ChatDtos.MessageResponse;
 import com.circleup.chat.dto.ChatDtos.ParticipantResponse;
+import com.circleup.chat.dto.ChatDtos.PresenceResponse;
 import com.circleup.chat.dto.ChatDtos.SendMessageRequest;
+import com.circleup.chat.dto.ChatDtos.TypingRequest;
 import com.circleup.chat.dto.ChatDtos.UpdateReadPositionRequest;
 import com.circleup.chat.dto.ChatDtos.UserSearchResult;
 import com.circleup.chat.service.ChatService;
@@ -99,6 +101,33 @@ public class ChatController {
 	) {
 		UUID callerId = extractUserId(authentication);
 		return ResponseEntity.ok(chatService.updateReadPosition(callerId, conversationId, request.lastReadMessageId()));
+	}
+
+	@PostMapping("/conversations/{conversationId}/typing")
+	public ResponseEntity<Void> publishTyping(
+			@PathVariable UUID conversationId,
+			@RequestBody TypingRequest request,
+			Authentication authentication
+	) {
+		UUID callerId = extractUserId(authentication);
+		chatService.publishTyping(callerId, conversationId, request != null && request.typing());
+		return ResponseEntity.noContent().build();
+	}
+
+	@PostMapping("/presence/heartbeat")
+	public ResponseEntity<Void> heartbeatPresence(Authentication authentication) {
+		UUID callerId = extractUserId(authentication);
+		chatService.heartbeatPresence(callerId);
+		return ResponseEntity.noContent().build();
+	}
+
+	@GetMapping("/presence")
+	public ResponseEntity<PresenceResponse> getPresence(
+			@RequestParam(name = "userIds", required = false) List<UUID> userIds,
+			Authentication authentication
+	) {
+		UUID callerId = extractUserId(authentication);
+		return ResponseEntity.ok(chatService.getPresenceForCaller(callerId, userIds));
 	}
 
 	@GetMapping("/users/search")
