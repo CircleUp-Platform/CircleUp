@@ -1,10 +1,15 @@
 import { getMemberInitials } from '../../groups/utils/memberProfiles';
 import type { LiveMemberLocationResponse } from '../types/location';
+import { isSafeAvatarUrl } from './LiveLocationMap';
 
 interface LiveMemberCardProps {
   member: LiveMemberLocationResponse;
   displayName: string;
   isCurrentUser: boolean;
+  isSelected?: boolean;
+  accentColor?: string;
+  avatarUrl?: string | null;
+  onSelect?: () => void;
 }
 
 function formatTime(iso: string): string {
@@ -19,12 +24,32 @@ export function LiveMemberCard({
   member,
   displayName,
   isCurrentUser,
+  isSelected = false,
+  accentColor,
+  avatarUrl = null,
+  onSelect,
 }: LiveMemberCardProps) {
   const initials = getMemberInitials(displayName) ?? '?';
   const roundedAccuracy = Math.max(0, Math.round(member.accuracyMeters));
+  const badgeColor = accentColor ?? (isCurrentUser ? '#5B3DF5' : '#0F766E');
+  const showAvatar = isSafeAvatarUrl(avatarUrl);
 
   return (
     <article
+      role={onSelect ? 'button' : undefined}
+      tabIndex={onSelect ? 0 : undefined}
+      aria-pressed={onSelect ? isSelected : undefined}
+      data-selected={isSelected ? 'true' : 'false'}
+      onClick={onSelect}
+      onKeyDown={(event) => {
+        if (!onSelect) {
+          return;
+        }
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault();
+          onSelect();
+        }
+      }}
       style={{
         display: 'flex',
         alignItems: 'center',
@@ -32,29 +57,50 @@ export function LiveMemberCard({
         gap: '1rem',
         padding: '0.9rem 1.1rem',
         borderRadius: 'var(--cu-radius-md)',
-        border: '1px solid var(--cu-color-border)',
-        background: 'var(--cu-color-surface)',
+        border: isSelected ? `2px solid ${badgeColor}` : '1px solid var(--cu-color-border)',
+        background: isSelected ? 'var(--cu-color-primary-soft)' : 'var(--cu-color-surface)',
+        boxShadow: isSelected ? `0 0 0 3px rgba(91, 61, 245, 0.16)` : 'none',
         color: 'var(--cu-color-text)',
+        cursor: onSelect ? 'pointer' : 'default',
+        transition: 'border-color 120ms ease, background 120ms ease, box-shadow 120ms ease',
       }}
     >
       <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', minWidth: 0 }}>
         <div
           aria-hidden="true"
           style={{
+            position: 'relative',
             width: '2.25rem',
             height: '2.25rem',
             borderRadius: 'var(--cu-radius-full)',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
-            fontWeight: 600,
+            fontWeight: 700,
             fontSize: '0.875rem',
             flexShrink: 0,
-            background: isCurrentUser ? 'var(--cu-color-primary-soft)' : 'var(--cu-color-success-soft)',
-            color: 'var(--cu-color-text)',
+            background: badgeColor,
+            color: '#FFFFFF',
+            overflow: 'hidden',
           }}
         >
-          {initials}
+          <span>{initials}</span>
+          {showAvatar && (
+            <img
+              src={avatarUrl}
+              alt=""
+              style={{
+                position: 'absolute',
+                inset: 0,
+                width: '100%',
+                height: '100%',
+                objectFit: 'cover',
+              }}
+              onError={(event) => {
+                event.currentTarget.style.display = 'none';
+              }}
+            />
+          )}
         </div>
         <div style={{ minWidth: 0 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>

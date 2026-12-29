@@ -16,6 +16,8 @@ export function LocationPage() {
   const { user } = useAuth();
   const [groups, setGroups] = useState<GroupSummary[]>([]);
   const [selectedGroupId, setSelectedGroupId] = useState<string | null>(null);
+  const [selectedMemberId, setSelectedMemberId] = useState<string | null>(null);
+  const [focusRequestId, setFocusRequestId] = useState(0);
   const [groupsLoading, setGroupsLoading] = useState(Boolean(user?.id));
   const [groupsError, setGroupsError] = useState<string | null>(null);
   const [previousUserId, setPreviousUserId] = useState(user?.id ?? null);
@@ -81,6 +83,16 @@ export function LocationPage() {
     refreshLocations,
   } = useLocationSharing({ groupId: selectedGroupId });
 
+  const activeSelectedMemberId =
+    selectedMemberId && liveLocations.some((m) => m.userId === selectedMemberId)
+      ? selectedMemberId
+      : null;
+
+  const handleSelectMember = (memberUserId: string) => {
+    setSelectedMemberId(memberUserId);
+    setFocusRequestId((prev) => prev + 1);
+  };
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
       <PageHeader
@@ -112,7 +124,10 @@ export function LocationPage() {
           <LocationGroupSelector
             groups={groups}
             selectedGroupId={selectedGroupId}
-            onSelectGroup={setSelectedGroupId}
+            onSelectGroup={(nextGroupId) => {
+              setSelectedGroupId(nextGroupId);
+              setSelectedMemberId(null);
+            }}
             disabled={groupsLoading}
           />
 
@@ -138,12 +153,17 @@ export function LocationPage() {
           <LiveLocationMap
             members={liveLocations}
             currentUserId={user?.id ?? null}
+            selectedUserId={activeSelectedMemberId}
+            focusRequestId={focusRequestId}
+            onSelectMember={handleSelectMember}
           />
 
           <LiveMemberList
             members={liveLocations}
             currentUserId={user?.id ?? null}
             isLoading={isLoading}
+            selectedUserId={activeSelectedMemberId}
+            onSelectMember={handleSelectMember}
           />
         </>
       )}
