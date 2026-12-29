@@ -21,10 +21,21 @@ public final class ChatDtos {
 			UUID attachmentMediaId,
 			@Size(max = 100) String attachmentMimeType,
 			Long attachmentSizeBytes,
-			@Size(max = 255) String attachmentFilename
+			@Size(max = 255) String attachmentFilename,
+			UUID replyToMessageId
 	) {
 		public SendMessageRequest(String content, MessageType messageType) {
-			this(content, messageType, null, null, null, null);
+			this(content, messageType, null, null, null, null, null);
+		}
+		public SendMessageRequest(
+				String content,
+				MessageType messageType,
+				UUID attachmentMediaId,
+				String attachmentMimeType,
+				Long attachmentSizeBytes,
+				String attachmentFilename
+		) {
+			this(content, messageType, attachmentMediaId, attachmentMimeType, attachmentSizeBytes, attachmentFilename, null);
 		}
 	}
 
@@ -53,7 +64,10 @@ public final class ChatDtos {
 			UUID attachmentMediaId,
 			String attachmentMimeType,
 			Long attachmentSizeBytes,
-			String attachmentFilename
+			String attachmentFilename,
+			UUID replyToMessageId,
+			String attachmentCategory,
+			boolean hasPrivateAttachment
 	) {
 		public MessageResponse(
 				UUID messageId,
@@ -65,7 +79,8 @@ public final class ChatDtos {
 				Instant editedAt,
 				Instant deletedAt
 		) {
-			this(messageId, conversationId, senderId, content, messageType, createdAt, editedAt, deletedAt, null, null, null, null);
+			this(messageId, conversationId, senderId, content, messageType, createdAt, editedAt, deletedAt,
+					null, null, null, null, null, null, false);
 		}
 	}
 
@@ -107,6 +122,7 @@ public final class ChatDtos {
 			Boolean typing
 	) {
 		public static final String TYPE_MESSAGE_CREATED = "MESSAGE_CREATED";
+		public static final String TYPE_MESSAGE_DELETED = "MESSAGE_DELETED";
 		public static final String TYPE_READ_UPDATED = "READ_UPDATED";
 		public static final String TYPE_TYPING = "TYPING";
 

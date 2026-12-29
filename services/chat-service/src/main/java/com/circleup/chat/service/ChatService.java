@@ -19,13 +19,17 @@ import com.circleup.chat.entity.MessageType;
 import com.circleup.chat.repository.ConversationParticipantRepository;
 import com.circleup.chat.repository.ConversationRepository;
 import com.circleup.chat.repository.MessageRepository;
+import com.circleup.chat.storage.ChatAttachmentStorage;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.multipart.MultipartFile;
 
+import java.io.IOException;
+import java.io.InputStream;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.Collection;
@@ -52,6 +56,8 @@ public class ChatService {
 	private final HttpUserDirectoryClient userDirectoryClient;
 	private final ChatBroadcastPublisher broadcastPublisher;
 	private final ChatPresenceService presenceService;
+	private final ChatAttachmentValidator attachmentValidator;
+	private final ChatAttachmentStorage attachmentStorage;
 	private final Clock clock;
 
 	@Autowired
@@ -63,11 +69,13 @@ public class ChatService {
 			FriendshipClient friendshipClient,
 			HttpUserDirectoryClient userDirectoryClient,
 			ChatBroadcastPublisher broadcastPublisher,
-			ChatPresenceService presenceService
+			ChatPresenceService presenceService,
+			ChatAttachmentValidator attachmentValidator,
+			ChatAttachmentStorage attachmentStorage
 	) {
 		this(conversationRepository, participantRepository, messageRepository,
 				groupMembershipClient, friendshipClient, userDirectoryClient,
-				broadcastPublisher, presenceService, Clock.systemUTC());
+				broadcastPublisher, presenceService, attachmentValidator, attachmentStorage, Clock.systemUTC());
 	}
 
 	public ChatService(
@@ -82,7 +90,7 @@ public class ChatService {
 	) {
 		this(conversationRepository, participantRepository, messageRepository,
 				groupMembershipClient, friendshipClient, userDirectoryClient,
-				broadcastPublisher, null, clock);
+				broadcastPublisher, null, null, null, clock);
 	}
 
 	public ChatService(
@@ -96,6 +104,24 @@ public class ChatService {
 			ChatPresenceService presenceService,
 			Clock clock
 	) {
+		this(conversationRepository, participantRepository, messageRepository,
+				groupMembershipClient, friendshipClient, userDirectoryClient,
+				broadcastPublisher, presenceService, null, null, clock);
+	}
+
+	public ChatService(
+			ConversationRepository conversationRepository,
+			ConversationParticipantRepository participantRepository,
+			MessageRepository messageRepository,
+			GroupMembershipClient groupMembershipClient,
+			FriendshipClient friendshipClient,
+			HttpUserDirectoryClient userDirectoryClient,
+			ChatBroadcastPublisher broadcastPublisher,
+			ChatPresenceService presenceService,
+			ChatAttachmentValidator attachmentValidator,
+			ChatAttachmentStorage attachmentStorage,
+			Clock clock
+	) {
 		this.conversationRepository = Objects.requireNonNull(conversationRepository);
 		this.participantRepository = Objects.requireNonNull(participantRepository);
 		this.messageRepository = Objects.requireNonNull(messageRepository);
@@ -104,6 +130,8 @@ public class ChatService {
 		this.userDirectoryClient = Objects.requireNonNull(userDirectoryClient);
 		this.broadcastPublisher = Objects.requireNonNull(broadcastPublisher);
 		this.presenceService = presenceService;
+		this.attachmentValidator = attachmentValidator;
+		this.attachmentStorage = attachmentStorage;
 		this.clock = Objects.requireNonNull(clock);
 	}
 
@@ -209,8 +237,15 @@ public class ChatService {
 		} else if (content.isEmpty()) {
 			throw new IllegalArgumentException("Message content must not be blank.");
 		}
+		if (request.replyToMessageId() != null
+				&& !messageRepository.existsByIdAndConversationId(request.replyToMessageId(), conversationId)) {
+			throw new IllegalArgumentException("Replied-to message does not belong to this conversation.");
+		}
 		Instant now = clock.instant();
 		Message entity = new Message(UUID.randomUUID(), conversationId, callerId, content, type, now);
+		if (request.replyToMessageId() != null) {
+			entity.setReplyToMessageId(request.replyToMessageId());
+		}
 		if (type == MessageType.IMAGE) {
 			entity.setAttachment(
 					request.attachmentMediaId(),
@@ -234,6 +269,152 @@ public class ChatService {
 		));
 		return dto;
 	}
+
+	/**
+	 * Uploads a validated private attachment directly into MinIO and persists a chat message.
+	 * Verifies conversation membership / accepted friendship and server-side magic bytes.
+	 */
+	@Transactional
+	public MessageResponse sendAttachmentMessage(
+			UUID callerId,
+			UUID conversationId,
+			MultipartFile file,
+			String caption,
+			UUID replyToMessageId
+	) {
+		Conversation conversation = requireAuthorizedConversation(callerId, conversationId);
+		if (attachmentValidator == null || attachmentStorage == null) {
+			throw new IllegalStateException("Chat attachment storage is not available.");
+		}
+		if (replyToMessageId != null
+				&& !messageRepository.existsByIdAndConversationId(replyToMessageId, conversationId)) {
+			throw new IllegalArgumentException("Replied-to message does not belong to this conversation.");
+		}
+		ChatAttachmentValidator.ValidatedAttachment validated = attachmentValidator.validate(file);
+		UUID messageId = UUID.randomUUID();
+		String objectKey = "chat/" + conversationId + "/" + messageId + "-" + validated.filename().replaceAll("\\s+", "_");
+		try (InputStream in = file.getInputStream()) {
+			attachmentStorage.putObject(objectKey, in, validated.sizeBytes(), validated.contentType());
+		} catch (IOException ex) {
+			throw new IllegalArgumentException("Unable to read uploaded attachment.");
+		}
+		String safeCaption = (caption != null && !caption.trim().isEmpty())
+				? caption.trim()
+				: validated.filename();
+		if (safeCaption.length() > 4000) {
+			safeCaption = safeCaption.substring(0, 4000);
+		}
+		Instant now = clock.instant();
+		Message entity = new Message(messageId, conversationId, callerId, safeCaption, validated.messageType(), now);
+		entity.setPrivateAttachment(
+				objectKey,
+				validated.contentType(),
+				validated.sizeBytes(),
+				validated.filename(),
+				validated.messageType().name()
+		);
+		if (replyToMessageId != null) {
+			entity.setReplyToMessageId(replyToMessageId);
+		}
+		Message saved;
+		try {
+			saved = messageRepository.save(entity);
+			conversation.touch(now);
+			conversationRepository.save(conversation);
+		} catch (RuntimeException ex) {
+			attachmentStorage.deleteObjectQuietly(objectKey);
+			throw ex;
+		}
+		MessageResponse dto = toMessageResponse(saved);
+		broadcastPublisher.publish(new ChatBroadcastEvent(
+				ChatBroadcastEvent.TYPE_MESSAGE_CREATED,
+				conversationId,
+				dto,
+				callerId,
+				null,
+				now
+		));
+		return dto;
+	}
+
+	@Transactional(readOnly = true)
+	public AttachmentDownload openAttachment(UUID callerId, UUID conversationId, UUID messageId) {
+		requireAuthorizedConversation(callerId, conversationId);
+		if (attachmentStorage == null) {
+			throw new IllegalStateException("Chat attachment storage is not available.");
+		}
+		Message msg = messageRepository.findById(messageId)
+				.filter(m -> conversationId.equals(m.getConversationId()))
+				.orElseThrow(() -> new NoSuchElementException("Attachment message not found."));
+		if (msg.getDeletedAt() != null || msg.getAttachmentObjectKey() == null) {
+			throw new NoSuchElementException("Attachment is no longer available.");
+		}
+		InputStream stream = attachmentStorage.getObject(msg.getAttachmentObjectKey());
+		String mime = msg.getAttachmentMimeType() != null ? msg.getAttachmentMimeType() : "application/octet-stream";
+		String filename = msg.getAttachmentFilename() != null ? msg.getAttachmentFilename() : "attachment";
+		boolean inlineSafe = mime.startsWith("image/") || mime.startsWith("video/") || mime.startsWith("audio/");
+		return new AttachmentDownload(stream, mime, filename, inlineSafe);
+	}
+
+	@Transactional
+	public MessageResponse deleteOwnMessage(UUID callerId, UUID conversationId, UUID messageId) {
+		requireAuthorizedConversation(callerId, conversationId);
+		Message msg = messageRepository.findById(messageId)
+				.filter(m -> conversationId.equals(m.getConversationId()))
+				.orElseThrow(() -> new NoSuchElementException("Message not found."));
+		if (!callerId.equals(msg.getSenderId())) {
+			throw new AccessDeniedException("You can only delete your own messages.");
+		}
+		String objectKey = msg.getAttachmentObjectKey();
+		Instant now = clock.instant();
+		msg.softDelete(now);
+		Message saved = messageRepository.save(msg);
+		if (objectKey != null && attachmentStorage != null) {
+			attachmentStorage.deleteObjectQuietly(objectKey);
+		}
+		MessageResponse dto = toMessageResponse(saved);
+		broadcastPublisher.publish(new ChatBroadcastEvent(
+				ChatBroadcastEvent.TYPE_MESSAGE_DELETED,
+				conversationId,
+				dto,
+				callerId,
+				null,
+				now
+		));
+		return dto;
+	}
+
+	@Transactional(readOnly = true)
+	public List<MessageResponse> searchMessages(UUID callerId, UUID conversationId, String query) {
+		requireAuthorizedConversation(callerId, conversationId);
+		String trimmed = query != null ? query.trim() : "";
+		if (trimmed.isEmpty()) {
+			return List.of();
+		}
+		return messageRepository.searchInConversation(conversationId, trimmed, PageRequest.of(0, 50))
+				.stream()
+				.map(this::toMessageResponse)
+				.toList();
+	}
+
+	@Transactional(readOnly = true)
+	public List<MessageResponse> listSharedAttachments(UUID callerId, UUID conversationId) {
+		requireAuthorizedConversation(callerId, conversationId);
+		return messageRepository.findByConversationIdAndDeletedAtIsNullAndMessageTypeInOrderByCreatedAtDesc(
+						conversationId,
+						List.of(MessageType.IMAGE, MessageType.VIDEO, MessageType.AUDIO, MessageType.FILE)
+				)
+				.stream()
+				.map(this::toMessageResponse)
+				.toList();
+	}
+
+	public record AttachmentDownload(
+			InputStream stream,
+			String contentType,
+			String filename,
+			boolean inlineSafe
+	) {}
 
 	@Transactional
 	public ParticipantResponse updateReadPosition(UUID callerId, UUID conversationId, UUID lastReadMessageId) {
@@ -429,7 +610,9 @@ public class ChatService {
 				m.getId(), m.getConversationId(), m.getSenderId(), m.getContent(),
 				m.getMessageType(), m.getCreatedAt(), m.getEditedAt(), m.getDeletedAt(),
 				m.getAttachmentMediaId(), m.getAttachmentMimeType(),
-				m.getAttachmentSizeBytes(), m.getAttachmentFilename()
+				m.getAttachmentSizeBytes(), m.getAttachmentFilename(),
+				m.getReplyToMessageId(), m.getAttachmentCategory(),
+				m.getAttachmentObjectKey() != null && m.getDeletedAt() == null
 		);
 	}
 }

@@ -300,7 +300,13 @@ export function AppLayout() {
           </div>
         </header>
 
-        <main className="cu-content cu-content--with-bottom-nav">
+        <main
+          className={
+            location.pathname === '/chat'
+              ? 'cu-content cu-content--flush'
+              : 'cu-content cu-content--with-bottom-nav'
+          }
+        >
           <Outlet />
         </main>
 

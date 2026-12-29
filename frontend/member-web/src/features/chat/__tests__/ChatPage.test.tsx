@@ -149,7 +149,7 @@ describe('ChatPage', () => {
     fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'Hi Bob!' } });
     fireEvent.click(screen.getByRole('button', { name: 'Send' }));
 
-    await waitFor(() => expect(chatApi.sendMessage).toHaveBeenCalledWith('conv-1', 'Hi Bob!'));
+    await waitFor(() => expect(chatApi.sendMessage).toHaveBeenCalledWith('conv-1', 'Hi Bob!', null));
     expect(screen.getAllByText('Hi Bob!').length).toBeGreaterThanOrEqual(2);
   });
 
@@ -207,7 +207,7 @@ describe('ChatPage', () => {
     await waitFor(() => expect(screen.getByText(/Add friend first/)).toBeInTheDocument());
     expect(screen.getByText(/Friend — Start chat/)).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: /Friend — Start chat/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Message' }));
     await waitFor(() =>
       expect(screen.getByText(/Direct messaging is only allowed between accepted friends/)).toBeInTheDocument(),
     );

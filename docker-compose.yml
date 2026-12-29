@@ -898,6 +898,11 @@ services:
       GRPC_CLIENT_KEY_PATH: ${CHAT_GRPC_CLIENT_KEY_PATH:-/run/secrets/grpc/chat-client.key}
       GRPC_TRUST_CERT_PATH: ${GRPC_TRUST_CERT_PATH:-/run/secrets/grpc/ca.crt}
       CHAT_WS_ALLOWED_ORIGINS: ${CHAT_WS_ALLOWED_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173}
+      MINIO_ENDPOINT: ${MINIO_ENDPOINT:-http://minio:9000}
+      MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:-}
+      MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:-}
+      MINIO_BUCKET: ${CHAT_MINIO_BUCKET:-${MINIO_BUCKET:-circleup-media}}
+      CHAT_ATTACHMENT_MAX_SIZE_BYTES: ${CHAT_ATTACHMENT_MAX_SIZE_BYTES:-26214400}
     volumes:
       - ${GRPC_CERTS_DIR:-./infrastructure/certs/generated}/ca.crt:/run/secrets/grpc/ca.crt:ro
       - ${GRPC_CERTS_DIR:-./infrastructure/certs/generated}/chat-client.crt:/run/secrets/grpc/chat-client.crt:ro

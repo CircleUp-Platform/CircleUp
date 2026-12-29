@@ -15,6 +15,10 @@ import {
 import { useAuth } from '../../../app/providers/authContext';
 import { groupsApi } from '../../groups/api/groupsApi';
 import type { GroupSummary } from '../../groups/types';
+import {
+  formatMemberDisplayName,
+  useMemberProfiles,
+} from '../../groups/utils/memberProfiles';
 import { EmptyState } from '../../../shared/components/EmptyState';
 import { PageHeader } from '../../../shared/components/PageHeader';
 import { StatusNotice } from '../../../shared/components/StatusNotice';
@@ -238,7 +242,6 @@ export function CallsPage() {
   const [camEnabled, setCamEnabled] = useState<boolean>(false);
   const [screenShareEnabled, setScreenShareEnabled] = useState<boolean>(false);
   const [localVideoTrack, setLocalVideoTrack] = useState<LocalTrack | null>(null);
-  const [localScreenTrack, setLocalScreenTrack] = useState<LocalTrack | null>(null);
   const [remoteParticipants, setRemoteParticipants] = useState<RemoteMediaState[]>([]);
   const [activeSpeakerIds, setActiveSpeakerIds] = useState<Set<string>>(new Set());
   const [elapsedSeconds, setElapsedSeconds] = useState<number>(0);
@@ -303,7 +306,6 @@ export function CallsPage() {
     }
     if (mountedRef.current) {
       setLocalVideoTrack(null);
-      setLocalScreenTrack(null);
       setRemoteParticipants([]);
       setMicEnabled(false);
       setCamEnabled(false);
@@ -505,7 +507,6 @@ export function CallsPage() {
     setMicEnabled(Boolean(micPub?.track && !micPub?.isMuted));
     const screenPub = room.localParticipant.getTrackPublication(Track.Source.ScreenShare);
     const sTrack = screenPub?.track ?? null;
-    setLocalScreenTrack(sTrack);
     setScreenShareEnabled(Boolean(sTrack && !screenPub?.isMuted));
   }, []);
 
@@ -780,7 +781,14 @@ export function CallsPage() {
     }
     const next = !screenShareEnabled;
     try {
-      await room.localParticipant.setScreenShareEnabled(next);
+      if (next) {
+        await room.localParticipant.setScreenShareEnabled(true, {
+          audio: false,
+          selfBrowserSurface: 'exclude',
+        });
+      } else {
+        await room.localParticipant.setScreenShareEnabled(false);
+      }
       syncLocalVideoTrack(room);
       setMediaWarning(null);
     } catch (err) {
@@ -838,15 +846,37 @@ export function CallsPage() {
     }
   };
 
+  const allParticipantIds = [
+    ...(user?.id ? [user.id] : []),
+    ...remoteParticipants.map((p) => p.identity),
+    ...(activeCall ? activeCall.participants.map((p) => p.userId) : []),
+  ];
+  const { profiles: callProfiles } = useMemberProfiles(allParticipantIds);
+
+  const resolveDisplayName = (userId: string, fallback?: string): string => {
+    const formatted = formatMemberDisplayName(userId, callProfiles);
+    if (formatted && !formatted.startsWith('Member ') && !formatted.startsWith('User ')) {
+      return formatted;
+    }
+    if (fallback && !fallback.startsWith('Participant ')) {
+      return fallback;
+    }
+    return formatted || fallback || 'Member';
+  };
+
   const isCreator = Boolean(activeCall && user?.id && activeCall.createdByUserId === user.id);
   const selectedGroupName =
     activeGroupNameOverride?.trim() ||
     groups.find((g) => g.groupId === (activeCall?.groupId ?? selectedGroupId))?.name ||
-    'Group Call';
+    (activeCall && !activeCall.groupId ? 'Direct Call' : 'Group Call');
   const isConnected = connState === ConnectionState.Connected;
   const connectedCount = (isConnected ? 1 : 0) + remoteParticipants.length;
-  const localLabel = user?.email ? user.email.split('@')[0] : 'You';
+  const localLabel = user?.id
+    ? resolveDisplayName(user.id, user.email ? user.email.split('@')[0] : 'You')
+    : 'You';
   const localIsSpeaking = Boolean(user?.id && activeSpeakerIds.has(user.id));
+  const remoteScreenSharer = remoteParticipants.find((p) => p.screenTrack) ?? null;
+  const hasScreenStage = Boolean(screenShareEnabled || remoteScreenSharer);
 
   const connectionLabel =
     connState === ConnectionState.Connected
@@ -953,51 +983,109 @@ export function CallsPage() {
             </div>
           )}
 
-          <div
-            className={`cu-calls-grid cu-calls-grid--fullscreen ${remoteParticipants.length === 0 && !localScreenTrack ? 'cu-calls-grid--solo' : ''} ${connectedCount >= 5 ? 'cu-calls-grid--many' : ''}`}
-          >
-            {localScreenTrack && (
-              <ScreenShareTile track={localScreenTrack} label={`You (${localLabel})`} />
-            )}
-            {remoteParticipants
-              .filter((p) => p.screenTrack)
-              .map((p) => (
-                <ScreenShareTile
-                  key={`screen-${p.identity}`}
-                  track={p.screenTrack!}
-                  label={p.name || `Participant ${p.identity.slice(0, 8)}`}
+          {hasScreenStage ? (
+            <div className="cu-calls-stage-body--sharing">
+              <div className="cu-calls-screen-main">
+                {remoteScreenSharer && remoteScreenSharer.screenTrack ? (
+                  <ScreenShareTile
+                    track={remoteScreenSharer.screenTrack}
+                    label={resolveDisplayName(remoteScreenSharer.identity, remoteScreenSharer.name)}
+                  />
+                ) : (
+                  <div className="cu-calls-sharing-self-card" data-testid="sharing-self-card">
+                    <ScreenShareIcon active />
+                    <h3>You are sharing your screen</h3>
+                    <p>Other participants can see your shared screen right now.</p>
+                    <button
+                      type="button"
+                      className="cu-calls-ctrl-btn cu-calls-ctrl-btn--off"
+                      onClick={() => void handleToggleScreenShare()}
+                    >
+                      Stop Sharing
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              <aside className="cu-calls-side-strip" aria-label="Participants">
+                <div
+                  className={`cu-calls-tile ${localIsSpeaking ? 'cu-calls-tile--speaking' : ''}`}
+                  data-testid="local-video-tile"
+                >
+                  {camEnabled && localVideoTrack ? (
+                    <video
+                      ref={localVideoRef}
+                      className="cu-calls-video cu-calls-video--mirror"
+                      autoPlay
+                      playsInline
+                      muted
+                    />
+                  ) : (
+                    <div className="cu-calls-avatar-fallback">
+                      <div className="cu-calls-avatar-circle">{initialsFor(localLabel)}</div>
+                      <span className="cu-calls-avatar-note">
+                        {isConnecting ? 'Connecting media...' : 'Camera off'}
+                      </span>
+                    </div>
+                  )}
+                  <div className="cu-calls-tile-overlay">
+                    <span className="cu-calls-tile-label">You ({localLabel})</span>
+                    {!micEnabled && <span className="cu-calls-state-badge">Muted</span>}
+                  </div>
+                </div>
+
+                {remoteParticipants.map((p) => (
+                  <RemoteVideoTile
+                    key={p.identity}
+                    participant={{
+                      ...p,
+                      name: resolveDisplayName(p.identity, p.name),
+                    }}
+                  />
+                ))}
+              </aside>
+            </div>
+          ) : (
+            <div
+              className={`cu-calls-grid cu-calls-grid--fullscreen ${remoteParticipants.length === 0 ? 'cu-calls-grid--solo' : ''} ${connectedCount >= 5 ? 'cu-calls-grid--many' : ''}`}
+            >
+              <div
+                className={`cu-calls-tile ${localIsSpeaking ? 'cu-calls-tile--speaking' : ''}`}
+                data-testid="local-video-tile"
+              >
+                {camEnabled && localVideoTrack ? (
+                  <video
+                    ref={localVideoRef}
+                    className="cu-calls-video cu-calls-video--mirror"
+                    autoPlay
+                    playsInline
+                    muted
+                  />
+                ) : (
+                  <div className="cu-calls-avatar-fallback">
+                    <div className="cu-calls-avatar-circle">{initialsFor(localLabel)}</div>
+                    <span className="cu-calls-avatar-note">
+                      {isConnecting ? 'Connecting media...' : 'Camera off'}
+                    </span>
+                  </div>
+                )}
+                <div className="cu-calls-tile-overlay">
+                  <span className="cu-calls-tile-label">You ({localLabel})</span>
+                  {!micEnabled && <span className="cu-calls-state-badge">Muted</span>}
+                </div>
+              </div>
+
+              {remoteParticipants.map((p) => (
+                <RemoteVideoTile
+                  key={p.identity}
+                  participant={{
+                    ...p,
+                    name: resolveDisplayName(p.identity, p.name),
+                  }}
                 />
               ))}
-            <div
-              className={`cu-calls-tile ${localIsSpeaking ? 'cu-calls-tile--speaking' : ''}`}
-              data-testid="local-video-tile"
-            >
-              {camEnabled && localVideoTrack ? (
-                <video
-                  ref={localVideoRef}
-                  className="cu-calls-video cu-calls-video--mirror"
-                  autoPlay
-                  playsInline
-                  muted
-                />
-              ) : (
-                <div className="cu-calls-avatar-fallback">
-                  <div className="cu-calls-avatar-circle">{initialsFor(localLabel)}</div>
-                  <span className="cu-calls-avatar-note">
-                    {isConnecting ? 'Connecting media...' : 'Camera off'}
-                  </span>
-                </div>
-              )}
-              <div className="cu-calls-tile-overlay">
-                <span className="cu-calls-tile-label">You ({localLabel})</span>
-                {!micEnabled && <span className="cu-calls-state-badge">Muted</span>}
-              </div>
             </div>
-
-            {remoteParticipants.map((p) => (
-              <RemoteVideoTile key={p.identity} participant={p} />
-            ))}
-          </div>
+          )}
 
           {isConnected && remoteParticipants.length === 0 && (
             <div className="cu-calls-waiting-banner">

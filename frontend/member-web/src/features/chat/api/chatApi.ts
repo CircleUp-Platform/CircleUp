@@ -47,10 +47,82 @@ export const chatApi = {
     return data;
   },
 
-  async sendMessage(conversationId: string, content: string): Promise<MessageResponse> {
+  async sendMessage(
+    conversationId: string,
+    content: string,
+    replyToMessageId?: string | null,
+  ): Promise<MessageResponse> {
     const { data } = await httpClient.post<MessageResponse>(
       `/chat/conversations/${encodeURIComponent(conversationId)}/messages`,
-      { content, messageType: 'TEXT' },
+      {
+        content,
+        messageType: 'TEXT',
+        ...(replyToMessageId ? { replyToMessageId } : {}),
+      },
+    );
+    return data;
+  },
+
+  async uploadAttachment(
+    conversationId: string,
+    file: File,
+    options?: {
+      caption?: string;
+      replyToMessageId?: string | null;
+      onProgress?: (percent: number) => void;
+      signal?: AbortSignal;
+    },
+  ): Promise<MessageResponse> {
+    const form = new FormData();
+    form.append('file', file);
+    if (options?.caption?.trim()) {
+      form.append('caption', options.caption.trim());
+    }
+    if (options?.replyToMessageId) {
+      form.append('replyToMessageId', options.replyToMessageId);
+    }
+    const { data } = await httpClient.post<MessageResponse>(
+      `/chat/conversations/${encodeURIComponent(conversationId)}/attachments`,
+      form,
+      {
+        headers: { 'Content-Type': 'multipart/form-data' },
+        signal: options?.signal,
+        onUploadProgress: (evt) => {
+          if (evt.total && options?.onProgress) {
+            options.onProgress(Math.min(100, Math.round((evt.loaded / evt.total) * 100)));
+          }
+        },
+      },
+    );
+    return data;
+  },
+
+  async fetchAttachmentBlob(conversationId: string, messageId: string): Promise<Blob> {
+    const { data } = await httpClient.get<Blob>(
+      `/chat/conversations/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}/attachment`,
+      { responseType: 'blob' },
+    );
+    return data;
+  },
+
+  async deleteMessage(conversationId: string, messageId: string): Promise<MessageResponse> {
+    const { data } = await httpClient.delete<MessageResponse>(
+      `/chat/conversations/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}`,
+    );
+    return data;
+  },
+
+  async searchMessages(conversationId: string, query: string): Promise<MessageResponse[]> {
+    const { data } = await httpClient.get<MessageResponse[]>(
+      `/chat/conversations/${encodeURIComponent(conversationId)}/messages/search`,
+      { params: { q: query } },
+    );
+    return data;
+  },
+
+  async listSharedAttachments(conversationId: string): Promise<MessageResponse[]> {
+    const { data } = await httpClient.get<MessageResponse[]>(
+      `/chat/conversations/${encodeURIComponent(conversationId)}/attachments`,
     );
     return data;
   },

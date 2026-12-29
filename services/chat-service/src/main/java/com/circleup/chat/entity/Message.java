@@ -52,6 +52,15 @@ public class Message {
 	@Column(name = "attachment_filename", length = 255)
 	private String attachmentFilename;
 
+	@Column(name = "reply_to_message_id")
+	private UUID replyToMessageId;
+
+	@Column(name = "attachment_object_key", length = 512)
+	private String attachmentObjectKey;
+
+	@Column(name = "attachment_category", length = 20)
+	private String attachmentCategory;
+
 	protected Message() {}
 
 	public Message(UUID id, UUID conversationId, UUID senderId, String content, MessageType messageType, Instant createdAt) {
@@ -70,6 +79,29 @@ public class Message {
 		this.attachmentFilename = filename;
 	}
 
+	public void setPrivateAttachment(String objectKey, String mimeType, Long sizeBytes, String filename, String category) {
+		this.attachmentObjectKey = objectKey;
+		this.attachmentMimeType = mimeType;
+		this.attachmentSizeBytes = sizeBytes;
+		this.attachmentFilename = filename;
+		this.attachmentCategory = category;
+	}
+
+	public void setReplyToMessageId(UUID replyToMessageId) {
+		this.replyToMessageId = replyToMessageId;
+	}
+
+	public void softDelete(Instant now) {
+		this.deletedAt = now;
+		this.content = "This message was deleted";
+		this.attachmentMediaId = null;
+		this.attachmentObjectKey = null;
+		this.attachmentMimeType = null;
+		this.attachmentSizeBytes = null;
+		this.attachmentFilename = null;
+		this.attachmentCategory = null;
+	}
+
 	public UUID getId() { return id; }
 	public UUID getConversationId() { return conversationId; }
 	public UUID getSenderId() { return senderId; }
@@ -82,4 +114,7 @@ public class Message {
 	public String getAttachmentMimeType() { return attachmentMimeType; }
 	public Long getAttachmentSizeBytes() { return attachmentSizeBytes; }
 	public String getAttachmentFilename() { return attachmentFilename; }
+	public UUID getReplyToMessageId() { return replyToMessageId; }
+	public String getAttachmentObjectKey() { return attachmentObjectKey; }
+	public String getAttachmentCategory() { return attachmentCategory; }
 }

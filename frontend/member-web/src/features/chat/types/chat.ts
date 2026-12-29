@@ -1,5 +1,5 @@
 export type ConversationType = 'DIRECT' | 'GROUP';
-export type MessageType = 'TEXT' | 'SYSTEM' | 'IMAGE';
+export type MessageType = 'TEXT' | 'SYSTEM' | 'IMAGE' | 'VIDEO' | 'AUDIO' | 'FILE';
 
 export interface ParticipantResponse {
   userId: string;
@@ -21,6 +21,9 @@ export interface MessageResponse {
   attachmentMimeType?: string | null;
   attachmentSizeBytes?: number | null;
   attachmentFilename?: string | null;
+  replyToMessageId?: string | null;
+  attachmentCategory?: string | null;
+  hasPrivateAttachment?: boolean;
 }
 
 export interface ConversationResponse {
@@ -52,7 +55,7 @@ export interface ChatUserSearchResult {
 }
 
 export interface ChatBroadcastEvent {
-  eventType: 'MESSAGE_CREATED' | 'READ_UPDATED' | 'TYPING';
+  eventType: 'MESSAGE_CREATED' | 'MESSAGE_DELETED' | 'READ_UPDATED' | 'TYPING';
   conversationId: string;
   message: MessageResponse | null;
   userId: string;
