@@ -216,6 +216,21 @@
   color: var(--cu-danger, #dc2626);
 }
 
+.cu-chat__image-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.cu-chat__image {
+  display: block;
+  max-width: 18rem;
+  max-height: 18rem;
+  border-radius: 0.5rem;
+  object-fit: cover;
+  background: var(--cu-color-surface-muted);
+}
+
 .cu-chat__messages {
   flex: 1;
   overflow-y: auto;

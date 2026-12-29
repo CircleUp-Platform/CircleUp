@@ -55,6 +55,30 @@ export const chatApi = {
     return data;
   },
 
+  async sendImageMessage(
+    conversationId: string,
+    attachment: {
+      mediaId: string;
+      mimeType: string;
+      sizeBytes: number;
+      filename: string;
+      caption?: string;
+    },
+  ): Promise<MessageResponse> {
+    const { data } = await httpClient.post<MessageResponse>(
+      `/chat/conversations/${encodeURIComponent(conversationId)}/messages`,
+      {
+        content: attachment.caption?.trim() || attachment.filename,
+        messageType: 'IMAGE',
+        attachmentMediaId: attachment.mediaId,
+        attachmentMimeType: attachment.mimeType,
+        attachmentSizeBytes: attachment.sizeBytes,
+        attachmentFilename: attachment.filename,
+      },
+    );
+    return data;
+  },
+
   async updateReadPosition(
     conversationId: string,
     lastReadMessageId: string,

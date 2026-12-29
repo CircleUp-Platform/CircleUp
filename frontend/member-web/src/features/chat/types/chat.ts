@@ -1,5 +1,5 @@
 export type ConversationType = 'DIRECT' | 'GROUP';
-export type MessageType = 'TEXT' | 'SYSTEM';
+export type MessageType = 'TEXT' | 'SYSTEM' | 'IMAGE';
 
 export interface ParticipantResponse {
   userId: string;
@@ -17,6 +17,10 @@ export interface MessageResponse {
   createdAt: string;
   editedAt: string | null;
   deletedAt: string | null;
+  attachmentMediaId?: string | null;
+  attachmentMimeType?: string | null;
+  attachmentSizeBytes?: number | null;
+  attachmentFilename?: string | null;
 }
 
 export interface ConversationResponse {

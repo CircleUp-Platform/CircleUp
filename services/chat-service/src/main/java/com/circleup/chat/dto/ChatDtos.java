@@ -2,7 +2,6 @@ package com.circleup.chat.dto;
 
 import com.circleup.chat.entity.ConversationType;
 import com.circleup.chat.entity.MessageType;
-import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 
@@ -17,9 +16,17 @@ public final class ChatDtos {
 	public record CreateDirectConversationRequest(@NotNull UUID targetUserId) {}
 
 	public record SendMessageRequest(
-			@NotBlank @Size(max = 4000) String content,
-			MessageType messageType
-	) {}
+			@Size(max = 4000) String content,
+			MessageType messageType,
+			UUID attachmentMediaId,
+			@Size(max = 100) String attachmentMimeType,
+			Long attachmentSizeBytes,
+			@Size(max = 255) String attachmentFilename
+	) {
+		public SendMessageRequest(String content, MessageType messageType) {
+			this(content, messageType, null, null, null, null);
+		}
+	}
 
 	public record UpdateReadPositionRequest(@NotNull UUID lastReadMessageId) {}
 
@@ -42,8 +49,25 @@ public final class ChatDtos {
 			MessageType messageType,
 			Instant createdAt,
 			Instant editedAt,
-			Instant deletedAt
-	) {}
+			Instant deletedAt,
+			UUID attachmentMediaId,
+			String attachmentMimeType,
+			Long attachmentSizeBytes,
+			String attachmentFilename
+	) {
+		public MessageResponse(
+				UUID messageId,
+				UUID conversationId,
+				UUID senderId,
+				String content,
+				MessageType messageType,
+				Instant createdAt,
+				Instant editedAt,
+				Instant deletedAt
+		) {
+			this(messageId, conversationId, senderId, content, messageType, createdAt, editedAt, deletedAt, null, null, null, null);
+		}
+	}
 
 	public record ConversationResponse(
 			UUID conversationId,

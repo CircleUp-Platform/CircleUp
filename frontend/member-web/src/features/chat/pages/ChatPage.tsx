@@ -15,6 +15,7 @@ import {
   formatMemberDisplayName,
   useMemberProfiles,
 } from '../../groups/utils/memberProfiles';
+import { mediaApi } from '../../media/api/mediaApi';
 import { chatApi } from '../api/chatApi';
 import '../styles/chat.css';
 import type {
@@ -92,6 +93,40 @@ function getCallEntryLabel(call: CallSessionResponse, currentUserId?: string): {
   return { text: dur ? `${kind} · ${dur}` : `${kind} ended`, missed: false };
 }
 
+function ChatImageAttachment({ mediaId, alt }: { mediaId: string; alt: string }) {
+  const [url, setUrl] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    mediaApi
+      .getDownloadUrl(mediaId)
+      .then((res) => {
+        if (!cancelled) setUrl(res.downloadUrl);
+      })
+      .catch(() => {
+        if (!cancelled) setFailed(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [mediaId]);
+
+  if (failed) {
+    return <span className="cu-chat__meta">Image unavailable (access denied or expired)</span>;
+  }
+  if (!url) {
+    return <span className="cu-chat__meta">Loading image...</span>;
+  }
+  return (
+    <div className="cu-chat__image-wrap">
+      <a href={url} target="_blank" rel="noopener noreferrer">
+        <img src={url} alt={alt} className="cu-chat__image" />
+      </a>
+    </div>
+  );
+}
+
 export function ChatPage() {
   const { user } = useAuth();
   const navigate = useNavigate();
@@ -116,10 +151,12 @@ export function ChatPage() {
   const [notice, setNotice] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [sending, setSending] = useState(false);
+  const [uploadingImage, setUploadingImage] = useState(false);
   const [onlineByUserId, setOnlineByUserId] = useState<Record<string, boolean>>({});
   const [typingByUserId, setTypingByUserId] = useState<Record<string, boolean>>({});
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const messagesRef = useRef<HTMLDivElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const typingTimeoutRef = useRef<number | null>(null);
   const lastTypingSentRef = useRef<number>(0);
   const handledDirectParamRef = useRef<string | null>(null);
@@ -552,6 +589,53 @@ export function ChatPage() {
     };
   }, [selected]);
 
+  const handleAttachImage = async (file: File | null) => {
+    if (!file || !selected || !selectedId) return;
+    if (selected.type !== 'GROUP' || !selected.groupId) {
+      setNotice('Private image sharing currently requires a group conversation (Media Service scopes presigned uploads by group).');
+      return;
+    }
+    if (!file.type.startsWith('image/')) {
+      setNotice('Only image files can be attached.');
+      return;
+    }
+    setUploadingImage(true);
+    setNotice(null);
+    try {
+      const uploaded = await mediaApi.uploadMediaFile({
+        groupId: selected.groupId,
+        file,
+      });
+      const sent = await chatApi.sendImageMessage(selectedId, {
+        mediaId: uploaded.id,
+        mimeType: uploaded.contentType || file.type,
+        sizeBytes: uploaded.fileSizeBytes ?? file.size,
+        filename: uploaded.originalFilename || file.name,
+      });
+      setMessages((prev) =>
+        prev.some((m) => m.messageId === sent.messageId) ? prev : [...prev, sent],
+      );
+      setConversations((prev) =>
+        sortByLatest(
+          prev.map((c) =>
+            c.conversationId === selectedId
+              ? { ...c, lastMessage: sent, updatedAt: sent.createdAt }
+              : c,
+          ),
+        ),
+      );
+    } catch (err) {
+      setNotice(
+        err instanceof Error
+          ? err.message
+          : 'Unable to upload image. Verify it meets admin image size and storage rules.',
+      );
+    } finally {
+      setUploadingImage(false);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    }
+  };
+
   const handleStartCall = async (type: 'AUDIO' | 'VIDEO') => {
     if (!selected) return;
     setNotice(null);
@@ -853,7 +937,14 @@ export function ChatPage() {
                               {formatMemberDisplayName(m.senderId, profiles)}
                             </div>
                           )}
+                          {m.messageType === 'IMAGE' && m.attachmentMediaId ? (
+                          <ChatImageAttachment
+                            mediaId={m.attachmentMediaId}
+                            alt={m.attachmentFilename || m.content || 'Chat image'}
+                          />
+                        ) : (
                           <div>{m.content}</div>
+                        )}
                           <div className="cu-chat__meta">
                             <span>{formatTime(m.createdAt)}</span>
                             {mine && (
@@ -922,14 +1013,26 @@ export function ChatPage() {
                   >
                     😊
                   </button>
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept="image/*"
+                    style={{ display: 'none' }}
+                    onChange={(e) => void handleAttachImage(e.target.files?.[0] ?? null)}
+                  />
                   <button
                     type="button"
                     className="cu-btn cu-btn--secondary cu-btn--sm"
-                    aria-label="Attach image (Phase 2)"
-                    title="Private image sharing via Media Service comes in Phase 2"
-                    disabled
+                    aria-label="Attach image"
+                    title={
+                      selected.type === 'GROUP'
+                        ? 'Attach private image (via Media Service & MinIO)'
+                        : 'Private image upload requires a group conversation'
+                    }
+                    disabled={uploadingImage || sending}
+                    onClick={() => fileInputRef.current?.click()}
                   >
-                    📎
+                    {uploadingImage ? '...' : '📎'}
                   </button>
                   <input
                     type="text"

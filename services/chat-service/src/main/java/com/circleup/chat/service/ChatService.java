@@ -189,18 +189,37 @@ public class ChatService {
 	@Transactional
 	public MessageResponse sendMessage(UUID callerId, UUID conversationId, SendMessageRequest request) {
 		Conversation conversation = requireAuthorizedConversation(callerId, conversationId);
-		String content = request.content() != null ? request.content().trim() : "";
-		if (content.isEmpty()) {
-			throw new IllegalArgumentException("Message content must not be blank.");
-		}
 		MessageType type = request.messageType() != null ? request.messageType() : MessageType.TEXT;
 		if (type == MessageType.SYSTEM) {
 			throw new IllegalArgumentException("Clients cannot send SYSTEM messages.");
 		}
+		String content = request.content() != null ? request.content().trim() : "";
+		if (type == MessageType.IMAGE) {
+			if (request.attachmentMediaId() == null) {
+				throw new IllegalArgumentException("Image messages must include attachmentMediaId.");
+			}
+			if (request.attachmentMimeType() != null && !request.attachmentMimeType().startsWith("image/")) {
+				throw new IllegalArgumentException("Only image MIME types are allowed for image messages.");
+			}
+			if (content.isEmpty()) {
+				content = request.attachmentFilename() != null && !request.attachmentFilename().isBlank()
+						? request.attachmentFilename().trim()
+						: "Image";
+			}
+		} else if (content.isEmpty()) {
+			throw new IllegalArgumentException("Message content must not be blank.");
+		}
 		Instant now = clock.instant();
-		Message message = messageRepository.save(new Message(
-				UUID.randomUUID(), conversationId, callerId, content, type, now
-		));
+		Message entity = new Message(UUID.randomUUID(), conversationId, callerId, content, type, now);
+		if (type == MessageType.IMAGE) {
+			entity.setAttachment(
+					request.attachmentMediaId(),
+					request.attachmentMimeType(),
+					request.attachmentSizeBytes(),
+					request.attachmentFilename()
+			);
+		}
+		Message message = messageRepository.save(entity);
 		conversation.touch(now);
 		conversationRepository.save(conversation);
 
@@ -408,7 +427,9 @@ public class ChatService {
 	private MessageResponse toMessageResponse(Message m) {
 		return new MessageResponse(
 				m.getId(), m.getConversationId(), m.getSenderId(), m.getContent(),
-				m.getMessageType(), m.getCreatedAt(), m.getEditedAt(), m.getDeletedAt()
+				m.getMessageType(), m.getCreatedAt(), m.getEditedAt(), m.getDeletedAt(),
+				m.getAttachmentMediaId(), m.getAttachmentMimeType(),
+				m.getAttachmentSizeBytes(), m.getAttachmentFilename()
 		);
 	}
 }
