@@ -123,7 +123,7 @@ describe('Member Web auth flows', () => {
 
     renderApp(['/register']);
 
-    fireEvent.change(screen.getByLabelText('Full name'), {
+    fireEvent.change(await screen.findByLabelText('Full name'), {
       target: { value: 'Taken User' },
     });
     fireEvent.change(screen.getByLabelText('Email address'), {
@@ -163,7 +163,7 @@ describe('Member Web auth flows', () => {
 
     renderApp(['/register']);
 
-    fireEvent.change(screen.getByLabelText('Full name'), {
+    fireEvent.change(await screen.findByLabelText('Full name'), {
       target: { value: 'New Member' },
     });
     fireEvent.change(screen.getByLabelText('Email address'), {
