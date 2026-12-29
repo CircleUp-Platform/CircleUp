@@ -17,13 +17,18 @@ import {
 } from '../../groups/utils/memberProfiles';
 import { mediaApi } from '../../media/api/mediaApi';
 import { chatApi } from '../api/chatApi';
+import { AttachMenu, type AttachKind } from '../components/AttachMenu';
 import { ChatTicks, type TickState } from '../components/ChatTicks';
 import { ForwardModal } from '../components/ForwardModal';
+import { MessageContextMenu } from '../components/MessageContextMenu';
 import { VoiceNotePlayer } from '../components/VoiceNotePlayer';
 import '../styles/chat.css';
 
 const FileViewerModal = lazy(() =>
   import('../components/FileViewerModal').then((m) => ({ default: m.FileViewerModal })),
+);
+const GoogleEmojiPicker = lazy(() =>
+  import('../components/GoogleEmojiPicker').then((m) => ({ default: m.GoogleEmojiPicker })),
 );
 import type {
   ChatUserSearchResult,
@@ -33,8 +38,6 @@ import type {
 } from '../types/chat';
 import { createChatStompClient } from '../websocket/chatStompClient';
 
-const QUICK_EMOJIS = ['😀', '😂', '❤️', '👍', '🎉', '🔥', '👏', '🙏', '😊', '😎', '✅', '🚀'];
-const REACT_EMOJIS = ['👍', '❤️', '😂', '😮', '😢', '🙏'];
 const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
 const EDIT_WINDOW_MS = 15 * 60 * 1000;
 const BLOCKED_EXTENSIONS = new Set([
@@ -199,13 +202,14 @@ function MicSvg() {
   );
 }
 
-function formatListPreview(m: MessageResponse): string {
+function formatListPreview(m: MessageResponse, voiceDuration?: string): string {
   if (m.deletedAt) return 'This message was deleted';
-  if (m.messageType === 'AUDIO') {
-    if ((m.attachmentFilename || '').startsWith('voice-note-') || m.attachmentMimeType?.startsWith('audio/')) {
-      return 'Voice message';
-    }
-    return 'Audio';
+  const isVoice =
+    m.messageType === 'AUDIO' ||
+    Boolean(m.attachmentMimeType?.startsWith('audio/')) ||
+    (m.attachmentFilename || '').startsWith('voice-note-');
+  if (isVoice) {
+    return voiceDuration ? `Voice message ${voiceDuration}` : 'Voice message';
   }
   if (m.messageType === 'IMAGE') return m.content && m.content !== m.attachmentFilename ? `Photo: ${m.content}` : 'Photo';
   if (m.messageType === 'VIDEO') return 'Video';
@@ -217,10 +221,12 @@ function PrivateAttachmentView({
   msg,
   onOpenViewer,
   onResolvedUrl,
+  onVoiceDuration,
 }: {
   msg: MessageResponse;
   onOpenViewer: (msg: MessageResponse, url: string) => void;
   onResolvedUrl?: (messageId: string, url: string) => void;
+  onVoiceDuration?: (messageId: string, label: string) => void;
 }) {
   const [objectUrl, setObjectUrl] = useState<string | null>(null);
   const [error, setError] = useState(false);
@@ -272,7 +278,12 @@ function PrivateAttachmentView({
   if (!objectUrl) return <span className="cu-chat__meta">Loading attachment...</span>;
 
   if (isAudioMsg) {
-    return <VoiceNotePlayer src={objectUrl} />;
+    return (
+      <VoiceNotePlayer
+        src={objectUrl}
+        onDuration={(dur) => onVoiceDuration?.(msg.messageId, dur)}
+      />
+    );
   }
   if (msg.messageType === 'IMAGE') {
     return (
@@ -360,7 +371,15 @@ export function ChatPage() {
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const [replyTo, setReplyTo] = useState<MessageResponse | null>(null);
   const [editingMsg, setEditingMsg] = useState<MessageResponse | null>(null);
-  const [ctxMenu, setCtxMenu] = useState<{ msg: MessageResponse; x: number; y: number; openedAt: number } | null>(null);
+  const [ctxMenu, setCtxMenu] = useState<{
+    msg: MessageResponse;
+    rect: { left: number; top: number; right: number; bottom: number };
+    canEditNow: boolean;
+  } | null>(null);
+  const [reactPickerMsgId, setReactPickerMsgId] = useState<string | null>(null);
+  const [attachOpen, setAttachOpen] = useState(false);
+  const [extraFiles, setExtraFiles] = useState<File[]>([]);
+  const [voiceDurations, setVoiceDurations] = useState<Record<string, string>>({});
   const [deleteTarget, setDeleteTarget] = useState<MessageResponse | null>(null);
   const [infoModal, setInfoModal] = useState<MessageInfoResponse | null>(null);
   const [selectMode, setSelectMode] = useState(false);
@@ -1188,11 +1207,38 @@ export function ChatPage() {
     }
   };
 
-  const openCtxMenu = (msg: MessageResponse, x: number, y: number) => {
-    const clampedX = Math.min(x, window.innerWidth - 200);
-    const clampedY = Math.min(y, window.innerHeight - 360);
-    setCtxMenu({ msg, x: Math.max(8, clampedX), y: Math.max(8, clampedY), openedAt: Date.now() });
+  const openCtxMenu = (msg: MessageResponse, rect: { left: number; top: number; right: number; bottom: number }) => {
+    const now = performance.timeOrigin + performance.now();
+    const canEditNow =
+      msg.senderId === user?.id &&
+      !msg.deletedAt &&
+      msg.messageType === 'TEXT' &&
+      now - new Date(msg.createdAt).getTime() <= EDIT_WINDOW_MS;
+    setCtxMenu({ msg, rect, canEditNow });
   };
+
+  const handleAttachPick = (kind: AttachKind) => {
+    const input = fileInputRef.current;
+    if (!input) return;
+    if (kind === 'document') {
+      input.accept = '.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.zip';
+      input.removeAttribute('capture');
+    } else if (kind === 'media') {
+      input.accept = 'image/jpeg,image/png,image/webp,image/gif,video/mp4,video/webm,video/quicktime';
+      input.removeAttribute('capture');
+    } else if (kind === 'camera') {
+      input.accept = 'image/*';
+      input.setAttribute('capture', 'environment');
+    } else {
+      input.accept = 'audio/mpeg,audio/wav,audio/ogg,audio/mp4,audio/webm';
+      input.removeAttribute('capture');
+    }
+    input.click();
+  };
+
+  const handleVoiceDuration = useCallback((messageId: string, label: string) => {
+    setVoiceDurations((prev) => (prev[messageId] === label ? prev : { ...prev, [messageId]: label }));
+  }, []);
 
   const getTickState = (m: MessageResponse): TickState => {
     if (!selected) return 'sent';
@@ -1227,11 +1273,6 @@ export function ChatPage() {
     .map(([uid]) => formatMemberDisplayName(uid, profiles));
 
   const visibleFailed = failedDrafts.filter((f) => f.conversationId === selectedId);
-  const canEditMsg = (m: MessageResponse, refNowMs: number) =>
-    m.senderId === user?.id &&
-    !m.deletedAt &&
-    m.messageType === 'TEXT' &&
-    refNowMs - new Date(m.createdAt).getTime() <= EDIT_WINDOW_MS;
   const canCopyMsg = (m: MessageResponse) => {
     if (m.deletedAt) return false;
     const isFile = m.hasPrivateAttachment || Boolean(m.attachmentMediaId);
@@ -1332,8 +1373,8 @@ export function ChatPage() {
                         <span className="cu-chat__item-preview">
                           {c.lastMessage
                             ? c.type === 'GROUP' && lastSender
-                              ? `${lastSender}: ${formatListPreview(c.lastMessage)}`
-                              : formatListPreview(c.lastMessage)
+                              ? `${lastSender}: ${formatListPreview(c.lastMessage, voiceDurations[c.lastMessage.messageId])}`
+                              : formatListPreview(c.lastMessage, voiceDurations[c.lastMessage.messageId])
                             : 'No messages yet'}
                         </span>
                         {unread > 0 && (
@@ -1577,12 +1618,15 @@ export function ChatPage() {
                               onContextMenu={(e) => {
                                 if (isDeleted) return;
                                 e.preventDefault();
-                                openCtxMenu(m, e.clientX, e.clientY);
+                                openCtxMenu(m, { left: e.clientX, top: e.clientY, right: e.clientX + 1, bottom: e.clientY + 1 });
                               }}
                               onTouchStart={(e) => {
                                 if (isDeleted) return;
                                 const t = e.touches[0];
-                                longPressTimerRef.current = window.setTimeout(() => openCtxMenu(m, t.clientX, t.clientY), 500);
+                                longPressTimerRef.current = window.setTimeout(
+                                  () => openCtxMenu(m, { left: t.clientX, top: t.clientY, right: t.clientX + 1, bottom: t.clientY + 1 }),
+                                  500,
+                                );
                               }}
                               onTouchEnd={() => {
                                 if (longPressTimerRef.current) window.clearTimeout(longPressTimerRef.current);
@@ -1596,7 +1640,7 @@ export function ChatPage() {
                                   onClick={(e) => {
                                     e.stopPropagation();
                                     const r = e.currentTarget.getBoundingClientRect();
-                                    openCtxMenu(m, r.left, r.bottom + 4);
+                                    openCtxMenu(m, { left: r.left, top: r.top, right: r.right, bottom: r.bottom });
                                   }}
                                 >
                                   ▾
@@ -1621,6 +1665,7 @@ export function ChatPage() {
                                   msg={m}
                                   onOpenViewer={(msg, url) => setViewer({ msg, url })}
                                   onResolvedUrl={onResolvedUrl}
+                                  onVoiceDuration={handleVoiceDuration}
                                 />
                               ) : (
                                 <div style={{ whiteSpace: 'pre-wrap' }}>{renderLinkifiedText(m.content)}</div>
@@ -1724,100 +1769,191 @@ export function ChatPage() {
                     </button>
                   </div>
                 )}
-                {pendingFile && (
-                  <div className="cu-chat__preview-bar">
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flex: 1, minWidth: 0 }}>
-                      {pendingPreviewUrl && pendingFile.type.startsWith('image/') ? (
-                        <img src={pendingPreviewUrl} alt={pendingFile.name} className="cu-chat__preview-thumb" />
-                      ) : (
-                        <span aria-hidden="true">📎</span>
-                      )}
-                      <div style={{ flex: 1, minWidth: 0 }}>
-                        <div className="cu-chat__file-name">{pendingFile.name}</div>
-                        <div className="cu-chat__meta" style={{ marginTop: 0 }}>
-                          {formatBytes(pendingFile.size)}
-                          {uploadProgress !== null ? ` · Uploading ${uploadProgress}%` : ' · Ready to send'}
-                        </div>
-                        {uploadProgress !== null && (
-                          <div className="cu-chat__progress">
-                            <div className="cu-chat__progress-fill" style={{ width: `${uploadProgress}%` }} />
+                {(pendingFile || extraFiles.length > 0) && (
+                  <div className="cu-preview-strip">
+                    <div className="cu-preview-grid">
+                      {pendingFile && (
+                        <div className="cu-preview-item">
+                          {pendingPreviewUrl && pendingFile.type.startsWith('image/') ? (
+                            <img src={pendingPreviewUrl} alt={pendingFile.name} className="cu-chat__preview-thumb" />
+                          ) : (
+                            <span aria-hidden="true">📎</span>
+                          )}
+                          <div style={{ minWidth: 0, flex: 1 }}>
+                            <div className="cu-chat__file-name">{pendingFile.name}</div>
+                            <div className="cu-chat__meta" style={{ marginTop: 0 }}>
+                              {formatBytes(pendingFile.size)}
+                              {uploadProgress !== null ? ` · ${uploadProgress}%` : ''}
+                            </div>
                           </div>
-                        )}
-                      </div>
+                          <button
+                            type="button"
+                            className="cu-chat__msg-action-btn"
+                            aria-label="Remove attachment"
+                            onClick={() => {
+                              if (uploadAbortRef.current) uploadAbortRef.current.abort();
+                              clearPendingFile();
+                            }}
+                          >
+                            ✕
+                          </button>
+                        </div>
+                      )}
+                      {extraFiles.map((f, idx) => (
+                        <div key={`${f.name}-${idx}`} className="cu-preview-item">
+                          <span aria-hidden="true">📎</span>
+                          <div style={{ minWidth: 0, flex: 1 }}>
+                            <div className="cu-chat__file-name">{f.name}</div>
+                            <div className="cu-chat__meta" style={{ marginTop: 0 }}>{formatBytes(f.size)}</div>
+                          </div>
+                          <button
+                            type="button"
+                            className="cu-chat__msg-action-btn"
+                            aria-label={`Remove ${f.name}`}
+                            onClick={() => setExtraFiles((prev) => prev.filter((_, i) => i !== idx))}
+                          >
+                            ✕
+                          </button>
+                        </div>
+                      ))}
+                      <button
+                        type="button"
+                        className="cu-btn cu-btn--secondary cu-btn--sm"
+                        onClick={() => fileInputRef.current?.click()}
+                      >
+                        + Add more
+                      </button>
                     </div>
-                    <button
-                      type="button"
-                      className="cu-btn cu-btn--secondary cu-btn--sm"
-                      onClick={() => {
-                        if (uploadAbortRef.current) uploadAbortRef.current.abort();
-                        clearPendingFile();
-                      }}
-                    >
-                      Cancel
-                    </button>
+                    {uploadProgress !== null && (
+                      <div className="cu-chat__progress">
+                        <div className="cu-chat__progress-fill" style={{ width: `${uploadProgress}%` }} />
+                      </div>
+                    )}
                   </div>
                 )}
                 {emojiOpen && (
-                  <div className="cu-chat__emoji-popover" role="dialog" aria-label="Emoji picker">
-                    {QUICK_EMOJIS.map((emoji) => (
-                      <button key={emoji} type="button" className="cu-chat__emoji-btn" onClick={() => { updateDraft(draft + emoji); setEmojiOpen(false); }}>
-                        {emoji}
-                      </button>
-                    ))}
+                  <div className="cu-emoji-popover-pos">
+                    <Suspense fallback={<div className="cu-chat__modal">Loading emojis...</div>}>
+                      <GoogleEmojiPicker
+                        onSelect={(emoji) => {
+                          updateDraft(draft + emoji);
+                        }}
+                      />
+                    </Suspense>
                   </div>
                 )}
                 <form
                   className="cu-chat__composer"
                   onSubmit={(e) => {
                     e.preventDefault();
-                    void sendContent(draft, pendingFile);
+                    void (async () => {
+                      await sendContent(draft, pendingFile);
+                      for (const ef of extraFiles) {
+                        await sendContent('', ef);
+                      }
+                      setExtraFiles([]);
+                    })();
                   }}
                 >
-                  <button type="button" className="cu-chat__icon-btn" aria-label="Toggle emoji picker" onClick={() => setEmojiOpen((prev) => !prev)}>
-                    😊
-                  </button>
-                  <input ref={fileInputRef} type="file" accept={ACCEPTED_FILE_TYPES} style={{ display: 'none' }} onChange={(e) => stageFile(e.target.files?.[0] ?? null)} />
-                  <button type="button" className="cu-chat__icon-btn" aria-label="Attach file" title="Attach file (max 25 MB)" disabled={sending} onClick={() => fileInputRef.current?.click()}>
-                    📎
-                  </button>
-                  <button
-                    type="button"
-                    className={`cu-chat__icon-btn${recording ? ' cu-chat__icon-btn--active' : ''}`}
-                    aria-label={recording ? 'Stop voice note' : 'Record voice note'}
-                    title={recording ? 'Stop recording' : 'Voice note'}
-                    disabled={sending}
-                    onClick={() => void toggleVoiceRecording()}
-                  >
-                    <MicSvg />
-                  </button>
-                  <textarea
-                    className="cu-chat__textarea"
-                    aria-label="Message"
-                    rows={1}
-                    placeholder={pendingFile ? 'Add an optional caption...' : 'Type a message...'}
-                    value={draft}
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept={ACCEPTED_FILE_TYPES}
+                    style={{ display: 'none' }}
                     onChange={(e) => {
-                      updateDraft(e.target.value);
-                      emitTyping(e.target.value);
+                      const f = e.target.files?.[0] ?? null;
+                      if (!f) return;
+                      if (!pendingFile) stageFile(f);
+                      else setExtraFiles((prev) => [...prev, f]);
+                      e.target.value = '';
                     }}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' && !e.shiftKey) {
-                        e.preventDefault();
-                        void sendContent(draft, pendingFile);
-                      }
-                    }}
-                    onPaste={(e) => {
-                      const pasted = e.clipboardData?.files?.[0];
-                      if (pasted) {
-                        e.preventDefault();
-                        stageFile(pasted);
-                      }
-                    }}
-                    disabled={sending}
                   />
-                  <button type="submit" className="cu-btn cu-btn--primary" disabled={(!draft.trim() && !pendingFile) || sending}>
-                    {editingMsg ? 'Save' : sending ? '...' : 'Send'}
-                  </button>
+                  <div className="cu-composer-pill">
+                    <button
+                      type="button"
+                      className="cu-composer-icon-btn"
+                      aria-label="Toggle emoji picker"
+                      title="Emoji"
+                      onClick={() => {
+                        setAttachOpen(false);
+                        setEmojiOpen((prev) => !prev);
+                      }}
+                    >
+                      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                        <circle cx="12" cy="12" r="10" />
+                        <path d="M8 14s1.5 2 4 2 4-2 4-2" />
+                        <line x1="9" y1="9" x2="9.01" y2="9" />
+                        <line x1="15" y1="9" x2="15.01" y2="9" />
+                      </svg>
+                    </button>
+                    <AttachMenu
+                      open={attachOpen}
+                      onToggle={() => {
+                        setEmojiOpen(false);
+                        setAttachOpen((v) => !v);
+                      }}
+                      onClose={() => setAttachOpen(false)}
+                      onPick={handleAttachPick}
+                      disabled={sending}
+                    />
+                    <textarea
+                      className="cu-chat__textarea"
+                      aria-label="Message"
+                      rows={1}
+                      placeholder={pendingFile ? 'Add a caption...' : 'Message'}
+                      value={draft}
+                      onChange={(e) => {
+                        updateDraft(e.target.value);
+                        emitTyping(e.target.value);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && !e.shiftKey) {
+                          e.preventDefault();
+                          void (async () => {
+                            await sendContent(draft, pendingFile);
+                            for (const ef of extraFiles) {
+                              await sendContent('', ef);
+                            }
+                            setExtraFiles([]);
+                          })();
+                        }
+                      }}
+                      onPaste={(e) => {
+                        const pasted = e.clipboardData?.files?.[0];
+                        if (pasted) {
+                          e.preventDefault();
+                          if (!pendingFile) stageFile(pasted);
+                          else setExtraFiles((prev) => [...prev, pasted]);
+                        }
+                      }}
+                      disabled={sending}
+                    />
+                  </div>
+                  {draft.trim() || pendingFile || extraFiles.length > 0 || editingMsg ? (
+                    <button
+                      type="submit"
+                      className="cu-composer-primary-fab"
+                      aria-label={editingMsg ? 'Save edit' : 'Send'}
+                      title={editingMsg ? 'Save' : 'Send'}
+                      disabled={sending}
+                    >
+                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                        <line x1="22" y1="2" x2="11" y2="13" />
+                        <polygon points="22 2 15 22 11 13 2 9 22 2" />
+                      </svg>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className={`cu-composer-primary-fab${recording ? ' cu-composer-primary-fab--recording' : ''}`}
+                      aria-label={recording ? 'Stop voice note' : 'Record voice note'}
+                      title={recording ? 'Stop recording' : 'Voice note'}
+                      disabled={sending}
+                      onClick={() => void toggleVoiceRecording()}
+                    >
+                      <MicSvg />
+                    </button>
+                  )}
                 </form>
               </div>
             </>
@@ -1895,97 +2031,66 @@ export function ChatPage() {
       </section>
 
       {ctxMenu && selected && (
-        <div
-          className="cu-chat__ctx-menu"
-          style={{ left: ctxMenu.x, top: ctxMenu.y }}
-          onClick={(e) => e.stopPropagation()}
-        >
-          <div className="cu-chat__ctx-react-row">
-            {REACT_EMOJIS.map((em) => (
-              <button
-                key={em}
-                type="button"
-                className="cu-chat__emoji-btn"
-                onClick={() => {
-                  void chatApi
-                    .toggleReaction(selected.conversationId, ctxMenu.msg.messageId, em)
-                    .then((u) => setMessages((prev) => prev.map((x) => (x.messageId === u.messageId ? u : x))));
-                  setCtxMenu(null);
-                }}
-              >
-                {em}
-              </button>
-            ))}
-          </div>
-          <button type="button" className="cu-chat__ctx-item" onClick={() => { setReplyTo(ctxMenu.msg); setCtxMenu(null); }}>Reply</button>
-          {selected.type === 'GROUP' && ctxMenu.msg.senderId !== user?.id && (
-            <button
-              type="button"
-              className="cu-chat__ctx-item"
-              onClick={() => {
-                const senderId = ctxMenu.msg.senderId;
-                const snippet = ctxMenu.msg.content.slice(0, 80);
-                setCtxMenu(null);
-                void handleStartDirect(senderId).then(() => {
-                  updateDraft(`> ${snippet}\n`);
-                });
+        <MessageContextMenu
+          message={ctxMenu.msg}
+          anchorRect={ctxMenu.rect}
+          isGroup={selected.type === 'GROUP'}
+          isMine={ctxMenu.msg.senderId === user?.id}
+          canCopy={canCopyMsg(ctxMenu.msg)}
+          canEdit={ctxMenu.canEditNow}
+          onReact={(em) => {
+            void chatApi
+              .toggleReaction(selected.conversationId, ctxMenu.msg.messageId, em)
+              .then((u) => setMessages((prev) => prev.map((x) => (x.messageId === u.messageId ? u : x))));
+          }}
+          onOpenFullEmojiPicker={() => setReactPickerMsgId(ctxMenu.msg.messageId)}
+          onReply={() => setReplyTo(ctxMenu.msg)}
+          onReplyPrivately={() => {
+            const senderId = ctxMenu.msg.senderId;
+            const snippet = ctxMenu.msg.content.slice(0, 80);
+            void handleStartDirect(senderId).then(() => updateDraft(`> ${snippet}\n`));
+          }}
+          onForward={() => setForwardMsgIds([ctxMenu.msg.messageId])}
+          onSelectForward={() => {
+            setSelectMode(true);
+            setSelectedMsgIds(new Set([ctxMenu.msg.messageId]));
+          }}
+          onCopy={() => void navigator.clipboard?.writeText(ctxMenu.msg.content)}
+          onEdit={() => {
+            setEditingMsg(ctxMenu.msg);
+            updateDraft(ctxMenu.msg.content);
+          }}
+          onStar={() => {
+            void chatApi
+              .toggleStar(selected.conversationId, ctxMenu.msg.messageId)
+              .then((u) => setMessages((prev) => prev.map((x) => (x.messageId === u.messageId ? u : x))));
+          }}
+          onPin={() => {
+            void chatApi
+              .togglePinMessage(selected.conversationId, ctxMenu.msg.messageId)
+              .then((u) => setMessages((prev) => prev.map((x) => (x.messageId === u.messageId ? u : x))));
+          }}
+          onInfo={() => {
+            void chatApi.getMessageInfo(selected.conversationId, ctxMenu.msg.messageId).then(setInfoModal);
+          }}
+          onDelete={() => setDeleteTarget(ctxMenu.msg)}
+          onClose={() => setCtxMenu(null)}
+        />
+      )}
+
+      {reactPickerMsgId && selected && (
+        <div className="cu-react-picker-backdrop" onClick={() => setReactPickerMsgId(null)}>
+          <Suspense fallback={<div className="cu-chat__modal">Loading emojis...</div>}>
+            <GoogleEmojiPicker
+              onSelect={(em) => {
+                const mid = reactPickerMsgId;
+                setReactPickerMsgId(null);
+                void chatApi
+                  .toggleReaction(selected.conversationId, mid, em)
+                  .then((u) => setMessages((prev) => prev.map((x) => (x.messageId === u.messageId ? u : x))));
               }}
-            >
-              Reply privately
-            </button>
-          )}
-          <button type="button" className="cu-chat__ctx-item" onClick={() => { setForwardMsgIds([ctxMenu.msg.messageId]); setCtxMenu(null); }}>Forward</button>
-          <button type="button" className="cu-chat__ctx-item" onClick={() => { setSelectMode(true); setSelectedMsgIds(new Set([ctxMenu.msg.messageId])); setCtxMenu(null); }}>Select & Forward</button>
-          <button
-            type="button"
-            className="cu-chat__ctx-item"
-            disabled={!canCopyMsg(ctxMenu.msg)}
-            onClick={() => { void navigator.clipboard?.writeText(ctxMenu.msg.content); setCtxMenu(null); }}
-          >
-            Copy
-          </button>
-          {canEditMsg(ctxMenu.msg, ctxMenu.openedAt) && (
-            <button type="button" className="cu-chat__ctx-item" onClick={() => { setEditingMsg(ctxMenu.msg); updateDraft(ctxMenu.msg.content); setCtxMenu(null); }}>
-              Edit
-            </button>
-          )}
-          <button
-            type="button"
-            className="cu-chat__ctx-item"
-            onClick={() => {
-              void chatApi
-                .toggleStar(selected.conversationId, ctxMenu.msg.messageId)
-                .then((u) => setMessages((prev) => prev.map((x) => (x.messageId === u.messageId ? u : x))));
-              setCtxMenu(null);
-            }}
-          >
-            {ctxMenu.msg.starredByMe ? 'Unstar' : 'Star'}
-          </button>
-          <button
-            type="button"
-            className="cu-chat__ctx-item"
-            onClick={() => {
-              void chatApi
-                .togglePinMessage(selected.conversationId, ctxMenu.msg.messageId)
-                .then((u) => setMessages((prev) => prev.map((x) => (x.messageId === u.messageId ? u : x))));
-              setCtxMenu(null);
-            }}
-          >
-            {ctxMenu.msg.pinned ? 'Unpin' : 'Pin'}
-          </button>
-          <button
-            type="button"
-            className="cu-chat__ctx-item"
-            onClick={() => {
-              void chatApi.getMessageInfo(selected.conversationId, ctxMenu.msg.messageId).then(setInfoModal);
-              setCtxMenu(null);
-            }}
-          >
-            Info
-          </button>
-          <button type="button" className="cu-chat__ctx-item cu-chat__ctx-item--danger" onClick={() => { setDeleteTarget(ctxMenu.msg); setCtxMenu(null); }}>
-            Delete
-          </button>
+            />
+          </Suspense>
         </div>
       )}
 

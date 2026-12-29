@@ -1222,3 +1222,362 @@
   0% { background-position: 200% 0; }
   100% { background-position: -200% 0; }
 }
+
+/* ---------- Product-Quality Chat Polish ---------- */
+.cu-chat__list,
+.cu-chat__messages,
+.cu-chat__info-body {
+  scrollbar-width: thin;
+  scrollbar-color: var(--cu-color-border-strong) transparent;
+}
+
+.cu-chat__list::-webkit-scrollbar,
+.cu-chat__messages::-webkit-scrollbar,
+.cu-chat__info-body::-webkit-scrollbar {
+  width: 6px;
+}
+
+.cu-chat__list::-webkit-scrollbar-thumb,
+.cu-chat__messages::-webkit-scrollbar-thumb,
+.cu-chat__info-body::-webkit-scrollbar-thumb {
+  background: var(--cu-color-border-strong);
+  border-radius: 999px;
+}
+
+/* Google Emoji Picker theme tuning */
+.cu-emoji-shell {
+  border-radius: 16px;
+  overflow: hidden;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.24);
+  border: 1px solid var(--cu-color-border);
+}
+
+.cu-emoji-shell .EmojiPickerReact {
+  --epr-highlight-color: #f59e0b;
+  --epr-category-icon-active-color: #f59e0b;
+  --epr-search-border-color-active: #f59e0b;
+  --epr-bg-color: var(--cu-color-surface);
+  --epr-category-label-bg-color: var(--cu-color-surface);
+  --epr-search-input-bg-color: var(--cu-color-surface-muted);
+  --epr-search-input-border-radius: 999px;
+  --epr-text-color: var(--cu-color-text);
+  --epr-picker-border-color: transparent;
+  --epr-emoji-size: 28px;
+  --epr-emoji-padding: 6px;
+}
+
+/* Attach Menu (+ rotating to x) */
+.cu-attach-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.cu-plus-btn svg {
+  transition: transform 180ms ease;
+}
+
+.cu-plus-btn--open svg {
+  transform: rotate(45deg);
+}
+
+.cu-attach-menu {
+  position: absolute;
+  bottom: calc(100% + 12px);
+  left: 0;
+  min-width: 13.5rem;
+  padding: 0.45rem;
+  border-radius: 14px;
+  background: var(--cu-color-surface);
+  border: 1px solid var(--cu-color-border);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.2);
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  z-index: 45;
+  animation: cu-pop-in 150ms ease;
+}
+
+@keyframes cu-pop-in {
+  from { opacity: 0; transform: translateY(8px) scale(0.97); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+.cu-attach-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  padding: 0.5rem 0.65rem;
+  border: none;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--cu-color-text);
+  font-size: 0.88rem;
+  font-weight: 500;
+  cursor: pointer;
+  text-align: left;
+}
+
+.cu-attach-item:hover,
+.cu-attach-item:focus-visible {
+  background: var(--cu-color-surface-muted);
+  outline: none;
+}
+
+.cu-attach-icon {
+  width: 2rem;
+  height: 2rem;
+  border-radius: 999px;
+  color: #fff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+/* Unified rounded composer pill + round amber mic/Send button */
+.cu-chat__composer {
+  display: flex;
+  align-items: flex-end;
+  gap: 0.55rem;
+  padding: 0.6rem 0.9rem;
+}
+
+.cu-composer-pill {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.28rem 0.55rem;
+  border-radius: 24px;
+  border: 1px solid var(--cu-color-border);
+  background: var(--cu-color-surface-muted);
+  min-height: 2.7rem;
+}
+
+.cu-composer-pill:focus-within {
+  border-color: var(--cu-color-primary);
+  box-shadow: 0 0 0 2px var(--cu-color-primary-soft);
+}
+
+.cu-composer-pill .cu-chat__textarea {
+  border: none;
+  background: transparent;
+  padding: 0.35rem 0.4rem;
+  min-height: 1.9rem;
+  outline: none;
+  box-shadow: none;
+}
+
+.cu-composer-icon-btn {
+  width: 2.15rem;
+  height: 2.15rem;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--cu-color-text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.cu-composer-icon-btn:hover:not(:disabled),
+.cu-composer-icon-btn:focus-visible {
+  background: var(--cu-color-border);
+  color: var(--cu-color-text);
+  outline: none;
+}
+
+.cu-composer-primary-fab {
+  width: 2.7rem;
+  height: 2.7rem;
+  border: none;
+  border-radius: 999px;
+  background: #f59e0b;
+  color: #111827;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  box-shadow: 0 4px 12px rgba(245, 158, 11, 0.38);
+  transition: transform 120ms ease, background 120ms ease;
+}
+
+.cu-composer-primary-fab:hover:not(:disabled) {
+  background: #d97706;
+  transform: scale(1.04);
+}
+
+.cu-composer-primary-fab:focus-visible {
+  outline: 2px solid #f59e0b;
+  outline-offset: 2px;
+}
+
+.cu-composer-primary-fab--recording {
+  background: #dc2626;
+  color: #fff;
+  box-shadow: 0 4px 14px rgba(220, 38, 38, 0.45);
+}
+
+/* Floating UI message context menu + bottom sheet on mobile */
+.cu-ctx-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 130;
+  background: transparent;
+}
+
+.cu-ctx-sheet {
+  position: fixed;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  z-index: 131;
+}
+
+.cu-ctx-react-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.15rem;
+  padding: 0.25rem 0.4rem;
+  border-radius: 999px;
+  background: var(--cu-color-surface);
+  border: 1px solid var(--cu-color-border);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.22);
+  align-self: flex-start;
+}
+
+.cu-ctx-react-btn {
+  width: 2rem;
+  height: 2rem;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  font-size: 1.15rem;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.cu-ctx-react-btn:hover {
+  background: var(--cu-color-surface-muted);
+  transform: scale(1.16);
+}
+
+.cu-ctx-react-plus {
+  font-weight: 700;
+  color: var(--cu-color-text-muted);
+  background: var(--cu-color-surface-muted);
+}
+
+.cu-ctx-list {
+  min-width: 12rem;
+  padding: 0.35rem;
+  border-radius: 14px;
+  background: var(--cu-color-surface);
+  border: 1px solid var(--cu-color-border);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.22);
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+}
+
+.cu-ctx-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  padding: 0.48rem 0.7rem;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--cu-color-text);
+  font-size: 0.86rem;
+  cursor: pointer;
+  text-align: left;
+}
+
+.cu-ctx-item:hover,
+.cu-ctx-item:focus-visible {
+  background: var(--cu-color-surface-muted);
+  outline: none;
+}
+
+.cu-ctx-item--danger {
+  color: var(--cu-danger, #dc2626);
+}
+
+/* Multi-file preview strip */
+.cu-preview-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  padding: 0.6rem 0.9rem;
+  background: var(--cu-color-surface-muted);
+  border-bottom: 1px solid var(--cu-color-border);
+}
+
+.cu-preview-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.cu-preview-item {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.35rem 0.5rem;
+  border-radius: 10px;
+  border: 1px solid var(--cu-color-border);
+  background: var(--cu-color-surface);
+  max-width: 15rem;
+}
+
+.cu-emoji-popover-pos {
+  position: absolute;
+  bottom: calc(100% + 10px);
+  left: 0.9rem;
+  z-index: 60;
+}
+
+.cu-react-picker-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 135;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.35);
+}
+
+@media (max-width: 768px) {
+  .cu-ctx-backdrop {
+    background: rgba(0, 0, 0, 0.42);
+    display: flex;
+    align-items: flex-end;
+  }
+
+  .cu-ctx-sheet {
+    position: static !important;
+    width: 100%;
+    padding: 0.75rem;
+    visibility: visible !important;
+  }
+
+  .cu-ctx-react-pill {
+    align-self: center;
+    width: 100%;
+    justify-content: space-around;
+  }
+
+  .cu-ctx-list {
+    width: 100%;
+    border-radius: 16px 16px 0 0;
+  }
+}
