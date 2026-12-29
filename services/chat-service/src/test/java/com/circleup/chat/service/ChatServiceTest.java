@@ -250,7 +250,7 @@ class ChatServiceTest {
 		ConversationParticipant p = new ConversationParticipant(UUID.randomUUID(), conv.getId(), alice, NOW);
 		when(participantRepo.findByUserId(alice)).thenReturn(List.of(p));
 		when(conversationRepo.findByIdInOrderByUpdatedAtDesc(List.of(conv.getId()))).thenReturn(List.of(conv));
-		when(participantRepo.findByConversationId(conv.getId())).thenReturn(List.of(p));
+		when(participantRepo.findByConversationIdIn(List.of(conv.getId()))).thenReturn(List.of(p));
 		when(messageRepo.findTopByConversationIdOrderByCreatedAtDesc(conv.getId())).thenReturn(Optional.empty());
 		when(messageRepo.countByConversationIdAndSenderIdNot(conv.getId(), alice)).thenReturn(3L);
 

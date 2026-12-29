@@ -90,12 +90,12 @@ public class ChatAttachmentValidator {
 		}
 
 		byte[] header = readHeader(file, 512);
-		String detectedMime = verifyMagicBytes(ext, header);
-		MessageType type = classifyType(ext);
+		String detectedMime = verifyMagicBytes(ext, header, declaredMime);
+		MessageType type = classifyType(ext, detectedMime);
 		return new ValidatedAttachment(originalName, detectedMime, file.getSize(), type);
 	}
 
-	private String verifyMagicBytes(String ext, byte[] h) {
+	private String verifyMagicBytes(String ext, byte[] h, String declaredMime) {
 		if (h.length == 0) {
 			throw new IllegalArgumentException("Attachment content is empty or unreadable.");
 		}
@@ -186,7 +186,7 @@ public class ChatAttachmentValidator {
 				require(h.length >= 4 && (h[0] & 0xFF) == 0x1A && (h[1] & 0xFF) == 0x45
 						&& (h[2] & 0xFF) == 0xDF && (h[3] & 0xFF) == 0xA3,
 						"File content does not match a valid WebM media file.");
-				yield "video/webm";
+				yield (declaredMime != null && declaredMime.startsWith("audio/")) ? "audio/webm" : "video/webm";
 			}
 			case ".mp3" -> {
 				require(h.length >= 3 && (matchesAscii(h, 0, "ID3")
@@ -222,7 +222,10 @@ public class ChatAttachmentValidator {
 		};
 	}
 
-	private MessageType classifyType(String ext) {
+	private MessageType classifyType(String ext, String detectedMime) {
+		if (detectedMime != null && detectedMime.startsWith("audio/")) {
+			return MessageType.AUDIO;
+		}
 		return switch (ext) {
 			case ".jpg", ".jpeg", ".png", ".webp", ".gif" -> MessageType.IMAGE;
 			case ".mp4", ".webm", ".mov" -> MessageType.VIDEO;

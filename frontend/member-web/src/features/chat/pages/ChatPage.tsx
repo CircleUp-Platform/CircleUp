@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../../../app/providers/authContext';
 import { ApiClientError } from '../../../shared/api/apiError';
@@ -18,9 +18,13 @@ import {
 import { mediaApi } from '../../media/api/mediaApi';
 import { chatApi } from '../api/chatApi';
 import { ChatTicks, type TickState } from '../components/ChatTicks';
-import { FileViewerModal } from '../components/FileViewerModal';
 import { ForwardModal } from '../components/ForwardModal';
+import { VoiceNotePlayer } from '../components/VoiceNotePlayer';
 import '../styles/chat.css';
+
+const FileViewerModal = lazy(() =>
+  import('../components/FileViewerModal').then((m) => ({ default: m.FileViewerModal })),
+);
 import type {
   ChatUserSearchResult,
   ConversationResponse,
@@ -195,6 +199,20 @@ function MicSvg() {
   );
 }
 
+function formatListPreview(m: MessageResponse): string {
+  if (m.deletedAt) return 'This message was deleted';
+  if (m.messageType === 'AUDIO') {
+    if ((m.attachmentFilename || '').startsWith('voice-note-') || m.attachmentMimeType?.startsWith('audio/')) {
+      return 'Voice message';
+    }
+    return 'Audio';
+  }
+  if (m.messageType === 'IMAGE') return m.content && m.content !== m.attachmentFilename ? `Photo: ${m.content}` : 'Photo';
+  if (m.messageType === 'VIDEO') return 'Video';
+  if (m.messageType === 'FILE') return m.attachmentFilename || 'File';
+  return m.content;
+}
+
 function PrivateAttachmentView({
   msg,
   onOpenViewer,
@@ -245,10 +263,17 @@ function PrivateAttachmentView({
   const filename = msg.attachmentFilename || 'attachment';
   const sizeLabel = formatBytes(msg.attachmentSizeBytes);
   const isPdf = (msg.attachmentMimeType || '').toLowerCase() === 'application/pdf' || filename.toLowerCase().endsWith('.pdf');
+  const isAudioMsg =
+    msg.messageType === 'AUDIO' ||
+    Boolean(msg.attachmentMimeType?.startsWith('audio/')) ||
+    filename.startsWith('voice-note-');
 
   if (error) return <span className="cu-chat__meta">Attachment unavailable</span>;
   if (!objectUrl) return <span className="cu-chat__meta">Loading attachment...</span>;
 
+  if (isAudioMsg) {
+    return <VoiceNotePlayer src={objectUrl} />;
+  }
   if (msg.messageType === 'IMAGE') {
     return (
       <div className="cu-chat__image-wrap">
@@ -272,14 +297,6 @@ function PrivateAttachmentView({
           onDoubleClick={() => onOpenViewer(msg, objectUrl)}
         />
         {msg.content && msg.content !== filename && <div>{renderLinkifiedText(msg.content)}</div>}
-      </div>
-    );
-  }
-  if (msg.messageType === 'AUDIO') {
-    return (
-      <div className="cu-chat__image-wrap">
-        <audio src={objectUrl} controls className="cu-chat__audio" />
-        <span className="cu-chat__meta">{filename}</span>
       </div>
     );
   }
@@ -350,6 +367,11 @@ export function ChatPage() {
   const [selectedMsgIds, setSelectedMsgIds] = useState<Set<string>>(new Set());
   const [forwardMsgIds, setForwardMsgIds] = useState<string[] | null>(null);
   const [viewer, setViewer] = useState<{ msg: MessageResponse; url: string } | null>(null);
+  const [listTab, setListTab] = useState<'all' | 'direct' | 'groups'>('all');
+  const [memberProfileId, setMemberProfileId] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadingMessages, setLoadingMessages] = useState(false);
+  const [reloadNonce, setReloadNonce] = useState(0);
   const [recording, setRecording] = useState(false);
   const [filterQuery, setFilterQuery] = useState('');
   const [chatSearchOpen, setChatSearchOpen] = useState(false);
@@ -384,6 +406,8 @@ export function ChatPage() {
   const handledDirectParamRef = useRef<string | null>(null);
   const nearBottomRef = useRef(true);
   const longPressTimerRef = useRef<number | null>(null);
+  const conversationsRef = useRef<ConversationResponse[]>([]);
+  const profilesRef = useRef<typeof profiles>({});
 
   const friendIds = useMemo(() => new Set(friends.map((f) => f.userId)), [friends]);
   const selected = useMemo(
@@ -412,6 +436,14 @@ export function ChatPage() {
   }, [conversations, messages, friends]);
   const { profiles } = useMemberProfiles(participantIds);
 
+  useEffect(() => {
+    conversationsRef.current = conversations;
+  }, [conversations]);
+
+  useEffect(() => {
+    profilesRef.current = profiles;
+  }, [profiles]);
+
   const groupNameById = useMemo(() => {
     const map = new Map<string, string>();
     groups.forEach((g) => map.set(g.groupId, g.name));
@@ -438,9 +470,24 @@ export function ChatPage() {
     [onlineByUserId, user?.id],
   );
 
+  const tabUnreadCounts = useMemo(() => {
+    let all = 0;
+    let direct = 0;
+    let group = 0;
+    conversations.forEach((c) => {
+      const u = c.unreadCount ?? 0;
+      all += u;
+      if (c.type === 'DIRECT') direct += u;
+      else group += u;
+    });
+    return { all, direct, groups: group };
+  }, [conversations]);
+
   const filteredConversations = useMemo(() => {
     const seen = new Set<string>();
     const deduped = sortConversations(conversations).filter((c) => {
+      if (listTab === 'direct' && c.type !== 'DIRECT') return false;
+      if (listTab === 'groups' && c.type !== 'GROUP') return false;
       const key = c.type === 'GROUP' && c.groupId ? `G:${c.groupId}` : `C:${c.conversationId}`;
       if (seen.has(key)) return false;
       seen.add(key);
@@ -453,7 +500,7 @@ export function ChatPage() {
       const preview = (c.lastMessage?.content ?? '').toLowerCase();
       return title.includes(q) || preview.includes(q);
     });
-  }, [conversations, filterQuery, getConversationTitle]);
+  }, [conversations, filterQuery, getConversationTitle, listTab]);
 
   const existingGroupIds = useMemo(
     () => new Set(conversations.filter((c) => c.type === 'GROUP' && c.groupId).map((c) => c.groupId as string)),
@@ -538,10 +585,24 @@ export function ChatPage() {
     }
   }, []);
 
+  // Initial load with instant localStorage cache hydration for fast open
   useEffect(() => {
     const userId = user?.id;
     if (!userId) return;
+    const cacheKey = `cu:chat:convs:${userId}`;
     let cancelled = false;
+    try {
+      const raw = window.localStorage.getItem(cacheKey);
+      if (raw) {
+        const cached = JSON.parse(raw) as ConversationResponse[];
+        if (Array.isArray(cached) && cached.length > 0) {
+          setConversations(sortConversations(cached));
+          setLoading(false);
+        }
+      }
+    } catch {
+      // ignore corrupt cache
+    }
     void (async () => {
       const [convRes, groupRes, friendsRes] = await Promise.allSettled([
         chatApi.listConversations(),
@@ -550,8 +611,17 @@ export function ChatPage() {
       ]);
       if (cancelled) return;
       setNotice(null);
-      if (convRes.status === 'fulfilled') setConversations(sortConversations(convRes.value));
-      else setNotice('Chat Service is not reachable yet. Confirm chat-service is started.');
+      if (convRes.status === 'fulfilled') {
+        const sorted = sortConversations(convRes.value);
+        setConversations(sorted);
+        try {
+          window.localStorage.setItem(cacheKey, JSON.stringify(sorted.slice(0, 40)));
+        } catch {
+          // ignore quota error
+        }
+      } else {
+        setNotice('Chat Service is not reachable yet. Confirm chat-service is started.');
+      }
       if (groupRes.status === 'fulfilled') setGroups(groupRes.value);
       if (friendsRes.status === 'fulfilled') setFriends(friendsRes.value);
       setLoading(false);
@@ -583,42 +653,64 @@ export function ChatPage() {
     };
   }, [user?.id, participantIds]);
 
+  // Messages + single stable STOMP subscription (does NOT depend on conversations/profiles!)
   useEffect(() => {
     if (!selectedId) return;
     let cancelled = false;
-    void (async () => {
+    setLoadingMessages(true);
+    setLoadError(null);
+
+    const fetchLatest = async (mergeOnly: boolean) => {
       try {
         const res = await chatApi.getMessages(selectedId, 0, 30);
         if (cancelled) return;
         const chronological = [...res.items].reverse();
-        setMessages(chronological);
-        setPage(0);
-        setHasMore(res.hasNext);
+        if (mergeOnly) {
+          setMessages((prev) => {
+            const byId = new Map(prev.map((m) => [m.messageId, m]));
+            chronological.forEach((m) => byId.set(m.messageId, m));
+            return Array.from(byId.values()).sort(
+              (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime(),
+            );
+          });
+        } else {
+          setMessages(chronological);
+          setPage(0);
+          setHasMore(res.hasNext);
+        }
+        setLoadError(null);
         const last = chronological[chronological.length - 1];
         if (last) void chatApi.updateReadPosition(selectedId, last.messageId).catch(() => {});
         setConversations((prev) =>
           prev.map((c) => (c.conversationId === selectedId ? { ...c, unreadCount: 0 } : c)),
         );
       } catch (err) {
-        if (!cancelled) {
-          setNotice(
+        if (!cancelled && !mergeOnly) {
+          setLoadError(
             err instanceof ApiClientError && err.status === 403
               ? 'You no longer have access to this conversation.'
-              : 'Failed to load messages for this conversation.',
+              : 'Could not load messages.',
           );
         }
+      } finally {
+        if (!cancelled && !mergeOnly) setLoadingMessages(false);
       }
-    })();
+    };
+
+    void fetchLatest(false);
 
     const client = createChatStompClient({
       onConnectionChange: (isUp) => {
+        if (!cancelled) setConnected(isUp);
+      },
+      onReconnected: () => {
         if (!cancelled) {
-          setConnected(isUp);
-          if (isUp) void refreshConversations();
+          void fetchLatest(true);
+          void refreshConversations();
         }
       },
-      onError: (msg) => {
-        if (!cancelled) setNotice(msg);
+      onError: () => {
+        // silent reconnect handles transient socket errors
       },
     });
     const unsubscribe = client.subscribeConversation(selectedId, (event) => {
@@ -632,8 +724,7 @@ export function ChatPage() {
         if (incoming.senderId !== user?.id && !nearBottomRef.current) {
           setNewMsgJumpCount((c) => c + 1);
         }
-        // Desktop notification when tab is hidden and chat isn't muted
-        const conv = conversations.find((c) => c.conversationId === incoming.conversationId);
+        const conv = conversationsRef.current.find((c) => c.conversationId === incoming.conversationId);
         if (
           incoming.senderId !== user?.id &&
           document.hidden &&
@@ -641,8 +732,8 @@ export function ChatPage() {
           typeof Notification !== 'undefined' &&
           Notification.permission === 'granted'
         ) {
-          new Notification(formatMemberDisplayName(incoming.senderId, profiles), {
-            body: incoming.content,
+          new Notification(formatMemberDisplayName(incoming.senderId, profilesRef.current), {
+            body: formatListPreview(incoming),
           });
         }
         setConversations((prev) =>
@@ -696,7 +787,7 @@ export function ChatPage() {
       unsubscribe();
       client.disconnect();
     };
-  }, [selectedId, user?.id, refreshConversations, conversations, profiles]);
+  }, [selectedId, user?.id, refreshConversations, reloadNonce]);
 
   useEffect(() => {
     if (!selected) return;
@@ -1172,11 +1263,34 @@ export function ChatPage() {
               value={filterQuery}
               onChange={(e) => setFilterQuery(e.target.value)}
             />
+            <div className="cu-chat__tabs" role="tablist" aria-label="Conversation filters">
+              {(['all', 'direct', 'groups'] as const).map((tab) => {
+                const label = tab === 'all' ? 'All' : tab === 'direct' ? 'Direct' : 'Groups';
+                const count = tabUnreadCounts[tab];
+                return (
+                  <button
+                    key={tab}
+                    type="button"
+                    role="tab"
+                    aria-selected={listTab === tab}
+                    className={`cu-chat__tab${listTab === tab ? ' cu-chat__tab--active' : ''}`}
+                    onClick={() => setListTab(tab)}
+                  >
+                    <span>{label}</span>
+                    {count > 0 && <span className="cu-chat__unread">{count > 99 ? '99+' : count}</span>}
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
           <div className="cu-chat__list" role="list">
             {loading ? (
-              <div style={{ padding: '1rem' }} className="cu-chat__meta">Loading conversations...</div>
+              <div style={{ padding: '0.85rem', display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+                <div className="cu-skel" style={{ height: '2.6rem' }} />
+                <div className="cu-skel" style={{ height: '2.6rem' }} />
+                <div className="cu-skel" style={{ height: '2.6rem' }} />
+              </div>
             ) : filteredConversations.length === 0 ? (
               <div style={{ padding: '1rem' }} className="cu-chat__meta">
                 No conversations yet. Click New chat to start one.
@@ -1218,8 +1332,8 @@ export function ChatPage() {
                         <span className="cu-chat__item-preview">
                           {c.lastMessage
                             ? c.type === 'GROUP' && lastSender
-                              ? `${lastSender}: ${c.lastMessage.content}`
-                              : c.lastMessage.content
+                              ? `${lastSender}: ${formatListPreview(c.lastMessage)}`
+                              : formatListPreview(c.lastMessage)
                             : 'No messages yet'}
                         </span>
                         {unread > 0 && (
@@ -1367,6 +1481,25 @@ export function ChatPage() {
 
               <div className="cu-chat__messages-wrap">
                 <div className="cu-chat__messages" ref={messagesRef} onScroll={handleMessagesScroll}>
+                  {loadingMessages && messages.length === 0 && (
+                    <div style={{ padding: '1rem', display: 'flex', flexDirection: 'column', gap: '0.7rem' }}>
+                      <div className="cu-skel" style={{ width: '48%', height: '2.2rem' }} />
+                      <div className="cu-skel" style={{ width: '56%', height: '2.2rem', alignSelf: 'flex-end' }} />
+                      <div className="cu-skel" style={{ width: '40%', height: '2.2rem' }} />
+                    </div>
+                  )}
+                  {loadError && (
+                    <div className="cu-chat__inline-retry" role="status">
+                      <span>{loadError}</span>
+                      <button
+                        type="button"
+                        className="cu-btn cu-btn--secondary cu-btn--sm"
+                        onClick={() => setReloadNonce((n) => n + 1)}
+                      >
+                        Retry
+                      </button>
+                    </div>
+                  )}
                   {loadingOlder && <div className="cu-chat__meta" style={{ alignSelf: 'center' }}>Loading older messages...</div>}
                   {(() => {
                     type TimelineItem =
@@ -1724,13 +1857,21 @@ export function ChatPage() {
                   const name = formatMemberDisplayName(p.userId, profiles);
                   const online = Boolean(onlineByUserId[p.userId]);
                   return (
-                    <div key={p.userId} className="cu-chat__info-member">
+                    <button
+                      key={p.userId}
+                      type="button"
+                      className="cu-chat__info-member"
+                      style={{ border: 'none', background: 'transparent', padding: '0.25rem 0', textAlign: 'left', cursor: p.userId !== user?.id ? 'pointer' : 'default', color: 'var(--cu-color-text)' }}
+                      onClick={() => {
+                        if (p.userId !== user?.id) setMemberProfileId(p.userId);
+                      }}
+                    >
                       <span className="cu-chat__avatar-wrap" aria-hidden="true">
                         <span className="cu-chat__avatar cu-chat__avatar--sm">{getInitial(name)}</span>
                         {online && <span className="cu-chat__presence-dot" />}
                       </span>
                       <span>{name}{p.userId === user?.id ? ' (You)' : ''}</span>
-                    </div>
+                    </button>
                   );
                 })
               ) : sharedFiles.length === 0 ? (
@@ -1777,6 +1918,22 @@ export function ChatPage() {
             ))}
           </div>
           <button type="button" className="cu-chat__ctx-item" onClick={() => { setReplyTo(ctxMenu.msg); setCtxMenu(null); }}>Reply</button>
+          {selected.type === 'GROUP' && ctxMenu.msg.senderId !== user?.id && (
+            <button
+              type="button"
+              className="cu-chat__ctx-item"
+              onClick={() => {
+                const senderId = ctxMenu.msg.senderId;
+                const snippet = ctxMenu.msg.content.slice(0, 80);
+                setCtxMenu(null);
+                void handleStartDirect(senderId).then(() => {
+                  updateDraft(`> ${snippet}\n`);
+                });
+              }}
+            >
+              Reply privately
+            </button>
+          )}
           <button type="button" className="cu-chat__ctx-item" onClick={() => { setForwardMsgIds([ctxMenu.msg.messageId]); setCtxMenu(null); }}>Forward</button>
           <button type="button" className="cu-chat__ctx-item" onClick={() => { setSelectMode(true); setSelectedMsgIds(new Set([ctxMenu.msg.messageId])); setCtxMenu(null); }}>Select & Forward</button>
           <button
@@ -1908,17 +2065,111 @@ export function ChatPage() {
       )}
 
       {viewer && (
-        <FileViewerModal
-          message={viewer.msg}
-          objectUrl={viewer.url}
-          allImages={allChatImages}
-          onSelectImage={(msg, url) => setViewer({ msg, url })}
-          onForward={(msg) => {
-            setViewer(null);
-            setForwardMsgIds([msg.messageId]);
-          }}
-          onClose={() => setViewer(null)}
-        />
+        <Suspense fallback={<div className="cu-viewer-backdrop" style={{ alignItems: 'center', justifyContent: 'center' }}>Loading viewer...</div>}>
+          <FileViewerModal
+            message={viewer.msg}
+            objectUrl={viewer.url}
+            allImages={allChatImages}
+            onSelectImage={(msg, url) => setViewer({ msg, url })}
+            onForward={(msg) => {
+              setViewer(null);
+              setForwardMsgIds([msg.messageId]);
+            }}
+            onClose={() => setViewer(null)}
+          />
+        </Suspense>
+      )}
+
+      {memberProfileId && (
+        <div className="cu-chat__modal-backdrop" role="dialog" aria-modal="true" aria-label="Member profile" onClick={() => setMemberProfileId(null)}>
+          <div className="cu-chat__modal" onClick={(e) => e.stopPropagation()}>
+            <div className="cu-chat__item-row">
+              <strong>{formatMemberDisplayName(memberProfileId, profiles)}</strong>
+              <button type="button" className="cu-btn cu-btn--secondary cu-btn--sm" onClick={() => setMemberProfileId(null)}>Close</button>
+            </div>
+            <div className="cu-chat__meta" style={{ marginTop: 0 }}>
+              {onlineByUserId[memberProfileId] ? 'Online' : 'Offline'}
+            </div>
+            {friendIds.has(memberProfileId) ? (
+              <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className="cu-btn cu-btn--primary"
+                  onClick={() => {
+                    const id = memberProfileId;
+                    setMemberProfileId(null);
+                    setInfoOpen(false);
+                    void handleStartDirect(id);
+                  }}
+                >
+                  Message
+                </button>
+                <button
+                  type="button"
+                  className="cu-btn cu-btn--secondary"
+                  onClick={() => {
+                    const id = memberProfileId;
+                    setMemberProfileId(null);
+                    void callsApi.startCall({ recipientUserId: id, callType: 'AUDIO' }).then((resp) => {
+                      if (resp.livekitToken) {
+                        navigate('/calls', {
+                          state: {
+                            acceptedCall: resp,
+                            acceptedGroupName: formatMemberDisplayName(id, profiles),
+                            acceptedNonce: Date.now(),
+                            returnTo: `/chat${selectedId ? `?conversationId=${encodeURIComponent(selectedId)}` : ''}`,
+                          } satisfies AcceptedCallNavigationState,
+                        });
+                      } else {
+                        setNotice('User is currently busy on another call.');
+                      }
+                    }).catch(() => setNotice('Unable to start audio call.'));
+                  }}
+                >
+                  Audio call
+                </button>
+                <button
+                  type="button"
+                  className="cu-btn cu-btn--secondary"
+                  onClick={() => {
+                    const id = memberProfileId;
+                    setMemberProfileId(null);
+                    void callsApi.startCall({ recipientUserId: id, callType: 'VIDEO' }).then((resp) => {
+                      if (resp.livekitToken) {
+                        navigate('/calls', {
+                          state: {
+                            acceptedCall: resp,
+                            acceptedGroupName: formatMemberDisplayName(id, profiles),
+                            acceptedNonce: Date.now(),
+                            returnTo: `/chat${selectedId ? `?conversationId=${encodeURIComponent(selectedId)}` : ''}`,
+                          } satisfies AcceptedCallNavigationState,
+                        });
+                      } else {
+                        setNotice('User is currently busy on another call.');
+                      }
+                    }).catch(() => setNotice('Unable to start video call.'));
+                  }}
+                >
+                  Video call
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                className="cu-btn cu-btn--primary"
+                onClick={() => {
+                  const id = memberProfileId;
+                  void friendsApi.sendRequest(id).then(() => {
+                    setNotice('Friend request sent.');
+                    setMemberProfileId(null);
+                  }).catch(() => setNotice('Could not send friend request.'));
+                }}
+              >
+                Add friend
+              </button>
+            )}
+          </div>
+        </div>
       )}
 
       {newChatOpen && (

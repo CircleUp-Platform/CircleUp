@@ -1098,3 +1098,127 @@
 .cu-viewer-nav--next {
   right: 1rem;
 }
+
+/* ---------- Voice Note Player ---------- */
+.cu-voice-player {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 14rem;
+  padding: 0.2rem 0.1rem;
+}
+
+.cu-voice-play {
+  width: 2rem;
+  height: 2rem;
+  border-radius: 999px;
+  border: none;
+  background: var(--cu-color-primary);
+  color: #fff;
+  font-size: 0.72rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.cu-voice-wave {
+  flex: 1;
+  height: 1.65rem;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  cursor: pointer;
+}
+
+.cu-voice-bar {
+  flex: 1;
+  min-width: 2px;
+  border-radius: 999px;
+  background: var(--cu-color-border-strong);
+  transition: background 120ms ease;
+}
+
+.cu-voice-bar--active {
+  background: var(--cu-color-primary);
+}
+
+.cu-voice-dur {
+  font-size: 0.72rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--cu-color-text-muted);
+  flex-shrink: 0;
+}
+
+.cu-voice-speed {
+  border: 1px solid var(--cu-color-border);
+  background: var(--cu-color-surface-muted);
+  color: var(--cu-color-text);
+  border-radius: 999px;
+  font-size: 0.68rem;
+  font-weight: 700;
+  padding: 0.1rem 0.38rem;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+/* ---------- Tabs & Skeletons & Inline Retry ---------- */
+.cu-chat__tabs {
+  display: flex;
+  gap: 0.25rem;
+}
+
+.cu-chat__tab {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.3rem;
+  padding: 0.32rem 0.4rem;
+  border-radius: 999px;
+  border: 1px solid var(--cu-color-border);
+  background: transparent;
+  color: var(--cu-color-text-muted);
+  font-size: 0.76rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.cu-chat__tab--active {
+  background: var(--cu-color-primary-soft);
+  border-color: var(--cu-color-primary);
+  color: var(--cu-color-primary);
+}
+
+.cu-chat__inline-retry {
+  align-self: center;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.4rem 0.85rem;
+  margin: 0.5rem auto;
+  border-radius: 999px;
+  background: var(--cu-color-surface);
+  border: 1px solid var(--cu-color-border);
+  font-size: 0.8rem;
+  color: var(--cu-color-text-muted);
+}
+
+.cu-skel {
+  height: 0.85rem;
+  border-radius: 0.35rem;
+  background: linear-gradient(
+    90deg,
+    var(--cu-color-surface-muted) 25%,
+    var(--cu-color-border) 50%,
+    var(--cu-color-surface-muted) 75%
+  );
+  background-size: 200% 100%;
+  animation: cu-skel-shimmer 1.2s infinite linear;
+}
+
+@keyframes cu-skel-shimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}

@@ -32,6 +32,18 @@ class ChatAttachmentValidatorTest {
 		var resTxt = validator.validate(txt);
 		assertEquals("text/plain", resTxt.contentType());
 		assertEquals(MessageType.FILE, resTxt.messageType());
+
+		MockMultipartFile voiceWebm = new MockMultipartFile("file", "voice-note-123.webm", "audio/webm",
+				new byte[]{0x1A, 0x45, (byte) 0xDF, (byte) 0xA3, 0x01, 0x02});
+		var resVoice = validator.validate(voiceWebm);
+		assertEquals("audio/webm", resVoice.contentType());
+		assertEquals(MessageType.AUDIO, resVoice.messageType());
+
+		MockMultipartFile videoWebm = new MockMultipartFile("file", "clip.webm", "video/webm",
+				new byte[]{0x1A, 0x45, (byte) 0xDF, (byte) 0xA3, 0x01, 0x02});
+		var resVideo = validator.validate(videoWebm);
+		assertEquals("video/webm", resVideo.contentType());
+		assertEquals(MessageType.VIDEO, resVideo.messageType());
 	}
 
 	@Test

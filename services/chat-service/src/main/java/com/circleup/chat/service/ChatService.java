@@ -211,8 +211,12 @@ public class ChatService {
 		if (ids.isEmpty()) {
 			return List.of();
 		}
-		return conversationRepository.findByIdInOrderByUpdatedAtDesc(ids).stream()
-				.map(c -> toResponse(c, callerId))
+		List<Conversation> conversations = conversationRepository.findByIdInOrderByUpdatedAtDesc(ids);
+		Map<UUID, List<ConversationParticipant>> participantsByConv = participantRepository
+				.findByConversationIdIn(ids).stream()
+				.collect(Collectors.groupingBy(ConversationParticipant::getConversationId));
+		return conversations.stream()
+				.map(c -> toResponse(c, callerId, participantsByConv.getOrDefault(c.getId(), List.of())))
 				.toList();
 	}
 
@@ -783,7 +787,14 @@ public class ChatService {
 	}
 
 	private ConversationResponse toResponse(Conversation conversation, UUID callerId) {
-		List<ConversationParticipant> participantEntities = participantRepository.findByConversationId(conversation.getId());
+		return toResponse(conversation, callerId, participantRepository.findByConversationId(conversation.getId()));
+	}
+
+	private ConversationResponse toResponse(
+			Conversation conversation,
+			UUID callerId,
+			List<ConversationParticipant> participantEntities
+	) {
 		List<ParticipantResponse> participants = participantEntities.stream()
 				.map(this::toParticipantResponse)
 				.toList();
