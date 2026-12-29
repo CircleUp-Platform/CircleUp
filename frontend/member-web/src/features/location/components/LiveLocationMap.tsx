@@ -100,7 +100,7 @@ export function resolveMarkerLabel(
 ): string {
   const fullName = profile?.fullName?.trim() ?? '';
   const username = profile?.username?.trim() ?? '';
-  let base = '';
+  let base: string;
 
   if (fullName && !fullName.includes('@')) {
     base = fullName;
