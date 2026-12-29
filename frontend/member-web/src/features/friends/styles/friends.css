@@ -1,0 +1,123 @@
+.cu-friends {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.cu-friends__tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  border-bottom: 1px solid var(--cu-color-border);
+  padding-bottom: 0.5rem;
+}
+
+.cu-friends__tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.5rem 0.9rem;
+  border-radius: 0.5rem;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--cu-color-text-muted);
+  font-weight: 600;
+  font-size: 0.9rem;
+  cursor: pointer;
+}
+
+.cu-friends__tab:hover {
+  background: var(--cu-color-surface-subtle, rgba(0, 0, 0, 0.04));
+  color: var(--cu-color-text);
+}
+
+.cu-friends__tab--active {
+  background: var(--cu-color-primary-soft, rgba(109, 40, 217, 0.1));
+  border-color: var(--cu-color-primary);
+  color: var(--cu-color-primary);
+}
+
+.cu-friends__list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.cu-friends__card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 1rem;
+  border: 1px solid var(--cu-color-border);
+  border-radius: 0.75rem;
+  background: var(--cu-color-surface);
+}
+
+.cu-friends__identity {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-width: 0;
+  flex: 1 1 200px;
+}
+
+.cu-friends__avatar {
+  width: 2.5rem;
+  height: 2.5rem;
+  border-radius: 999px;
+  background: var(--cu-color-primary-soft, rgba(109, 40, 217, 0.12));
+  color: var(--cu-color-primary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.cu-friends__meta {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  min-width: 0;
+}
+
+.cu-friends__name {
+  font-weight: 600;
+  color: var(--cu-color-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cu-friends__sub {
+  font-size: 0.85rem;
+  color: var(--cu-color-text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cu-friends__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.cu-friends__search {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.cu-friends__search .cu-input {
+  flex: 1 1 240px;
+}
+
+.cu-friends__sections {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 1rem;
+}

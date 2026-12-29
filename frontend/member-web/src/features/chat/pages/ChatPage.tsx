@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../../../app/providers/authContext';
+import { ApiClientError } from '../../../shared/api/apiError';
 import { callsApi } from '../../calls/api/callsApi';
+import { friendsApi } from '../../friends/api/friendsApi';
 import { groupsApi } from '../../groups/api/groupsApi';
 import type { GroupSummary } from '../../groups/types';
 import {
@@ -28,8 +31,10 @@ function formatTime(iso: string): string {
 
 export function ChatPage() {
   const { user } = useAuth();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [conversations, setConversations] = useState<ConversationResponse[]>([]);
   const [groups, setGroups] = useState<GroupSummary[]>([]);
+  const [friendIds, setFriendIds] = useState<Set<string>>(new Set());
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [messages, setMessages] = useState<MessageResponse[]>([]);
   const [hasMore, setHasMore] = useState(false);
@@ -42,6 +47,7 @@ export function ChatPage() {
   const [loading, setLoading] = useState(true);
   const [sending, setSending] = useState(false);
   const bottomRef = useRef<HTMLDivElement | null>(null);
+  const handledDirectParamRef = useRef<string | null>(null);
 
   const selected = useMemo(
     () => conversations.find((c) => c.conversationId === selectedId) ?? null,
@@ -79,9 +85,10 @@ export function ChatPage() {
     if (!userId) return;
     let cancelled = false;
     void (async () => {
-      const [convRes, groupRes] = await Promise.allSettled([
+      const [convRes, groupRes, friendsRes] = await Promise.allSettled([
         chatApi.listConversations(),
         groupsApi.listGroupsForMember(userId),
+        friendsApi.listFriends(0, 50),
       ]);
       if (cancelled) return;
       setNotice(null);
@@ -93,6 +100,9 @@ export function ChatPage() {
       }
       if (groupRes.status === 'fulfilled') {
         setGroups(groupRes.value);
+      }
+      if (friendsRes.status === 'fulfilled') {
+        setFriendIds(new Set(friendsRes.value.map((f) => f.userId)));
       }
       setLoading(false);
     })();
@@ -177,7 +187,7 @@ export function ChatPage() {
     }
   };
 
-  const handleStartDirect = async (targetUserId: string) => {
+  const handleStartDirect = useCallback(async (targetUserId: string) => {
     setNotice(null);
     try {
       const conv = await chatApi.createOrGetDirect(targetUserId);
@@ -187,10 +197,25 @@ export function ChatPage() {
       selectConversation(conv.conversationId);
       setSearchResults([]);
       setSearchQuery('');
-    } catch {
-      setNotice('Could not start direct conversation.');
+    } catch (err) {
+      if (err instanceof ApiClientError && err.status === 403) {
+        setNotice('Direct messaging is only allowed between accepted friends. Add them on the Friends page first.');
+      } else {
+        setNotice('Could not start direct conversation.');
+      }
     }
-  };
+  }, []);
+
+  useEffect(() => {
+    const directUserId = searchParams.get('directUserId');
+    if (!directUserId || loading || handledDirectParamRef.current === directUserId) return;
+    handledDirectParamRef.current = directUserId;
+    void handleStartDirect(directUserId).finally(() => {
+      const next = new URLSearchParams(searchParams);
+      next.delete('directUserId');
+      setSearchParams(next, { replace: true });
+    });
+  }, [handleStartDirect, loading, searchParams, setSearchParams]);
 
   const handleOpenGroup = async (groupId: string) => {
     setNotice(null);
@@ -279,17 +304,30 @@ export function ChatPage() {
             </div>
             {searchResults.length > 0 && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem' }}>
-                {searchResults.map((u) => (
-                  <button
-                    key={u.userId}
-                    type="button"
-                    className="cu-chat__item"
-                    onClick={() => void handleStartDirect(u.userId)}
-                  >
-                    <strong>{u.fullName || u.email}</strong>
-                    <span className="cu-chat__meta">{u.email}</span>
-                  </button>
-                ))}
+                {searchResults.map((u) => {
+                  const isFriend = friendIds.has(u.userId);
+                  if (isFriend) {
+                    return (
+                      <button
+                        key={u.userId}
+                        type="button"
+                        className="cu-chat__item"
+                        onClick={() => void handleStartDirect(u.userId)}
+                      >
+                        <strong>{u.fullName || u.email}</strong>
+                        <span className="cu-chat__meta">{u.email} · Friend — Start chat</span>
+                      </button>
+                    );
+                  }
+                  return (
+                    <div key={u.userId} className="cu-chat__item" style={{ cursor: 'default' }}>
+                      <strong>{u.fullName || u.email}</strong>
+                      <span className="cu-chat__meta">
+                        {u.email} · <Link to="/friends">Add friend first</Link>
+                      </span>
+                    </div>
+                  );
+                })}
               </div>
             )}
           </div>

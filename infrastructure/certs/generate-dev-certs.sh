@@ -200,6 +200,25 @@ EOF
     -extfile "$OUT_DIR/location-client.ext"
 fi
 
+# 12. Chat Service client certificate (SAN: DNS:circleup-chat)
+if [ ! -f "$OUT_DIR/chat-client.crt" ]; then
+  cat > "$OUT_DIR/chat-client.ext" <<EOF
+basicConstraints=CA:FALSE
+keyUsage=critical,digitalSignature,keyEncipherment
+extendedKeyUsage=clientAuth
+subjectAltName=DNS:circleup-chat
+EOF
+
+  openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$OUT_DIR/chat-client.key"
+  openssl req -new -key "$OUT_DIR/chat-client.key" \
+    -subj "/CN=circleup-chat/O=CircleUp" \
+    -out "$OUT_DIR/chat-client.csr"
+  openssl x509 -req -in "$OUT_DIR/chat-client.csr" \
+    -CA "$OUT_DIR/ca.crt" -CAkey "$OUT_DIR/ca.key" -CAcreateserial \
+    -out "$OUT_DIR/chat-client.crt" -days "$DAYS" -sha256 \
+    -extfile "$OUT_DIR/chat-client.ext"
+fi
+
 # Clean up temporary CSR/extension/serial files
 rm -f "$OUT_DIR"/*.csr "$OUT_DIR"/*.ext "$OUT_DIR"/*.srl
 

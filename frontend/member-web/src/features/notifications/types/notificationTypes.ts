@@ -9,7 +9,8 @@ export type NotificationType =
   | 'CALL_STARTED'
   | 'CALL_MISSED'
   | 'REPORT_SUBMITTED'
-  | 'REPORT_DECISION';
+  | 'REPORT_DECISION'
+  | 'FRIEND_REQUEST_RECEIVED';
 
 export type NotificationReferenceType =
   | 'GROUP'
@@ -17,7 +18,8 @@ export type NotificationReferenceType =
   | 'EXPENSE'
   | 'SETTLEMENT'
   | 'CALL'
-  | 'REPORT';
+  | 'REPORT'
+  | 'FRIEND_REQUEST';
 
 export interface NotificationResponse {
   id: string;
@@ -81,4 +83,5 @@ export const NOTIFICATION_TYPE_LABELS: Record<NotificationType, string> = {
   CALL_MISSED: 'Missed Call',
   REPORT_SUBMITTED: 'Report Submitted',
   REPORT_DECISION: 'Report Update',
+  FRIEND_REQUEST_RECEIVED: 'Friend Request',
 };

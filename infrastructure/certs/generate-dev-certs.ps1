@@ -216,6 +216,26 @@ subjectAltName=DNS:circleup-location
         -extfile $locationExt
 }
 
+# 12. Chat Service client certificate (PKCS#8 key for User Service CheckFriendship gRPC mTLS)
+if (-not (Test-Path (Join-Path $OutDir "chat-client.crt"))) {
+    $chatExt = Join-Path $OutDir "chat-client.ext"
+@"
+basicConstraints=CA:FALSE
+keyUsage=critical,digitalSignature,keyEncipherment
+extendedKeyUsage=clientAuth
+subjectAltName=DNS:circleup-chat
+"@ | Set-Content -Path $chatExt -Encoding ascii
+
+    & $openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out (Join-Path $OutDir "chat-client.key")
+    & $openssl req -new -key (Join-Path $OutDir "chat-client.key") `
+        -subj "/CN=circleup-chat/O=CircleUp" `
+        -out (Join-Path $OutDir "chat-client.csr")
+    & $openssl x509 -req -in (Join-Path $OutDir "chat-client.csr") `
+        -CA (Join-Path $OutDir "ca.crt") -CAkey (Join-Path $OutDir "ca.key") -CAcreateserial `
+        -out (Join-Path $OutDir "chat-client.crt") -days $Days -sha256 `
+        -extfile $chatExt
+}
+
 # Note for Docker Desktop / WSL2: if any *.key is generated inside Linux with mode 0600 root:root,
 # containers running as non-root appuser (UID 10001) cannot read the bind-mounted key.
 # Ensure generated dev client keys are readable by UID 10001 (e.g., chmod 644 in local dev only).

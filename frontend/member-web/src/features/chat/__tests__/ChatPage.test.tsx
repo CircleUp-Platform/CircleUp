@@ -1,7 +1,10 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AuthProvider } from '../../../app/providers/AuthProvider';
+import { ApiClientError } from '../../../shared/api/apiError';
 import { callsApi } from '../../calls/api/callsApi';
+import { friendsApi } from '../../friends/api/friendsApi';
 import { groupsApi } from '../../groups/api/groupsApi';
 import * as memberProfiles from '../../groups/utils/memberProfiles';
 import { chatApi } from '../api/chatApi';
@@ -22,6 +25,10 @@ vi.mock('../api/chatApi', () => ({
 
 vi.mock('../../groups/api/groupsApi', () => ({
   groupsApi: { listGroupsForMember: vi.fn() },
+}));
+
+vi.mock('../../friends/api/friendsApi', () => ({
+  friendsApi: { listFriends: vi.fn() },
 }));
 
 vi.mock('../../calls/api/callsApi', () => ({
@@ -55,6 +62,15 @@ describe('ChatPage', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     vi.mocked(groupsApi.listGroupsForMember).mockResolvedValue([]);
+    vi.mocked(friendsApi.listFriends).mockResolvedValue([
+      {
+        userId: 'user-2',
+        fullName: 'Bob',
+        email: 'bob@example.com',
+        profileImage: null,
+        friendsSince: '2026-12-28T15:00:00Z',
+      },
+    ]);
     vi.mocked(chatApi.listConversations).mockResolvedValue([directConv]);
     vi.mocked(chatApi.getMessages).mockResolvedValue({
       items: [
@@ -90,16 +106,18 @@ describe('ChatPage', () => {
     });
   });
 
-  function renderChat() {
+  function renderChat(initialEntry = '/chat') {
     return render(
-      <AuthProvider
-        initialSession={{
-          accessToken: 'test-jwt',
-          user: { id: 'user-1', email: 'alice@example.com', roles: ['ROLE_USER'] },
-        }}
-      >
-        <ChatPage />
-      </AuthProvider>,
+      <MemoryRouter initialEntries={[initialEntry]}>
+        <AuthProvider
+          initialSession={{
+            accessToken: 'test-jwt',
+            user: { id: 'user-1', email: 'alice@example.com', roles: ['ROLE_USER'] },
+          }}
+        >
+          <ChatPage />
+        </AuthProvider>
+      </MemoryRouter>,
     );
   }
 
@@ -133,5 +151,28 @@ describe('ChatPage', () => {
       expect(screen.getByText(/Direct 1-to-1 calls are not yet supported/)).toBeInTheDocument(),
     );
     expect(callsApi.startCall).not.toHaveBeenCalled();
+  });
+
+  it('shows Add friend first for non-friends in search and handles 403 rejection', async () => {
+    vi.mocked(chatApi.searchUsers).mockResolvedValue([
+      { userId: 'user-2', fullName: 'Bob', email: 'bob@example.com', avatarUrl: null },
+      { userId: 'user-3', fullName: 'Carol', email: 'carol@example.com', avatarUrl: null },
+    ]);
+    vi.mocked(chatApi.createOrGetDirect).mockRejectedValue(
+      new ApiClientError({ status: 403, code: 'FORBIDDEN', message: 'Friends only.' }),
+    );
+
+    renderChat();
+    await waitFor(() => expect(screen.getByLabelText('Search users')).toBeInTheDocument());
+    fireEvent.change(screen.getByLabelText('Search users'), { target: { value: 'bo' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Find' }));
+
+    await waitFor(() => expect(screen.getByText(/Add friend first/)).toBeInTheDocument());
+    expect(screen.getByText(/Friend — Start chat/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Friend — Start chat/i }));
+    await waitFor(() =>
+      expect(screen.getByText(/Direct messaging is only allowed between accepted friends/)).toBeInTheDocument(),
+    );
   });
 });

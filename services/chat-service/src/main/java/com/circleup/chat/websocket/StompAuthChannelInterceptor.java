@@ -1,5 +1,7 @@
 package com.circleup.chat.websocket;
 
+import com.circleup.chat.client.FriendshipClient;
+import com.circleup.chat.client.FriendshipVerificationUnavailableException;
 import com.circleup.chat.client.GroupMembershipClient;
 import com.circleup.chat.client.HttpGroupMembershipClient;
 import com.circleup.chat.entity.Conversation;
@@ -48,19 +50,22 @@ public class StompAuthChannelInterceptor implements ChannelInterceptor {
 	private final ConversationRepository conversationRepository;
 	private final ConversationParticipantRepository participantRepository;
 	private final GroupMembershipClient groupMembershipClient;
+	private final FriendshipClient friendshipClient;
 
 	public StompAuthChannelInterceptor(
 			JwtValidationService jwtValidationService,
 			AccessTokenVersionStore tokenVersionStore,
 			ConversationRepository conversationRepository,
 			ConversationParticipantRepository participantRepository,
-			GroupMembershipClient groupMembershipClient
+			GroupMembershipClient groupMembershipClient,
+			FriendshipClient friendshipClient
 	) {
 		this.jwtValidationService = Objects.requireNonNull(jwtValidationService);
 		this.tokenVersionStore = Objects.requireNonNull(tokenVersionStore);
 		this.conversationRepository = Objects.requireNonNull(conversationRepository);
 		this.participantRepository = Objects.requireNonNull(participantRepository);
 		this.groupMembershipClient = Objects.requireNonNull(groupMembershipClient);
+		this.friendshipClient = Objects.requireNonNull(friendshipClient);
 	}
 
 	@Override
@@ -147,6 +152,19 @@ public class StompAuthChannelInterceptor implements ChannelInterceptor {
 		}
 		if (!participantRepository.existsByConversationIdAndUserId(conversationId, userId)) {
 			throw new MessagingException("Not authorized to subscribe to this conversation.");
+		}
+		UUID otherUserId = conversation.getDirectUserA().equals(userId)
+				? conversation.getDirectUserB()
+				: conversation.getDirectUserA();
+		boolean friends;
+		try {
+			friends = friendshipClient.areFriends(userId, otherUserId);
+		} catch (FriendshipVerificationUnavailableException ex) {
+			log.warn("Rejected chat STOMP SUBSCRIBE due to friendship verification failure");
+			throw new MessagingException("Friendship verification failed.", ex);
+		}
+		if (!friends) {
+			throw new MessagingException("Direct messaging is only allowed between accepted friends.");
 		}
 	}
 

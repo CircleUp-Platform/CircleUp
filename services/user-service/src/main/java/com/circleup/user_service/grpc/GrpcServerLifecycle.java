@@ -65,7 +65,8 @@ public class GrpcServerLifecycle implements SmartLifecycle {
                     userGrpcService,
                     new MtlsClientIdentityInterceptor(
                             properties.parsedAllowedDirectoryClients(),
-                            properties.parsedAllowedSyncClients())));
+                            properties.parsedAllowedSyncClients(),
+                            properties.parsedAllowedFriendshipClients())));
         } else {
             log.warn("Starting User Service gRPC server WITHOUT TLS (non-production only)");
             builder.addService(userGrpcService);

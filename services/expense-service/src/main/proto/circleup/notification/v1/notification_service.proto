@@ -32,6 +32,7 @@ enum NotificationType {
   AUTH_ROLE_CHANGED = 16;
   LOCATION_SHARING_STARTED = 17;
   LOCATION_SHARING_STOPPED = 18;
+  FRIEND_REQUEST_RECEIVED = 19;
 }
 
 enum NotificationReferenceType {
@@ -45,6 +46,7 @@ enum NotificationReferenceType {
   EVENT = 7;
   AUTH = 8;
   LOCATION = 9;
+  FRIEND_REQUEST = 10;
 }
 
 enum CreateNotificationOutcome {

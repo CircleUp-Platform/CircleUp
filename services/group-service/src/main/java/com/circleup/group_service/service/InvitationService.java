@@ -35,6 +35,7 @@ import com.circleup.group_service.exception.GroupNotFoundException;
 import com.circleup.group_service.exception.GroupOperationForbiddenException;
 import com.circleup.group_service.exception.InvalidInvitationStateException;
 import com.circleup.group_service.exception.InvitationNotFoundException;
+import com.circleup.group_service.exception.UserServiceUnavailableException;
 import com.circleup.group_service.repository.GroupMembershipRepository;
 import com.circleup.group_service.repository.GroupRepository;
 import com.circleup.group_service.repository.InvitationRepository;
@@ -61,6 +62,7 @@ public class InvitationService {
     private final PlatformRuleClient platformRuleClient;
     private final Duration invitationExpiration;
     private final boolean verifyInviteeExists;
+    private final boolean requireFriendship;
     private final Clock clock;
     private final TransactionTemplate readTransactionTemplate;
     private final TransactionTemplate writeTransactionTemplate;
@@ -75,6 +77,7 @@ public class InvitationService {
             PlatformRuleClient platformRuleClient,
             @Value("${circleup.invitations.expiration:7d}") Duration invitationExpiration,
             @Value("${circleup.invitations.verify-invitee-exists:false}") boolean verifyInviteeExists,
+            @Value("${circleup.invitations.require-friendship:true}") boolean requireFriendship,
             PlatformTransactionManager transactionManager) {
         this(
                 invitationRepository,
@@ -85,6 +88,7 @@ public class InvitationService {
                 platformRuleClient,
                 invitationExpiration,
                 verifyInviteeExists,
+                requireFriendship,
                 Clock.systemUTC(),
                 transactionManager);
     }
@@ -179,6 +183,32 @@ public class InvitationService {
             boolean verifyInviteeExists,
             Clock clock,
             PlatformTransactionManager transactionManager) {
+        this(
+                invitationRepository,
+                groupRepository,
+                membershipRepository,
+                userDirectoryClient,
+                notificationPublisher,
+                platformRuleClient,
+                invitationExpiration,
+                verifyInviteeExists,
+                false,
+                clock,
+                transactionManager);
+    }
+
+    InvitationService(
+            InvitationRepository invitationRepository,
+            GroupRepository groupRepository,
+            GroupMembershipRepository membershipRepository,
+            UserDirectoryClient userDirectoryClient,
+            NotificationEventPublisher notificationPublisher,
+            PlatformRuleClient platformRuleClient,
+            Duration invitationExpiration,
+            boolean verifyInviteeExists,
+            boolean requireFriendship,
+            Clock clock,
+            PlatformTransactionManager transactionManager) {
         this.invitationRepository = invitationRepository;
         this.groupRepository = groupRepository;
         this.membershipRepository = membershipRepository;
@@ -190,6 +220,7 @@ public class InvitationService {
         }
         this.invitationExpiration = invitationExpiration;
         this.verifyInviteeExists = verifyInviteeExists;
+        this.requireFriendship = requireFriendship;
         this.clock = clock != null ? clock : Clock.systemUTC();
         if (transactionManager != null) {
             TransactionTemplate readTx = new TransactionTemplate(transactionManager);
@@ -216,18 +247,30 @@ public class InvitationService {
             String groupId, InvitationCreateRequestDTO request, String authenticatedUserId) {
         String inviteeUserId = request.inviteeUserId().trim();
 
-        // Phase 1: short read-only pre-check when external HTTP validation is enabled
+        // Phase 1: short read-only pre-check when external User Service validation is enabled
         // (avoids calling User Service for unauthorized callers, archived groups, or obvious duplicates)
-        if (verifyInviteeExists) {
+        if (verifyInviteeExists || requireFriendship) {
             executeReadOnly(() -> {
                 Group group = requireGroup(groupId);
                 validateCreatePreconditions(group, inviteeUserId, authenticatedUserId);
                 return null;
             });
 
-            // Phase 2: external HTTP validation strictly outside any DB transaction or lock
-            if (userDirectoryClient == null || !userDirectoryClient.userExists(inviteeUserId)) {
-                throw new IllegalArgumentException("Invitee user does not exist: " + inviteeUserId);
+            // Phase 2: external User Service checks strictly outside any DB transaction or lock
+            if (verifyInviteeExists) {
+                if (userDirectoryClient == null || !userDirectoryClient.userExists(inviteeUserId)) {
+                    throw new IllegalArgumentException("Invitee user does not exist: " + inviteeUserId);
+                }
+            }
+            if (requireFriendship) {
+                if (userDirectoryClient == null) {
+                    throw new UserServiceUnavailableException(
+                            "Unable to verify friendship status at this time.");
+                }
+                if (!userDirectoryClient.areFriends(authenticatedUserId, inviteeUserId)) {
+                    throw new GroupOperationForbiddenException(
+                            "You can only invite accepted friends to a group.");
+                }
             }
         }
 

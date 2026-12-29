@@ -1,5 +1,6 @@
 package com.circleup.chat.service;
 
+import com.circleup.chat.client.FriendshipClient;
 import com.circleup.chat.client.GroupMembershipClient;
 import com.circleup.chat.client.HttpUserDirectoryClient;
 import com.circleup.chat.dto.ChatDtos.ChatBroadcastEvent;
@@ -41,6 +42,7 @@ public class ChatService {
 	private final ConversationParticipantRepository participantRepository;
 	private final MessageRepository messageRepository;
 	private final GroupMembershipClient groupMembershipClient;
+	private final FriendshipClient friendshipClient;
 	private final HttpUserDirectoryClient userDirectoryClient;
 	private final ChatBroadcastPublisher broadcastPublisher;
 	private final Clock clock;
@@ -51,11 +53,12 @@ public class ChatService {
 			ConversationParticipantRepository participantRepository,
 			MessageRepository messageRepository,
 			GroupMembershipClient groupMembershipClient,
+			FriendshipClient friendshipClient,
 			HttpUserDirectoryClient userDirectoryClient,
 			ChatBroadcastPublisher broadcastPublisher
 	) {
 		this(conversationRepository, participantRepository, messageRepository,
-				groupMembershipClient, userDirectoryClient, broadcastPublisher, Clock.systemUTC());
+				groupMembershipClient, friendshipClient, userDirectoryClient, broadcastPublisher, Clock.systemUTC());
 	}
 
 	public ChatService(
@@ -63,6 +66,7 @@ public class ChatService {
 			ConversationParticipantRepository participantRepository,
 			MessageRepository messageRepository,
 			GroupMembershipClient groupMembershipClient,
+			FriendshipClient friendshipClient,
 			HttpUserDirectoryClient userDirectoryClient,
 			ChatBroadcastPublisher broadcastPublisher,
 			Clock clock
@@ -71,6 +75,7 @@ public class ChatService {
 		this.participantRepository = Objects.requireNonNull(participantRepository);
 		this.messageRepository = Objects.requireNonNull(messageRepository);
 		this.groupMembershipClient = Objects.requireNonNull(groupMembershipClient);
+		this.friendshipClient = Objects.requireNonNull(friendshipClient);
 		this.userDirectoryClient = Objects.requireNonNull(userDirectoryClient);
 		this.broadcastPublisher = Objects.requireNonNull(broadcastPublisher);
 		this.clock = Objects.requireNonNull(clock);
@@ -80,6 +85,9 @@ public class ChatService {
 	public ConversationResponse getOrCreateDirectConversation(UUID callerId, UUID targetUserId) {
 		if (callerId.equals(targetUserId)) {
 			throw new IllegalArgumentException("Cannot create a direct conversation with yourself.");
+		}
+		if (!friendshipClient.areFriends(callerId, targetUserId)) {
+			throw new AccessDeniedException("Direct messaging is only allowed between accepted friends.");
 		}
 		UUID first = callerId.toString().compareTo(targetUserId.toString()) < 0 ? callerId : targetUserId;
 		UUID second = callerId.toString().compareTo(targetUserId.toString()) < 0 ? targetUserId : callerId;
@@ -227,6 +235,12 @@ public class ChatService {
 		}
 		if (!participantRepository.existsByConversationIdAndUserId(conversationId, callerId)) {
 			throw new AccessDeniedException("You are not a participant in this conversation.");
+		}
+		UUID otherUserId = conversation.getDirectUserA().equals(callerId)
+				? conversation.getDirectUserB()
+				: conversation.getDirectUserA();
+		if (!friendshipClient.areFriends(callerId, otherUserId)) {
+			throw new AccessDeniedException("Direct messaging is only allowed between accepted friends.");
 		}
 		return conversation;
 	}

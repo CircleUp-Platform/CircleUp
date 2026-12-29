@@ -71,6 +71,8 @@ function getPageTitle(pathname: string): string {
       return 'Home';
     case '/profile':
       return 'Profile';
+    case '/friends':
+      return 'Friends';
     case '/groups':
       return 'Groups';
     case '/invitations':

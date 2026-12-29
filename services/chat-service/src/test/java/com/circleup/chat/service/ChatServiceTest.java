@@ -1,5 +1,7 @@
 package com.circleup.chat.service;
 
+import com.circleup.chat.client.FriendshipClient;
+import com.circleup.chat.client.FriendshipVerificationUnavailableException;
 import com.circleup.chat.client.GroupMembershipClient;
 import com.circleup.chat.client.HttpUserDirectoryClient;
 import com.circleup.chat.dto.ChatDtos.ChatBroadcastEvent;
@@ -45,6 +47,7 @@ class ChatServiceTest {
 	private ConversationParticipantRepository participantRepo;
 	private MessageRepository messageRepo;
 	private GroupMembershipClient groupClient;
+	private FriendshipClient friendshipClient;
 	private HttpUserDirectoryClient userClient;
 	private ChatBroadcastPublisher publisher;
 	private ChatService service;
@@ -60,17 +63,20 @@ class ChatServiceTest {
 		participantRepo = mock(ConversationParticipantRepository.class);
 		messageRepo = mock(MessageRepository.class);
 		groupClient = mock(GroupMembershipClient.class);
+		friendshipClient = mock(FriendshipClient.class);
 		userClient = mock(HttpUserDirectoryClient.class);
 		publisher = mock(ChatBroadcastPublisher.class);
 		service = new ChatService(
 				conversationRepo, participantRepo, messageRepo,
-				groupClient, userClient, publisher,
+				groupClient, friendshipClient, userClient, publisher,
 				Clock.fixed(NOW, ZoneOffset.UTC)
 		);
 		alice = UUID.fromString("00000000-0000-0000-0000-000000000001");
 		bob = UUID.fromString("00000000-0000-0000-0000-000000000002");
 		outsider = UUID.fromString("00000000-0000-0000-0000-000000000003");
 		groupId = UUID.randomUUID();
+		when(friendshipClient.areFriends(alice, bob)).thenReturn(true);
+		when(friendshipClient.areFriends(bob, alice)).thenReturn(true);
 	}
 
 	@Test
@@ -93,6 +99,42 @@ class ChatServiceTest {
 	@Test
 	void rejectsDirectConversationWithSelf() {
 		assertThrows(IllegalArgumentException.class, () -> service.getOrCreateDirectConversation(alice, alice));
+	}
+
+	@Test
+	void rejectsDirectConversationForNonFriendsAndPendingAndUnavailable() {
+		when(friendshipClient.areFriends(alice, outsider)).thenReturn(false);
+		assertThrows(AccessDeniedException.class, () -> service.getOrCreateDirectConversation(alice, outsider));
+		verify(conversationRepo, never()).save(any());
+
+		// Existing direct conversation ID cannot bypass friendship revocation
+		Conversation conv = Conversation.createDirect(UUID.randomUUID(), alice, outsider, alice, NOW);
+		when(conversationRepo.findById(conv.getId())).thenReturn(Optional.of(conv));
+		when(participantRepo.existsByConversationIdAndUserId(conv.getId(), alice)).thenReturn(true);
+		assertThrows(AccessDeniedException.class, () -> service.getConversationDetails(alice, conv.getId()));
+		assertThrows(AccessDeniedException.class, () -> service.getMessages(alice, conv.getId(), 0, 10));
+		assertThrows(AccessDeniedException.class,
+				() -> service.sendMessage(alice, conv.getId(), new SendMessageRequest("Hi", MessageType.TEXT)));
+
+		// User Service unavailable fails closed
+		when(friendshipClient.areFriends(alice, bob))
+				.thenThrow(new FriendshipVerificationUnavailableException("down"));
+		assertThrows(FriendshipVerificationUnavailableException.class,
+				() -> service.getOrCreateDirectConversation(alice, bob));
+	}
+
+	@Test
+	void groupChatUsesMembershipNotFriendship() {
+		when(groupClient.isGroupMember(groupId, outsider)).thenReturn(true);
+		when(conversationRepo.findByGroupId(groupId)).thenReturn(Optional.empty());
+		when(conversationRepo.save(any(Conversation.class))).thenAnswer(inv -> inv.getArgument(0));
+		when(participantRepo.existsByConversationIdAndUserId(any(), any())).thenReturn(false);
+		when(participantRepo.findByConversationId(any())).thenReturn(List.of());
+		when(messageRepo.findTopByConversationIdOrderByCreatedAtDesc(any())).thenReturn(Optional.empty());
+
+		ConversationResponse conv = service.getOrCreateGroupConversation(outsider, groupId);
+		assertEquals(ConversationType.GROUP, conv.type());
+		verify(friendshipClient, never()).areFriends(any(), any());
 	}
 
 	@Test

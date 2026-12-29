@@ -14,6 +14,9 @@ import org.springframework.web.context.request.ServletRequestAttributes;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 
 import com.circleup.user_service.exception.EmailAlreadyInUseException;
+import com.circleup.user_service.exception.FriendRequestConflictException;
+import com.circleup.user_service.exception.FriendRequestNotFoundException;
+import com.circleup.user_service.exception.FriendshipNotFoundException;
 import com.circleup.user_service.exception.UserAlreadyExistsException;
 import com.circleup.user_service.exception.UserNotFoundException;
 
@@ -43,6 +46,24 @@ public class GlobalExceptionHandler {
     public ResponseEntity<ErrorResponse> handleEmailInUse(EmailAlreadyInUseException ex,
             HttpServletRequest request) {
         return build(HttpStatus.CONFLICT, "EMAIL_ALREADY_IN_USE", ex.getMessage(), request, null);
+    }
+
+    @ExceptionHandler(FriendRequestNotFoundException.class)
+    public ResponseEntity<ErrorResponse> handleFriendRequestNotFound(FriendRequestNotFoundException ex,
+            HttpServletRequest request) {
+        return build(HttpStatus.NOT_FOUND, "FRIEND_REQUEST_NOT_FOUND", ex.getMessage(), request, null);
+    }
+
+    @ExceptionHandler(FriendshipNotFoundException.class)
+    public ResponseEntity<ErrorResponse> handleFriendshipNotFound(FriendshipNotFoundException ex,
+            HttpServletRequest request) {
+        return build(HttpStatus.NOT_FOUND, "FRIENDSHIP_NOT_FOUND", ex.getMessage(), request, null);
+    }
+
+    @ExceptionHandler(FriendRequestConflictException.class)
+    public ResponseEntity<ErrorResponse> handleFriendRequestConflict(FriendRequestConflictException ex,
+            HttpServletRequest request) {
+        return build(HttpStatus.CONFLICT, ex.getCode(), ex.getMessage(), request, null);
     }
 
     @ExceptionHandler(AccessDeniedException.class)

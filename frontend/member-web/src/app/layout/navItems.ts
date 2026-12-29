@@ -29,6 +29,7 @@ export interface UpcomingNavGroup {
 
 export const REGISTERED_NAV_ITEMS: RegisteredNavItem[] = [
   { label: 'Home', to: '/dashboard', icon: 'home' },
+  { label: 'Friends', to: '/friends', icon: 'groups' },
   { label: 'Groups', to: '/groups', icon: 'groups' },
   { label: 'Invitations', to: '/invitations', icon: 'invitations' },
   { label: 'Media', to: '/media', icon: 'media' },
