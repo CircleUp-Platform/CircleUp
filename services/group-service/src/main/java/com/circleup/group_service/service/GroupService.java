@@ -4,9 +4,13 @@ import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.circleup.group_service.client.NotificationEventPublisher;
+import com.circleup.group_service.client.NotificationEventPublisher.NotificationPayload;
+import com.circleup.group_service.client.PlatformRuleClient;
 import com.circleup.group_service.dto.GroupCreateRequestDTO;
 import com.circleup.group_service.dto.GroupMemberDTO;
 import com.circleup.group_service.dto.GroupResponseDTO;
@@ -24,6 +28,8 @@ import com.circleup.group_service.exception.MemberNotFoundException;
 import com.circleup.group_service.repository.GroupMembershipRepository;
 import com.circleup.group_service.repository.GroupRepository;
 import com.circleup.group_service.repository.InvitationRepository;
+import com.circleup.grpc.notification.v1.NotificationReferenceType;
+import com.circleup.grpc.notification.v1.NotificationType;
 
 /**
  * Business layer for group lifecycle, membership, and role management.
@@ -40,13 +46,33 @@ public class GroupService {
     private final GroupRepository groupRepository;
     private final GroupMembershipRepository membershipRepository;
     private final InvitationRepository invitationRepository;
+    private final NotificationEventPublisher notificationPublisher;
+    private final PlatformRuleClient platformRuleClient;
+
+    @Autowired
+    public GroupService(GroupRepository groupRepository,
+            GroupMembershipRepository membershipRepository,
+            InvitationRepository invitationRepository,
+            NotificationEventPublisher notificationPublisher,
+            PlatformRuleClient platformRuleClient) {
+        this.groupRepository = groupRepository;
+        this.membershipRepository = membershipRepository;
+        this.invitationRepository = invitationRepository;
+        this.notificationPublisher = notificationPublisher;
+        this.platformRuleClient = platformRuleClient;
+    }
+
+    public GroupService(GroupRepository groupRepository,
+            GroupMembershipRepository membershipRepository,
+            InvitationRepository invitationRepository,
+            NotificationEventPublisher notificationPublisher) {
+        this(groupRepository, membershipRepository, invitationRepository, notificationPublisher, null);
+    }
 
     public GroupService(GroupRepository groupRepository,
             GroupMembershipRepository membershipRepository,
             InvitationRepository invitationRepository) {
-        this.groupRepository = groupRepository;
-        this.membershipRepository = membershipRepository;
-        this.invitationRepository = invitationRepository;
+        this(groupRepository, membershipRepository, invitationRepository, null, null);
     }
 
     @Transactional
@@ -173,8 +199,25 @@ public class GroupService {
             }
         }
 
+        String previousRole = membership.getRole();
         membership.setRole(normalizedRole);
         membership = membershipRepository.save(membership);
+
+        if (notificationPublisher != null && !previousRole.equals(normalizedRole)) {
+            long eventEpochMilli = Instant.now().toEpochMilli();
+            String dedupKey = "GROUP_ROLE_CHANGED:" + groupId + ":" + targetUserId + ":"
+                    + normalizedRole + ":" + eventEpochMilli;
+            notificationPublisher.publishAfterCommit(new NotificationPayload(
+                    targetUserId,
+                    authenticatedUserId,
+                    NotificationType.GROUP_ROLE_CHANGED,
+                    "Group role updated",
+                    "Your role in " + group.getName() + " was changed to " + normalizedRole + ".",
+                    NotificationReferenceType.GROUP,
+                    groupId,
+                    groupId,
+                    dedupKey));
+        }
         return toMemberDto(membership);
     }
 
@@ -195,7 +238,24 @@ public class GroupService {
             }
         }
 
+        assertMinGroupSizeNotViolated(groupId);
+        String membershipId = membership.getMembershipId();
+        String groupName = group.getName();
         membershipRepository.delete(membership);
+
+        if (notificationPublisher != null) {
+            String dedupKey = "GROUP_MEMBER_REMOVED:" + groupId + ":" + targetUserId + ":" + membershipId;
+            notificationPublisher.publishAfterCommit(new NotificationPayload(
+                    targetUserId,
+                    authenticatedUserId,
+                    NotificationType.GROUP_MEMBER_REMOVED,
+                    "Removed from group",
+                    "You were removed from " + groupName + ".",
+                    NotificationReferenceType.GROUP,
+                    groupId,
+                    groupId,
+                    dedupKey));
+        }
     }
 
     @Transactional
@@ -215,7 +275,23 @@ public class GroupService {
             }
         }
 
+        assertMinGroupSizeNotViolated(groupId);
         membershipRepository.delete(membership);
+    }
+
+    private void assertMinGroupSizeNotViolated(String groupId) {
+        if (platformRuleClient == null || !platformRuleClient.isEnabled()) {
+            return;
+        }
+        var minOpt = platformRuleClient.getOptionalLongRule("group.size.min", null, null);
+        if (minOpt.isPresent()) {
+            long currentCount = membershipRepository.countByGroupId(groupId);
+            if (currentCount <= minOpt.getAsLong()) {
+                throw new GroupOperationForbiddenException(
+                        "Cannot reduce group below the minimum allowed size (" + minOpt.getAsLong() + " members)."
+                );
+            }
+        }
     }
 
     private Group requireGroup(String groupId) {

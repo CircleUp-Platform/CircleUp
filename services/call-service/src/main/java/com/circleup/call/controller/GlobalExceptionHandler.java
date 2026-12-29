@@ -1,5 +1,6 @@
 package com.circleup.call.controller;
 
+import com.circleup.call.client.FriendshipVerificationUnavailableException;
 import com.circleup.call.client.GroupMembershipUnavailableException;
 import com.circleup.call.livekit.LiveKitUnavailableException;
 import com.circleup.call.security.ApiErrorResponse;
@@ -48,6 +49,11 @@ public class GlobalExceptionHandler {
 		return build(HttpStatus.SERVICE_UNAVAILABLE, "GROUP_MEMBERSHIP_UNAVAILABLE", ex.getMessage(), req, Collections.emptyList());
 	}
 
+	@ExceptionHandler(FriendshipVerificationUnavailableException.class)
+	public ResponseEntity<ApiErrorResponse> handleFriendshipUnavailable(FriendshipVerificationUnavailableException ex, HttpServletRequest req) {
+		return build(HttpStatus.SERVICE_UNAVAILABLE, "FRIENDSHIP_VERIFICATION_UNAVAILABLE", ex.getMessage(), req, Collections.emptyList());
+	}
+
 	@ExceptionHandler(LiveKitUnavailableException.class)
 	public ResponseEntity<ApiErrorResponse> handleLiveKitUnavailable(LiveKitUnavailableException ex, HttpServletRequest req) {
 		return build(HttpStatus.SERVICE_UNAVAILABLE, "LIVEKIT_UNAVAILABLE", ex.getMessage(), req, Collections.emptyList());
@@ -64,6 +70,11 @@ public class GlobalExceptionHandler {
 	@ExceptionHandler(MethodArgumentTypeMismatchException.class)
 	public ResponseEntity<ApiErrorResponse> handleTypeMismatch(MethodArgumentTypeMismatchException ex, HttpServletRequest req) {
 		return build(HttpStatus.BAD_REQUEST, "INVALID_ARGUMENT", "Invalid request parameter format.", req, Collections.emptyList());
+	}
+
+	@ExceptionHandler(IllegalArgumentException.class)
+	public ResponseEntity<ApiErrorResponse> handleIllegalArgument(IllegalArgumentException ex, HttpServletRequest req) {
+		return build(HttpStatus.BAD_REQUEST, "INVALID_ARGUMENT", ex.getMessage(), req, Collections.emptyList());
 	}
 
 	@ExceptionHandler(HttpMessageNotReadableException.class)

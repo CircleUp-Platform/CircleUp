@@ -108,4 +108,46 @@ export const authApi = {
     );
     return data;
   },
+
+  async inspectGuardianConsentToken(token: string): Promise<{
+    valid: boolean;
+    status: string;
+    guardianRelationship: string | null;
+    policyVersion: string | null;
+    expiresAt: string | null;
+    consentNotice: string;
+  }> {
+    const { data } = await httpClient.get('/auth/guardian-consent/confirm', {
+      params: { token },
+      skipAuthHandler: true,
+      timeout: 20000,
+    });
+    return data;
+  },
+
+  async respondGuardianConsentToken(
+    token: string,
+    decision: 'CONFIRM' | 'DECLINE',
+  ): Promise<{
+    status: string;
+    contactConfirmationStatus: string;
+    legalVerificationStatus: string;
+    message: string;
+  }> {
+    const { data } = await httpClient.post(
+      '/auth/guardian-consent/confirm',
+      { token, decision },
+      { skipAuthHandler: true, timeout: 20000 },
+    );
+    return data;
+  },
+
+  async resendGuardianConsent(minorEmail: string, guardianEmail: string): Promise<MessageResponse> {
+    const { data } = await httpClient.post<MessageResponse>(
+      '/auth/guardian-consent/resend',
+      { minorEmail, guardianEmail },
+      { skipAuthHandler: true },
+    );
+    return data;
+  },
 };

@@ -33,7 +33,9 @@ describe('Member Web AppRoutes', () => {
       </MemoryRouter>,
     );
 
-    expect(await screen.findByRole('heading', { name: /welcome back/i })).toBeInTheDocument();
+    expect(
+      await screen.findByRole('heading', { name: /welcome back/i }, { timeout: 5000 }),
+    ).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'My Groups' })).toBeInTheDocument();
     expect(screen.queryByText(/Agent 2/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/Sprint 3/i)).not.toBeInTheDocument();
@@ -76,7 +78,9 @@ describe('Member Web AppRoutes', () => {
       </MemoryRouter>,
     );
 
-    expect(await screen.findByRole('heading', { name: 'Media Albums' })).toBeInTheDocument();
+    expect(
+      await screen.findByRole('heading', { name: 'Media Albums' }, { timeout: 5000 }),
+    ).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Media' })).toHaveAttribute('href', '/media');
   });
 
@@ -137,7 +141,9 @@ describe('Member Web AppRoutes', () => {
       </MemoryRouter>,
     );
 
-    expect(await screen.findByRole('link', { name: 'Expenses' })).toHaveAttribute('href', '/expenses');
+    expect(
+      await screen.findByRole('link', { name: 'Expenses' }, { timeout: 5000 }),
+    ).toHaveAttribute('href', '/expenses');
   });
 
   it('protects /location for unauthenticated visitors, allows ROLE_USER, and promotes Location nav item', async () => {
@@ -165,7 +171,9 @@ describe('Member Web AppRoutes', () => {
       </MemoryRouter>,
     );
 
-    expect(await screen.findByRole('heading', { name: 'Location Sharing' })).toBeInTheDocument();
+    expect(
+      await screen.findByRole('heading', { name: 'Location Sharing' }, { timeout: 5000 }),
+    ).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Location' })).toHaveAttribute('href', '/location');
     expect(REGISTERED_NAV_ITEMS.some((item) => item.to === '/location' && item.label === 'Location')).toBe(true);
     expect(

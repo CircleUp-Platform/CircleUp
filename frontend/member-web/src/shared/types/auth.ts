@@ -22,13 +22,18 @@ export interface RegisterRequest {
   email: string;
   password: string;
   fullName?: string;
+  dateOfBirth?: string;
+  guardianEmail?: string;
+  guardianRelationship?: 'PARENT' | 'LEGAL_GUARDIAN';
 }
 
 export interface AuthResponse {
-  accessToken: string;
-  tokenType: string;
+  accessToken: string | null;
+  tokenType: string | null;
   expiresInSeconds: number;
   user: AuthUser;
+  guardianConsentStatus?: 'PENDING' | 'VERIFIED' | 'REJECTED' | 'REVOKED' | 'EXPIRED' | null;
+  message?: string | null;
 }
 
 /**

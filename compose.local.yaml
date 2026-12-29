@@ -1,0 +1,574 @@
+name: circleup-local
+
+x-app: &app
+  restart: unless-stopped
+  read_only: true
+  tmpfs: ["/tmp:rw,noexec,nosuid,size=64m"]
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  mem_limit: 448m
+  networks: [app, data]
+  depends_on: &app-dependencies
+    migrate:
+      condition: service_completed_successfully
+    valkey:
+      condition: service_healthy
+
+x-spring: &spring
+  SPRING_PROFILES_ACTIVE: compose-local
+  SPRING_FLYWAY_ENABLED: "false"
+  SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE: "5"
+  SPRING_DATASOURCE_HIKARI_MINIMUM_IDLE: "1"
+  JAVA_TOOL_OPTIONS: "-XX:MaxRAMPercentage=55 -XX:ActiveProcessorCount=2 -XX:+ExitOnOutOfMemoryError"
+  JWT_ISSUER: circleup-auth-service
+  AUTH_TOKEN_VERSION_KEY_PREFIX: circleup:auth
+  AUTH_REFRESH_TOKEN_KEY_PREFIX: circleup:auth
+  VALKEY_HOST: valkey
+  VALKEY_PORT: "6379"
+  VALKEY_SSL_ENABLED: "false"
+
+x-group-client: &group-client
+  GROUP_SERVICE_TRANSPORT: grpc
+  GROUP_SERVICE_GRPC_TARGET: circleup-group:9093
+  GROUP_SERVICE_URL: http://group-service:8083
+  GRPC_TLS_ENABLED: "true"
+  GRPC_TRUST_CERT_PATH: /run/certs/ca.crt
+  GRPC_CLIENT_CERT_CHAIN_PATH: /run/certs/client.crt
+  GRPC_CLIENT_PRIVATE_KEY_PATH: /run/certs/client.key
+
+x-rules-client: &rules-client
+  CIRCLEUP_RULES_ENABLED: "true"
+  CIRCLEUP_RULES_AUTH_SERVICE_URL: http://auth-service:8081
+
+x-notification-client: &notification-client
+  NOTIFICATION_GRPC_ENABLED: "true"
+  NOTIFICATION_SERVICE_GRPC_TARGET: circleup-notification:9092
+
+x-group-dependent: &group-dependent
+  <<: *app-dependencies
+  group-service:
+    condition: service_healthy
+
+x-health: &health
+  interval: 10s
+  timeout: 5s
+  start_period: 45s
+  retries: 10
+
+x-frontend: &frontend
+  restart: unless-stopped
+  read_only: true
+  tmpfs: ["/tmp:rw,noexec,nosuid,size=32m"]
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  mem_limit: 64m
+  networks: [app]
+  depends_on:
+    gateway:
+      condition: service_healthy
+  healthcheck:
+    <<: *health
+    test: [CMD-SHELL, "wget -qO /dev/null http://127.0.0.1:8080/health"]
+
+services:
+  postgres:
+    image: postgres:17.12-alpine3.24@sha256:b1a82bbd00d3a590fa07ae000cf6043af30b41589fe4d1bfc758239d5ea610d7
+    restart: unless-stopped
+    mem_limit: 384m
+    shm_size: 128m
+    env_file: .circleup/local/postgres.env
+    environment:
+      POSTGRES_DB: circleup_local
+      POSTGRES_USER: circleup_local_admin
+      POSTGRES_INITDB_ARGS: "--auth-host=scram-sha-256"
+    command: [postgres, -c, shared_buffers=64MB, -c, max_connections=70]
+    networks: [data]
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./infrastructure/postgres/database-schemas.sh:/setup/database-schemas.sh:ro
+      - ./infrastructure/local/init-postgres.sh:/docker-entrypoint-initdb.d/10-circleup.sh:ro
+    healthcheck:
+      <<: *health
+      # The image's temporary initialization server only listens on its Unix socket.
+      test: [CMD-SHELL, 'pg_isready -h 127.0.0.1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+
+  migrate:
+    image: redgate/flyway:12.11.0@sha256:3db1e442e64c3033e59a859236dc6992543bfbea1a3a4fd02b0c16ecccca9904
+    entrypoint: [/bin/sh, /setup/migrate.sh]
+    mem_limit: 448m
+    env_file: .circleup/local/flyway.env
+    environment:
+      REDGATE_DISABLE_TELEMETRY: 'true'
+      JAVA_ARGS: '-Xmx192m -XX:ActiveProcessorCount=2 -XX:+UseSerialGC'
+    networks: [data]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - ./infrastructure/postgres/database-schemas.sh:/setup/database-schemas.sh:ro
+      - ./infrastructure/local/migrate.sh:/setup/migrate.sh:ro
+      - ./infrastructure/local/afterMigrate.sql:/callbacks/afterMigrate.sql:ro
+      - ./services/auth-service/src/main/resources/db/migration:/migrations/auth:ro
+      - ./services/user-service/src/main/resources/db/migration:/migrations/user:ro
+      - ./services/group-service/src/main/resources/db/migration:/migrations/group:ro
+      - ./services/expense-service/src/main/resources/db/migration:/migrations/expense:ro
+      - ./services/event-service/src/main/resources/db/migration:/migrations/event:ro
+      - ./services/media-service/src/main/resources/db/migration:/migrations/media:ro
+      - ./services/call-service/src/main/resources/db/migration:/migrations/call:ro
+      - ./services/report-service/src/main/resources/db/migration:/migrations/report:ro
+      - ./services/location-service/src/main/resources/db/migration:/migrations/location:ro
+      - ./services/notification-service/src/main/resources/db/migration:/migrations/notification:ro
+      - ./services/chat-service/src/main/resources/db/migration:/migrations/chat:ro
+
+  valkey:
+    image: valkey/valkey:8.1.3-alpine
+    user: "999:999"
+    restart: unless-stopped
+    read_only: true
+    tmpfs: ["/tmp:rw,noexec,nosuid,size=8m"]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 128m
+    env_file: .circleup/local/valkey.env
+    environment:
+      VALKEY_LOCAL_PERSISTENCE: "true"
+    entrypoint: [/bin/sh, /setup/start-valkey.sh]
+    networks: [data]
+    volumes:
+      - ./infrastructure/valkey/start-valkey.sh:/setup/start-valkey.sh:ro
+      - valkey-data:/data
+    healthcheck:
+      <<: *health
+      test: [CMD-SHELL, 'REDISCLI_AUTH="$$VALKEY_PASSWORD" valkey-cli --user "$$VALKEY_USERNAME" --no-auth-warning ping | grep -qx PONG']
+
+  mailpit:
+    image: axllent/mailpit:v1.35.1@sha256:1f1a10999bb1ff72519f4d2693b1e08d878dd90f3beeb6abb5ecf1889f960721
+    restart: unless-stopped
+    ports: ["127.0.0.1:8025:8025"]
+    networks: [app]
+    mem_limit: 64m
+    environment:
+      MP_DATABASE: /data/mailpit.db
+      MP_MAX_MESSAGES: "250"
+    volumes: [mail-data:/data]
+    healthcheck:
+      <<: *health
+      test: [CMD, /mailpit, readyz]
+
+  auth-service:
+    <<: *app
+    build: ./services/auth-service
+    mem_limit: 576m
+    env_file: [.circleup/local/jwt.env, .circleup/local/valkey.env, .circleup/local/agent1.env, .circleup/local/auth.env, .circleup/local/rules.env]
+    environment:
+      <<: [*spring, *notification-client]
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/circleup_local?currentSchema=auth&sslmode=disable
+      AUTH_MAIL_ENABLED: "true"
+      MAIL_HOST: mailpit
+      MAIL_PORT: "1025"
+      MAIL_SMTP_AUTH: "false"
+      MAIL_SMTP_STARTTLS: "false"
+      MAIL_FROM: circleup@circleup.test
+      AUTH_EMAIL_OUTBOX_WORKER_ENABLED: "true"
+      AUTH_EMAIL_VERIFICATION_ENABLED: "true"
+      AUTH_EMAIL_VERIFICATION_BASE_URL: http://localhost:5173/verify-email
+      AUTH_PASSWORD_RESET_ENABLED: "true"
+      AUTH_GUARDIAN_CONSENT_CONFIRM_BASE_URL: http://localhost:5173/guardian-consent/confirm
+      AUTH_PASSWORD_RESET_BASE_URL: http://localhost:5173/reset-password
+      AUTH_REFRESH_COOKIE_SECURE: "false"
+      AUTH_REQUIRE_ORIGIN_HEADER: "true"
+      AUTH_ALLOWED_ORIGINS: "http://localhost:5173,http://localhost:5174"
+      AUTH_BOOTSTRAP_ADMIN_ENABLED: "true"
+      AUTH_BOOTSTRAP_ADMIN_EMAIL: admin@circleup.test
+      AUTH_USER_PROFILE_SYNC_ENABLED: "true"
+      USER_SERVICE_TRANSPORT: grpc
+      USER_SERVICE_GRPC_TARGET: circleup-user:9091
+      GRPC_TLS_ENABLED: "true"
+      GRPC_TRUST_CERT_PATH: /run/certs/ca.crt
+      GRPC_CLIENT_CERT_CHAIN_PATH: /run/certs/client.crt
+      GRPC_CLIENT_PRIVATE_KEY_PATH: /run/certs/client.key
+    networks: [app, data, grpc]
+    depends_on:
+      notification-service:
+        condition: service_healthy
+      <<: *app-dependencies
+      user-service:
+        condition: service_healthy
+      mailpit:
+        condition: service_healthy
+    volumes:
+      - ./.circleup/local/certs/ca.crt:/run/certs/ca.crt:ro
+      - ./.circleup/local/certs/auth-client.crt:/run/certs/client.crt:ro
+      - ./.circleup/local/certs/auth-client.key:/run/certs/client.key:ro
+    healthcheck:
+      <<: *health
+      test: [CMD, curl, -fsS, "http://127.0.0.1:8081/actuator/health"]
+
+  user-service:
+    <<: *app
+    build: ./services/user-service
+    env_file: [.circleup/local/jwt.env, .circleup/local/valkey.env, .circleup/local/agent2.env]
+    environment:
+      <<: *spring
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/circleup_local?currentSchema=user_service&sslmode=disable
+      GRPC_SERVER_ENABLED: "true"
+      GRPC_TLS_ENABLED: "true"
+      GRPC_TRUST_CERT_PATH: /run/certs/ca.crt
+      GRPC_SERVER_CERT_CHAIN_PATH: /run/certs/server.crt
+      GRPC_SERVER_PRIVATE_KEY_PATH: /run/certs/server.key
+    networks:
+      app: {}
+      data: {}
+      grpc:
+        aliases: [circleup-user]
+    volumes:
+      - ./.circleup/local/certs/ca.crt:/run/certs/ca.crt:ro
+      - ./.circleup/local/certs/user-server.crt:/run/certs/server.crt:ro
+      - ./.circleup/local/certs/user-server.key:/run/certs/server.key:ro
+    healthcheck:
+      <<: *health
+      test: [CMD, curl, -fsS, "http://127.0.0.1:8081/actuator/health"]
+
+  group-service:
+    <<: *app
+    build: ./services/group-service
+    env_file: [.circleup/local/jwt.env, .circleup/local/valkey.env, .circleup/local/agent2.env, .circleup/local/rules.env]
+    environment:
+      <<: [*spring, *rules-client, *notification-client]
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/circleup_local?currentSchema=group_service&sslmode=disable
+      GROUP_VERIFY_INVITEE_EXISTS: "true"
+      USER_SERVICE_TRANSPORT: grpc
+      USER_SERVICE_GRPC_TARGET: circleup-user:9091
+      GRPC_SERVER_ENABLED: "true"
+      GRPC_TLS_ENABLED: "true"
+      GRPC_ALLOWED_CLIENTS: circleup-expense,circleup-media,circleup-call,circleup-location
+      GRPC_TRUST_CERT_PATH: /run/certs/ca.crt
+      GRPC_SERVER_CERT_CHAIN_PATH: /run/certs/server.crt
+      GRPC_SERVER_PRIVATE_KEY_PATH: /run/certs/server.key
+    networks:
+      app: {}
+      data: {}
+      grpc:
+        aliases: [circleup-group]
+    depends_on:
+      notification-service:
+        condition: service_healthy
+      <<: *app-dependencies
+      user-service:
+        condition: service_healthy
+    volumes:
+      - ./.circleup/local/certs/ca.crt:/run/certs/ca.crt:ro
+      - ./.circleup/local/certs/group-server.crt:/run/certs/server.crt:ro
+      - ./.circleup/local/certs/group-server.key:/run/certs/server.key:ro
+    healthcheck:
+      <<: *health
+      test: [CMD, curl, -fsS, "http://127.0.0.1:8083/actuator/health"]
+
+  expense-service:
+    <<: *app
+    profiles: [full]
+    build: ./services/expense-service
+    env_file: [.circleup/local/jwt.env, .circleup/local/valkey.env, .circleup/local/agent3.env]
+    environment:
+      <<: [*spring, *group-client, *notification-client]
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/circleup_local?currentSchema=expense_service&sslmode=disable
+    networks: [app, data, grpc]
+    depends_on:
+      <<: *group-dependent
+      notification-service:
+        condition: service_healthy
+    volumes:
+      - ./.circleup/local/certs/ca.crt:/run/certs/ca.crt:ro
+      - ./.circleup/local/certs/expense-client.crt:/run/certs/client.crt:ro
+      - ./.circleup/local/certs/expense-client.key:/run/certs/client.key:ro
+    healthcheck:
+      <<: *health
+      test: [CMD, curl, -fsS, "http://127.0.0.1:8084/actuator/health"]
+
+  event-service:
+    <<: *app
+    profiles: [full]
+    build: ./services/event-service
+    env_file: [.circleup/local/jwt.env, .circleup/local/event-cache.env, .circleup/local/agent3.env]
+    environment:
+      <<: [*spring, *notification-client]
+      GRPC_TLS_ENABLED: "true"
+      GRPC_TRUST_CERT_PATH: /run/certs/ca.crt
+      GRPC_CLIENT_CERT_CHAIN_PATH: /run/certs/client.crt
+      GRPC_CLIENT_PRIVATE_KEY_PATH: /run/certs/client.key
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/circleup_local?currentSchema=event_service&sslmode=disable
+      REDIS_HOST: valkey
+      REDIS_PORT: "6379"
+      REDIS_SSL_ENABLED: "false"
+      GROUP_SERVICE_URL: http://group-service:8083
+    depends_on:
+      <<: *group-dependent
+      notification-service:
+        condition: service_healthy
+    networks: [app, data, grpc]
+    volumes:
+      - ./.circleup/local/certs/ca.crt:/run/certs/ca.crt:ro
+      - ./.circleup/local/certs/event-client.crt:/run/certs/client.crt:ro
+      - ./.circleup/local/certs/event-client.key:/run/certs/client.key:ro
+    healthcheck:
+      <<: *health
+      test: [CMD, curl, -fsS, "http://127.0.0.1:8085/actuator/health"]
+
+  media-service:
+    <<: *app
+    profiles: [full]
+    build: ./services/media-service
+    env_file: [.circleup/local/jwt.env, .circleup/local/valkey.env, .circleup/local/agent4.env, .circleup/local/minio-app.env, .circleup/local/rules.env]
+    environment:
+      <<: [*spring, *group-client, *rules-client]
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/circleup_local?currentSchema=media_service&sslmode=disable
+      STORAGE_PROVIDER: minio
+      MINIO_ENDPOINT: http://minio:9000
+      MINIO_PUBLIC_ENDPOINT: http://localhost:9000
+      MINIO_BUCKET: circleup-media
+      MEDIA_VIDEO_ALLOWED_TYPES: video/mp4,video/webm
+      MEDIA_VIDEO_MAX_SIZE_BYTES: "52428800"
+    networks: [app, data, grpc]
+    depends_on:
+      <<: *group-dependent
+      minio-init:
+        condition: service_completed_successfully
+    volumes:
+      - ./.circleup/local/certs/ca.crt:/run/certs/ca.crt:ro
+      - ./.circleup/local/certs/media-client.crt:/run/certs/client.crt:ro
+      - ./.circleup/local/certs/media-client.key:/run/certs/client.key:ro
+    healthcheck:
+      <<: *health
+      test: [CMD-SHELL, "wget -qO- http://127.0.0.1:8087/actuator/health | grep -q UP"]
+
+  call-service:
+    <<: *app
+    profiles: [full]
+    build: ./services/call-service
+    env_file: [.circleup/local/jwt.env, .circleup/local/valkey.env, .circleup/local/agent4.env, .circleup/local/call.env, .circleup/local/rules.env]
+    environment:
+      <<: [*spring, *group-client, *rules-client, *notification-client]
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/circleup_local?currentSchema=call_service&sslmode=disable
+      LIVEKIT_ENABLED: "true"
+      LIVEKIT_URL: ws://livekit:7880
+      LIVEKIT_PUBLIC_URL: ws://localhost:7880
+    networks: [app, data, grpc]
+    depends_on:
+      notification-service:
+        condition: service_healthy
+      <<: *group-dependent
+      livekit:
+        condition: service_healthy
+    volumes:
+      - ./.circleup/local/certs/ca.crt:/run/certs/ca.crt:ro
+      - ./.circleup/local/certs/call-client.crt:/run/certs/client.crt:ro
+      - ./.circleup/local/certs/call-client.key:/run/certs/client.key:ro
+    healthcheck:
+      <<: *health
+      test: [CMD-SHELL, "wget -qO- http://127.0.0.1:8091/actuator/health | grep -q UP"]
+
+  report-service:
+    <<: *app
+    profiles: [full]
+    build: ./services/report-service
+    env_file: [.circleup/local/jwt.env, .circleup/local/valkey.env, .circleup/local/agent4.env]
+    environment:
+      <<: [*spring, *notification-client]
+      GRPC_TLS_ENABLED: "true"
+      GRPC_TRUST_CERT_PATH: /run/certs/ca.crt
+      GRPC_CLIENT_CERT_CHAIN_PATH: /run/certs/client.crt
+      GRPC_CLIENT_PRIVATE_KEY_PATH: /run/certs/client.key
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/circleup_local?currentSchema=report_service&sslmode=disable
+    depends_on:
+      <<: *app-dependencies
+      notification-service:
+        condition: service_healthy
+    networks: [app, data, grpc]
+    volumes:
+      - ./.circleup/local/certs/ca.crt:/run/certs/ca.crt:ro
+      - ./.circleup/local/certs/report-client.crt:/run/certs/client.crt:ro
+      - ./.circleup/local/certs/report-client.key:/run/certs/client.key:ro
+    healthcheck:
+      <<: *health
+      test: [CMD-SHELL, "wget -qO- http://127.0.0.1:8090/actuator/health | grep -q UP"]
+
+  location-service:
+    <<: *app
+    profiles: [full]
+    build: ./services/location-service
+    env_file: [.circleup/local/jwt.env, .circleup/local/valkey.env, .circleup/local/agent4.env]
+    environment:
+      <<: [*spring, *group-client]
+      NOTIFICATION_GRPC_ENABLED: "true"
+      NOTIFICATION_GRPC_TARGET: circleup-notification:9092
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/circleup_local?currentSchema=location_service&sslmode=disable
+      LOCATION_WS_ALLOWED_ORIGINS: http://localhost:5173
+    networks: [app, data, grpc]
+    depends_on:
+      <<: *group-dependent
+      notification-service:
+        condition: service_healthy
+    volumes:
+      - ./.circleup/local/certs/ca.crt:/run/certs/ca.crt:ro
+      - ./.circleup/local/certs/location-client.crt:/run/certs/client.crt:ro
+      - ./.circleup/local/certs/location-client.key:/run/certs/client.key:ro
+    healthcheck:
+      <<: *health
+      test: [CMD-SHELL, "wget -qO- http://127.0.0.1:8088/actuator/health | grep -q UP"]
+
+  notification-service:
+    <<: *app
+    build: ./services/notification-service
+    env_file: [.circleup/local/jwt.env, .circleup/local/valkey.env, .circleup/local/agent4.env]
+    environment:
+      <<: *spring
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/circleup_local?currentSchema=notification_service&sslmode=disable
+      NOTIFICATION_GRPC_SERVER_ENABLED: "true"
+      NOTIFICATION_GRPC_TLS_ENABLED: "true"
+      NOTIFICATION_GRPC_ALLOWED_CLIENTS: circleup-group,circleup-expense,circleup-call,circleup-report,circleup-event,circleup-auth,circleup-location
+      NOTIFICATION_GRPC_SERVER_CERT_CHAIN_PATH: /run/certs/server.crt
+      NOTIFICATION_GRPC_SERVER_PRIVATE_KEY_PATH: /run/certs/server.key
+      NOTIFICATION_GRPC_TRUST_CERT_PATH: /run/certs/ca.crt
+    networks:
+      app: {}
+      data: {}
+      grpc:
+        aliases: [circleup-notification]
+    volumes:
+      - ./.circleup/local/certs/ca.crt:/run/certs/ca.crt:ro
+      - ./.circleup/local/certs/notification-server.crt:/run/certs/server.crt:ro
+      - ./.circleup/local/certs/notification-server.key:/run/certs/server.key:ro
+    healthcheck:
+      <<: *health
+      test: [CMD-SHELL, "wget -qO- http://127.0.0.1:8092/actuator/health | grep -q UP"]
+
+  chat-service:
+    <<: *app
+    mem_limit: 448m
+    profiles: [full]
+    build: ./services/chat-service
+    env_file: [.circleup/local/jwt.env, .circleup/local/valkey.env, .circleup/local/agent4.env]
+    environment:
+      <<: *spring
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/circleup_local?currentSchema=chat_service&sslmode=disable
+      CHAT_WS_ALLOWED_ORIGINS: http://localhost:5173
+      GROUP_SERVICE_URL: http://group-service:8083
+      USER_SERVICE_URL: http://user-service:8081
+    depends_on:
+      <<: *group-dependent
+      user-service:
+        condition: service_healthy
+    healthcheck:
+      <<: *health
+      test: [CMD-SHELL, "wget -qO- http://127.0.0.1:8093/actuator/health | grep -q UP"]
+
+  minio:
+    image: cgr.dev/chainguard/minio:latest@sha256:a983f12acfd924339915814eac52147034055aaf58d3f1374f1f51dd4a1bc8e9
+    profiles: [full]
+    restart: unless-stopped
+    mem_limit: 384m
+    command: [server, /data]
+    env_file: .circleup/local/minio-root.env
+    environment:
+      MINIO_API_CORS_ALLOW_ORIGIN: http://localhost:5173,http://localhost:5174
+    networks: [app]
+    ports: ["127.0.0.1:9000:9000"]
+    volumes: [minio-data:/data]
+    healthcheck:
+      <<: *health
+      test: [CMD, mc, ready, local]
+
+  minio-init:
+    image: cgr.dev/chainguard/minio:latest-dev@sha256:17d61520d037d538ed9995aaf0857daad68dd1948e3eb2cc65e5b9d7c7e8b548
+    profiles: [full]
+    entrypoint: [/bin/sh, /setup/init-minio.sh]
+    mem_limit: 192m
+    environment:
+      GOMEMLIMIT: 96MiB
+    env_file: [.circleup/local/minio-root.env, .circleup/local/minio-app.env]
+    networks: [app]
+    depends_on:
+      minio:
+        condition: service_healthy
+    volumes:
+      - ./infrastructure/local/init-minio.sh:/setup/init-minio.sh:ro
+      - ./infrastructure/local/media-policy.json:/setup/media-policy.json:ro
+
+  livekit:
+    image: livekit/livekit-server:v1.8.4
+    profiles: [full]
+    restart: unless-stopped
+    mem_limit: 256m
+    command: [--bind, 0.0.0.0, --node-ip, 127.0.0.1]
+    env_file: .circleup/local/livekit.env
+    environment:
+      LIVEKIT_CONFIG: |
+        rtc:
+          tcp_port: 7881
+          udp_port: 7882
+          use_external_ip: false
+    networks: [app]
+    ports:
+      - "127.0.0.1:7880:7880/tcp"
+      - "127.0.0.1:7881:7881/tcp"
+      - "127.0.0.1:7882:7882/udp"
+    healthcheck:
+      <<: *health
+      test: [CMD-SHELL, "wget -qO /dev/null http://127.0.0.1:7880/"]
+
+  gateway:
+    <<: *app
+    build: ./gateway/nginx
+    mem_limit: 128m
+    networks: [app]
+    depends_on:
+      auth-service:
+        condition: service_healthy
+      group-service:
+        condition: service_healthy
+    environment:
+      AUTH_UPSTREAM_HOST: auth-service
+      USER_UPSTREAM_HOST: user-service
+      GROUP_UPSTREAM_HOST: group-service
+      EXPENSE_UPSTREAM_HOST: expense-service
+      EVENT_UPSTREAM_HOST: event-service
+      MEDIA_UPSTREAM_HOST: media-service
+      CALL_UPSTREAM_HOST: call-service
+      REPORT_UPSTREAM_HOST: report-service
+      NOTIFICATION_UPSTREAM_HOST: notification-service
+      CHAT_UPSTREAM_HOST: chat-service
+      LOCATION_UPSTREAM_HOST: location-service
+    healthcheck:
+      <<: *health
+      test: [CMD, curl, -fsS, "http://127.0.0.1:8080/health"]
+
+  member-web:
+    <<: *frontend
+    build:
+      context: ./frontend
+      dockerfile: member-web/Dockerfile
+      args:
+        VITE_MAP_TILE_URL: /map-tiles/{z}/{x}/{y}.png
+    ports: ["127.0.0.1:5173:8080"]
+    volumes:
+      - ./.circleup/local/map-tiles:/usr/share/nginx/html/map-tiles:ro
+
+  admin-portal:
+    <<: *frontend
+    build:
+      context: ./frontend
+      dockerfile: admin-portal/Dockerfile
+    ports: ["127.0.0.1:5174:8080"]
+
+volumes:
+  postgres-data:
+  valkey-data:
+  minio-data:
+  mail-data:
+
+networks:
+  app:
+  data:
+    internal: true
+  grpc:
+    internal: true

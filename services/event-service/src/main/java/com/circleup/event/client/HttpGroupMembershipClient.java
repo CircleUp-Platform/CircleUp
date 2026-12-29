@@ -6,6 +6,7 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import jakarta.servlet.http.HttpServletRequest;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
@@ -22,6 +23,7 @@ import java.util.Objects;
 import java.util.UUID;
 
 @Component
+@ConditionalOnProperty(name = "circleup.group-service.transport", havingValue = "rest", matchIfMissing = true)
 public class HttpGroupMembershipClient implements GroupMembershipClient {
 
     private static final Logger log =
@@ -82,6 +84,37 @@ public class HttpGroupMembershipClient implements GroupMembershipClient {
                 .anyMatch(member -> "OWNER".equalsIgnoreCase(
                         member.role() == null ? "" : member.role().trim()
                 ));
+    }
+
+    @Override
+    public List<UUID> listGroupMemberIds(UUID groupId, UUID actorUserId) {
+        Objects.requireNonNull(groupId, "Group ID must not be null");
+        Objects.requireNonNull(actorUserId, "User ID must not be null");
+
+        try {
+            GroupResponsePayload group = fetchGroupPayload(groupId, actorUserId);
+            if (group == null || group.members() == null) {
+                return List.of();
+            }
+            return group.members().stream()
+                    .filter(Objects::nonNull)
+                    .map(GroupMemberPayload::userId)
+                    .filter(id -> id != null && !id.isBlank())
+                    .map(id -> {
+                        try {
+                            return UUID.fromString(id.trim());
+                        } catch (IllegalArgumentException ex) {
+                            return null;
+                        }
+                    })
+                    .filter(Objects::nonNull)
+                    .distinct()
+                    .toList();
+        } catch (RuntimeException ex) {
+            log.warn("Unable to resolve group members for EVENT_CREATED notification group={} ({})",
+                    groupId, ex.getClass().getSimpleName());
+            return List.of();
+        }
     }
 
     private GroupResponsePayload fetchGroupPayload(UUID groupId, UUID userId) {

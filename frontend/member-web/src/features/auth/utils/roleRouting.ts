@@ -27,7 +27,13 @@ export function resolveAdminPortalTarget(nextPath?: string | null): string {
   }
   try {
     const base = new URL(ADMIN_PORTAL_URL);
-    return new URL(nextPath, base.origin).toString();
+    const target = new URL(nextPath, base.origin);
+    if (target.origin !== base.origin) {
+      return ADMIN_PORTAL_URL;
+    }
+    const adminPrefix = base.pathname.replace(/\/console\/?$/, '').replace(/\/$/, '');
+    target.pathname = `${adminPrefix}${target.pathname}`;
+    return target.toString();
   } catch {
     return ADMIN_PORTAL_URL;
   }

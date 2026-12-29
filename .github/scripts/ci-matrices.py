@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+import runpy
 import sys
 
 
@@ -42,23 +43,32 @@ def main():
         for dockerfile in sorted(root.glob(f"{project}/*/Dockerfile")):
             if dockerfile in compose_dockerfiles:
                 continue
-            context = dockerfile.parent
+            context = root / "frontend" if project == "frontend" else dockerfile.parent
             images.append({
-                "name": context.name,
+                "name": dockerfile.parent.name,
                 "compose_service": "",
                 "context": context.relative_to(root).as_posix(),
                 "dockerfile": dockerfile.relative_to(root).as_posix(),
-                "image": f"circleup-ci:{context.name}",
+                "image": f"circleup-ci:{dockerfile.parent.name}",
             })
-    if not images:
-        raise ValueError("No project Docker images found")
+    image_names = [item["name"] for item in images]
+    expected = set(runpy.run_path(root / "scripts/verify-release.py")["SERVICES"])
+    found = set(image_names)
+    if found != expected or len(found) != len(image_names):
+        raise ValueError(
+            f"CI image inventory does not match the deployment contract. "
+            f"Missing: {sorted(expected - found)}; unexpected: {sorted(found - expected)}; "
+            f"duplicates: {sorted(name for name in found if image_names.count(name) > 1)}"
+        )
 
+    e2e_images = set()
     for filename in sys.argv[1:]:
         with open(filename, encoding="utf-8") as source:
             model = json.load(source)
-        external_images.update(
-            service["image"] for service in model["services"].values() if "build" not in service
-        )
+        e2e_images.update(service["image"] for service in model["services"].values() if "build" not in service)
+    for item in images:
+        item["e2e"] = item["image"] in e2e_images
+    external_images.update(e2e_images)
     external_images.difference_update(item["image"] for item in images)
 
     print("backend=" + json.dumps({"include": backend}, separators=(",", ":")))

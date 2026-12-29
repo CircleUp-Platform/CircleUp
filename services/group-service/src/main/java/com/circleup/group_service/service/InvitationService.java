@@ -18,7 +18,12 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import com.circleup.group_service.client.NotificationEventPublisher;
+import com.circleup.group_service.client.NotificationEventPublisher.NotificationPayload;
+import com.circleup.group_service.client.PlatformRuleClient;
 import com.circleup.group_service.client.UserDirectoryClient;
+import com.circleup.grpc.notification.v1.NotificationReferenceType;
+import com.circleup.grpc.notification.v1.NotificationType;
 import com.circleup.group_service.dto.InvitationCreateRequestDTO;
 import com.circleup.group_service.dto.InvitationResponseDTO;
 import com.circleup.group_service.entity.Group;
@@ -30,6 +35,7 @@ import com.circleup.group_service.exception.GroupNotFoundException;
 import com.circleup.group_service.exception.GroupOperationForbiddenException;
 import com.circleup.group_service.exception.InvalidInvitationStateException;
 import com.circleup.group_service.exception.InvitationNotFoundException;
+import com.circleup.group_service.exception.UserServiceUnavailableException;
 import com.circleup.group_service.repository.GroupMembershipRepository;
 import com.circleup.group_service.repository.GroupRepository;
 import com.circleup.group_service.repository.InvitationRepository;
@@ -52,8 +58,11 @@ public class InvitationService {
     private final GroupRepository groupRepository;
     private final GroupMembershipRepository membershipRepository;
     private final UserDirectoryClient userDirectoryClient;
+    private final NotificationEventPublisher notificationPublisher;
+    private final PlatformRuleClient platformRuleClient;
     private final Duration invitationExpiration;
     private final boolean verifyInviteeExists;
+    private final boolean requireFriendship;
     private final Clock clock;
     private final TransactionTemplate readTransactionTemplate;
     private final TransactionTemplate writeTransactionTemplate;
@@ -64,14 +73,40 @@ public class InvitationService {
             GroupRepository groupRepository,
             GroupMembershipRepository membershipRepository,
             UserDirectoryClient userDirectoryClient,
+            NotificationEventPublisher notificationPublisher,
+            PlatformRuleClient platformRuleClient,
             @Value("${circleup.invitations.expiration:7d}") Duration invitationExpiration,
             @Value("${circleup.invitations.verify-invitee-exists:false}") boolean verifyInviteeExists,
+            @Value("${circleup.invitations.require-friendship:true}") boolean requireFriendship,
             PlatformTransactionManager transactionManager) {
         this(
                 invitationRepository,
                 groupRepository,
                 membershipRepository,
                 userDirectoryClient,
+                notificationPublisher,
+                platformRuleClient,
+                invitationExpiration,
+                verifyInviteeExists,
+                requireFriendship,
+                Clock.systemUTC(),
+                transactionManager);
+    }
+
+    public InvitationService(
+            InvitationRepository invitationRepository,
+            GroupRepository groupRepository,
+            GroupMembershipRepository membershipRepository,
+            UserDirectoryClient userDirectoryClient,
+            Duration invitationExpiration,
+            boolean verifyInviteeExists,
+            PlatformTransactionManager transactionManager) {
+        this(
+                invitationRepository,
+                groupRepository,
+                membershipRepository,
+                userDirectoryClient,
+                null,
                 invitationExpiration,
                 verifyInviteeExists,
                 Clock.systemUTC(),
@@ -86,6 +121,7 @@ public class InvitationService {
                 invitationRepository,
                 groupRepository,
                 membershipRepository,
+                null,
                 null,
                 DEFAULT_EXPIRATION,
                 false,
@@ -106,6 +142,7 @@ public class InvitationService {
                 groupRepository,
                 membershipRepository,
                 userDirectoryClient,
+                null,
                 invitationExpiration,
                 verifyInviteeExists,
                 clock,
@@ -117,19 +154,73 @@ public class InvitationService {
             GroupRepository groupRepository,
             GroupMembershipRepository membershipRepository,
             UserDirectoryClient userDirectoryClient,
+            NotificationEventPublisher notificationPublisher,
             Duration invitationExpiration,
             boolean verifyInviteeExists,
+            Clock clock,
+            PlatformTransactionManager transactionManager) {
+        this(
+                invitationRepository,
+                groupRepository,
+                membershipRepository,
+                userDirectoryClient,
+                notificationPublisher,
+                null,
+                invitationExpiration,
+                verifyInviteeExists,
+                clock,
+                transactionManager);
+    }
+
+    InvitationService(
+            InvitationRepository invitationRepository,
+            GroupRepository groupRepository,
+            GroupMembershipRepository membershipRepository,
+            UserDirectoryClient userDirectoryClient,
+            NotificationEventPublisher notificationPublisher,
+            PlatformRuleClient platformRuleClient,
+            Duration invitationExpiration,
+            boolean verifyInviteeExists,
+            Clock clock,
+            PlatformTransactionManager transactionManager) {
+        this(
+                invitationRepository,
+                groupRepository,
+                membershipRepository,
+                userDirectoryClient,
+                notificationPublisher,
+                platformRuleClient,
+                invitationExpiration,
+                verifyInviteeExists,
+                false,
+                clock,
+                transactionManager);
+    }
+
+    InvitationService(
+            InvitationRepository invitationRepository,
+            GroupRepository groupRepository,
+            GroupMembershipRepository membershipRepository,
+            UserDirectoryClient userDirectoryClient,
+            NotificationEventPublisher notificationPublisher,
+            PlatformRuleClient platformRuleClient,
+            Duration invitationExpiration,
+            boolean verifyInviteeExists,
+            boolean requireFriendship,
             Clock clock,
             PlatformTransactionManager transactionManager) {
         this.invitationRepository = invitationRepository;
         this.groupRepository = groupRepository;
         this.membershipRepository = membershipRepository;
         this.userDirectoryClient = userDirectoryClient;
+        this.notificationPublisher = notificationPublisher;
+        this.platformRuleClient = platformRuleClient;
         if (invitationExpiration == null || invitationExpiration.isZero() || invitationExpiration.isNegative()) {
             throw new IllegalArgumentException("circleup.invitations.expiration must be a positive duration");
         }
         this.invitationExpiration = invitationExpiration;
         this.verifyInviteeExists = verifyInviteeExists;
+        this.requireFriendship = requireFriendship;
         this.clock = clock != null ? clock : Clock.systemUTC();
         if (transactionManager != null) {
             TransactionTemplate readTx = new TransactionTemplate(transactionManager);
@@ -156,23 +247,35 @@ public class InvitationService {
             String groupId, InvitationCreateRequestDTO request, String authenticatedUserId) {
         String inviteeUserId = request.inviteeUserId().trim();
 
-        // Phase 1: short read-only pre-check when external HTTP validation is enabled
+        // Phase 1: short read-only pre-check when external User Service validation is enabled
         // (avoids calling User Service for unauthorized callers, archived groups, or obvious duplicates)
-        if (verifyInviteeExists) {
+        if (verifyInviteeExists || requireFriendship) {
             executeReadOnly(() -> {
                 Group group = requireGroup(groupId);
                 validateCreatePreconditions(group, inviteeUserId, authenticatedUserId);
                 return null;
             });
 
-            // Phase 2: external HTTP validation strictly outside any DB transaction or lock
-            if (userDirectoryClient == null || !userDirectoryClient.userExists(inviteeUserId)) {
-                throw new IllegalArgumentException("Invitee user does not exist: " + inviteeUserId);
+            // Phase 2: external User Service checks strictly outside any DB transaction or lock
+            if (verifyInviteeExists) {
+                if (userDirectoryClient == null || !userDirectoryClient.userExists(inviteeUserId)) {
+                    throw new IllegalArgumentException("Invitee user does not exist: " + inviteeUserId);
+                }
+            }
+            if (requireFriendship) {
+                if (userDirectoryClient == null) {
+                    throw new UserServiceUnavailableException(
+                            "Unable to verify friendship status at this time.");
+                }
+                if (!userDirectoryClient.areFriends(authenticatedUserId, inviteeUserId)) {
+                    throw new GroupOperationForbiddenException(
+                            "You can only invite accepted friends to a group.");
+                }
             }
         }
 
         // Phase 3: short write transaction with pessimistic Group lock and full re-verification
-        return executeWrite(() -> {
+        InvitationResponseDTO created = executeWrite(() -> {
             Group group = groupRepository.findByIdForUpdate(groupId)
                     .orElseThrow(() -> new GroupNotFoundException(groupId));
             validateCreatePreconditions(group, inviteeUserId, authenticatedUserId);
@@ -190,6 +293,22 @@ public class InvitationService {
             Invitation saved = invitationRepository.save(invitation);
             return toResponse(saved, group.getName(), resolveInviterName(saved.getInvitedByUserId()));
         });
+
+        // Strictly post-commit and outside any DB transaction/lock
+        if (notificationPublisher != null) {
+            String dedupKey = "GROUP_INVITATION:" + created.invitationId() + ":" + created.inviteeUserId();
+            notificationPublisher.publish(new NotificationPayload(
+                    created.inviteeUserId(),
+                    created.invitedByUserId(),
+                    NotificationType.GROUP_INVITATION,
+                    "Group invitation",
+                    "You were invited to join " + created.groupName() + ".",
+                    NotificationReferenceType.INVITATION,
+                    created.invitationId(),
+                    created.groupId(),
+                    dedupKey));
+        }
+        return created;
     }
 
     private void validateCreatePreconditions(Group group, String inviteeUserId, String authenticatedUserId) {
@@ -297,6 +416,46 @@ public class InvitationService {
             throw new DuplicateInvitationException("User is already a member of this group");
         }
 
+        // Dynamic rule enforcement inside pessimistic group lock (prevents concurrent overshoot).
+        if (platformRuleClient != null && platformRuleClient.isEnabled()) {
+            var maxSizeOpt = platformRuleClient.getOptionalLongRule("group.size.max", null, null);
+            if (maxSizeOpt.isPresent()) {
+                long currentCount = membershipRepository.countByGroupId(invitation.getGroupId());
+                if (currentCount >= maxSizeOpt.getAsLong()) {
+                    throw new InvalidInvitationStateException(
+                            "Group has reached the maximum allowed size (" + maxSizeOpt.getAsLong() + " members)."
+                    );
+                }
+            }
+
+            var minAgeOpt = platformRuleClient.getOptionalLongRule("group.join.min_age", null, null);
+            var maxAgeOpt = platformRuleClient.getOptionalLongRule("group.join.max_age", null, null);
+            if (minAgeOpt.isPresent() || maxAgeOpt.isPresent()) {
+                var eligibilityOpt = platformRuleClient.getUserEligibility(authenticatedUserId);
+                if (eligibilityOpt.isEmpty() || !eligibilityOpt.get().hasDob() || eligibilityOpt.get().ageYears() == null) {
+                    throw new InvalidInvitationStateException(
+                            "Date of birth is required to join this group under the active age policy."
+                    );
+                }
+                var eligibility = eligibilityOpt.get();
+                if (eligibility.isMinor() && !"VERIFIED".equals(eligibility.guardianConsentStatus())) {
+                    throw new InvalidInvitationStateException(
+                            "Verified guardian consent is required before a minor account can join this group."
+                    );
+                }
+                if (minAgeOpt.isPresent() && eligibility.ageYears() < minAgeOpt.getAsLong()) {
+                    throw new InvalidInvitationStateException(
+                            "You must be at least " + minAgeOpt.getAsLong() + " years old to join this group."
+                    );
+                }
+                if (maxAgeOpt.isPresent() && eligibility.ageYears() > maxAgeOpt.getAsLong()) {
+                    throw new InvalidInvitationStateException(
+                            "Joining this group is restricted to users aged " + maxAgeOpt.getAsLong() + " or younger."
+                    );
+                }
+            }
+        }
+
         GroupMembership membership = new GroupMembership();
         membership.setMembershipId(UUID.randomUUID().toString());
         membership.setGroupId(invitation.getGroupId());
@@ -308,6 +467,21 @@ public class InvitationService {
         invitation.setStatus(STATUS_ACCEPTED);
         invitation.setUpdatedAt(now);
         Invitation saved = invitationRepository.save(invitation);
+
+        if (notificationPublisher != null) {
+            // Self-accept sets actor == recipient; GrpcNotificationEventPublisher enforces actor exclusion.
+            String dedupKey = "GROUP_MEMBER_ADDED:" + saved.getInvitationId() + ":" + saved.getInviteeUserId();
+            notificationPublisher.publishAfterCommit(new NotificationPayload(
+                    saved.getInviteeUserId(),
+                    authenticatedUserId,
+                    NotificationType.GROUP_MEMBER_ADDED,
+                    "Added to group",
+                    "You were added to " + group.getName() + ".",
+                    NotificationReferenceType.GROUP,
+                    group.getGroupId(),
+                    group.getGroupId(),
+                    dedupKey));
+        }
         return toResponse(saved, group.getName(), resolveInviterName(saved.getInvitedByUserId()));
     }
 

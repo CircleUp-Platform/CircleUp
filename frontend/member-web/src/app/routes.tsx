@@ -28,6 +28,11 @@ const ForgotPasswordPage = lazy(() =>
 const ResetPasswordPage = lazy(() =>
   import('../features/auth/pages/ResetPasswordPage').then((m) => ({ default: m.ResetPasswordPage })),
 );
+const GuardianConsentConfirmPage = lazy(() =>
+  import('../features/auth/pages/GuardianConsentConfirmPage').then((m) => ({
+    default: m.GuardianConsentConfirmPage,
+  })),
+);
 const DashboardPlaceholderPage = lazy(() =>
   import('./pages/DashboardPlaceholderPage').then((m) => ({ default: m.DashboardPlaceholderPage })),
 );
@@ -38,6 +43,9 @@ const ProtectedWorkspacePlaceholderPage = lazy(() =>
 );
 const GroupsPage = lazy(() =>
   import('../features/groups/GroupsPage').then((m) => ({ default: m.GroupsPage })),
+);
+const FriendsPage = lazy(() =>
+  import('../features/friends/pages/FriendsPage').then((m) => ({ default: m.FriendsPage })),
 );
 const ExpensesPage = lazy(() =>
   import('../features/expenses').then((m) => ({ default: m.ExpensesPage })),
@@ -65,6 +73,11 @@ const ChatPage = lazy(() =>
 );
 const LocationPage = lazy(() =>
   import('../features/location/pages/LocationPage').then((m) => ({ default: m.LocationPage })),
+);
+const NotificationsPage = lazy(() =>
+  import('../features/notifications/pages/NotificationsPage').then((m) => ({
+    default: m.NotificationsPage,
+  })),
 );
 const ReportsPage = lazy(() =>
   import('../features/reports/pages/ReportsPage').then((m) => ({ default: m.ReportsPage })),
@@ -197,6 +210,7 @@ export function AppRoutes() {
         <Route path="/verify-email" element={<VerifyEmailPage />} />
         <Route path="/forgot-password" element={<ForgotPasswordPage />} />
         <Route path="/reset-password" element={<ResetPasswordPage />} />
+        <Route path="/guardian-consent/confirm" element={<GuardianConsentConfirmPage />} />
 
         <Route element={<AppLayout />}>
           <Route path="/unauthorized" element={<UnauthorizedPage />} />
@@ -204,6 +218,7 @@ export function AppRoutes() {
           <Route element={<ProtectedRoute />}>
             <Route path="/dashboard" element={<DashboardPlaceholderPage />} />
             <Route path="/workspace" element={<ProtectedWorkspacePlaceholderPage />} />
+            <Route path="/friends" element={<FriendsPage />} />
             <Route path="/groups" element={<GroupsRoute />} />
             <Route path="/groups/:groupId/expenses" element={<ExpensesPage />} />
             <Route path="/expenses" element={<ExpensesPage />} />
@@ -216,6 +231,7 @@ export function AppRoutes() {
             <Route path="/calls" element={<CallsPage />} />
             <Route path="/chat" element={<ChatPage />} />
             <Route path="/location" element={<LocationPage />} />
+            <Route path="/notifications" element={<NotificationsPage />} />
             <Route path="/reports" element={<ReportsPage />} />
           </Route>
 

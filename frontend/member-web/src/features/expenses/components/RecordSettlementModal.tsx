@@ -23,6 +23,7 @@ interface RecordSettlementModalProps {
   isOpen: boolean;
   groupId: string;
   groupName?: string;
+  currentUserId?: string;
   initialTransfer: DebtTransferResponse | null;
   balances: readonly ParticipantBalanceResponse[];
   members?: readonly ExpenseMemberOption[];
@@ -69,6 +70,7 @@ function computeMaxSettleablePaise(
 interface SettlementFormBodyProps {
   groupId: string;
   groupName?: string;
+  currentUserId?: string;
   initialTransfer: DebtTransferResponse | null;
   balances: readonly ParticipantBalanceResponse[];
   members?: readonly ExpenseMemberOption[];
@@ -81,6 +83,7 @@ interface SettlementFormBodyProps {
 function SettlementFormBody({
   groupId,
   groupName,
+  currentUserId,
   initialTransfer,
   balances,
   members,
@@ -120,6 +123,17 @@ function SettlementFormBody({
     values.toUserId,
     balances,
   );
+  const normalizedCurrentUserId = currentUserId?.trim().toLowerCase() ?? '';
+  const hasBothParties = Boolean(values.fromUserId.trim()) && Boolean(values.toUserId.trim());
+  const isCallerParty =
+    !normalizedCurrentUserId ||
+    !hasBothParties ||
+    values.fromUserId.trim().toLowerCase() === normalizedCurrentUserId ||
+    values.toUserId.trim().toLowerCase() === normalizedCurrentUserId;
+  const partyRestrictionError =
+    !isCallerParty && hasBothParties
+      ? 'Only the debtor or creditor can record this settlement.'
+      : null;
 
   function userOptionLabel(userId: string): string {
     const member = members?.find(
@@ -158,7 +172,7 @@ function SettlementFormBody({
 
     const validation = validateSettlementForm(values, maxAllowedPaise);
     setErrors(validation.errors);
-    if (!validation.isValid || !validation.requestPayload) {
+    if (!isCallerParty || !validation.isValid || !validation.requestPayload) {
       return;
     }
 
@@ -324,6 +338,13 @@ function SettlementFormBody({
             </p>
           )}
         </div>
+        {partyRestrictionError && (
+          <div className="cu-expenses-field cu-expenses-form-full">
+            <p className="cu-expenses-error-text" role="alert">
+              {partyRestrictionError}
+            </p>
+          </div>
+        )}
       </div>
 
       <div className="cu-expenses-modal-footer">
@@ -338,7 +359,7 @@ function SettlementFormBody({
         <button
           type="submit"
           className="cu-btn cu-btn--primary"
-          disabled={isSubmitting}
+          disabled={isSubmitting || Boolean(partyRestrictionError)}
         >
           {isSubmitting ? 'Recording...' : 'Confirm Settlement'}
         </button>
@@ -351,6 +372,7 @@ export function RecordSettlementModal({
   isOpen,
   groupId,
   groupName,
+  currentUserId,
   initialTransfer,
   balances,
   members,
@@ -389,6 +411,7 @@ export function RecordSettlementModal({
           key={bodyKey}
           groupId={groupId}
           groupName={groupName}
+          currentUserId={currentUserId}
           initialTransfer={initialTransfer}
           balances={balances}
           members={members}

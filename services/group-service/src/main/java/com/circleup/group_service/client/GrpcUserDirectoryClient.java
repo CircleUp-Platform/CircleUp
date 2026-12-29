@@ -24,6 +24,8 @@ import org.springframework.stereotype.Component;
 import com.circleup.group_service.exception.UserServiceUnavailableException;
 import com.circleup.grpc.user.v1.BatchUsersRequest;
 import com.circleup.grpc.user.v1.BatchUsersResponse;
+import com.circleup.grpc.user.v1.FriendshipCheckRequest;
+import com.circleup.grpc.user.v1.FriendshipCheckResponse;
 import com.circleup.grpc.user.v1.UserExistsRequest;
 import com.circleup.grpc.user.v1.UserServiceGrpc;
 import com.circleup.grpc.user.v1.UserSummary;
@@ -142,6 +144,26 @@ public class GrpcUserDirectoryClient implements UserDirectoryClient {
         } catch (RuntimeException ex) {
             log.warn("User Service gRPC batch display-name lookup failed ({})", ex.getClass().getSimpleName());
             return Map.of();
+        }
+    }
+
+    @Override
+    public boolean areFriends(String userId1, String userId2) {
+        Objects.requireNonNull(userId1, "userId1 must not be null");
+        Objects.requireNonNull(userId2, "userId2 must not be null");
+        try {
+            FriendshipCheckResponse response = stub.withDeadlineAfter(deadline.toMillis(), TimeUnit.MILLISECONDS)
+                    .checkFriendship(FriendshipCheckRequest.newBuilder()
+                            .setUserId1(userId1.trim())
+                            .setUserId2(userId2.trim())
+                            .build());
+            return response.getAreFriends() && "FRIENDS".equals(response.getStatus());
+        } catch (StatusRuntimeException ex) {
+            log.warn("User Service gRPC friendship check failed (status={})", ex.getStatus().getCode());
+            throw new UserServiceUnavailableException("Unable to verify friendship status at this time.", ex);
+        } catch (RuntimeException ex) {
+            log.warn("User Service gRPC friendship check failed ({})", ex.getClass().getSimpleName());
+            throw new UserServiceUnavailableException("Unable to verify friendship status at this time.", ex);
         }
     }
 

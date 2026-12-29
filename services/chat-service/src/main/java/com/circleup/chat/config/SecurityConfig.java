@@ -5,17 +5,20 @@ import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
-import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
+import tools.jackson.databind.ObjectMapper;
 
 import java.io.IOException;
 import java.time.Instant;
+import java.util.List;
+import java.util.Map;
 
 @Configuration
 @EnableWebSecurity
@@ -28,17 +31,22 @@ import java.time.Instant;
 public class SecurityConfig {
 
 	private final JwtAuthenticationFilter jwtAuthenticationFilter;
+	private final ObjectMapper objectMapper;
 
-	public SecurityConfig(JwtAuthenticationFilter jwtAuthenticationFilter) {
+	public SecurityConfig(JwtAuthenticationFilter jwtAuthenticationFilter, ObjectMapper objectMapper) {
 		this.jwtAuthenticationFilter = jwtAuthenticationFilter;
+		this.objectMapper = objectMapper;
 	}
 
 	@Bean
 	public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
 		return http
-				.csrf(AbstractHttpConfigurer::disable)
-				.httpBasic(AbstractHttpConfigurer::disable)
-				.formLogin(AbstractHttpConfigurer::disable)
+				.csrf(csrf -> csrf.ignoringRequestMatchers(request -> {
+					String authorization = request.getHeader(HttpHeaders.AUTHORIZATION);
+					return authorization != null && authorization.startsWith("Bearer ");
+				}))
+				.httpBasic(httpBasic -> httpBasic.disable())
+				.formLogin(formLogin -> formLogin.disable())
 				.sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
 				.exceptionHandling(ex -> ex
 						.authenticationEntryPoint((request, response, authException) -> {
@@ -75,15 +83,19 @@ public class SecurityConfig {
 				.build();
 	}
 
-	private static void writeJsonError(
+	private void writeJsonError(
 			HttpServletResponse response, HttpStatus status, String code, String message, String path
 	) throws IOException {
 		response.setStatus(status.value());
 		response.setContentType(MediaType.APPLICATION_JSON_VALUE);
-		String json = String.format(
-				"{\"timestamp\":\"%s\",\"status\":%d,\"error\":\"%s\",\"code\":\"%s\",\"message\":\"%s\",\"path\":\"%s\",\"details\":[]}",
-				Instant.now(), status.value(), status.getReasonPhrase(), code, message, path
-		);
-		response.getWriter().write(json);
+		objectMapper.writeValue(response.getWriter(), Map.of(
+				"timestamp", Instant.now().toString(),
+				"status", status.value(),
+				"error", status.getReasonPhrase(),
+				"code", code,
+				"message", message,
+				"path", path,
+				"details", List.of()
+		));
 	}
 }

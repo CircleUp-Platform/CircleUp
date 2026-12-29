@@ -96,6 +96,9 @@ $env:E2E_JWT_SECRET = New-RandomHex 32
 $env:E2E_OUTBOX_KEY = New-RandomHex 32
 $env:E2E_MINIO_KEY = "e2eminio$(New-RandomHex 4)"
 $env:E2E_MINIO_SECRET = New-RandomHex 20
+$env:E2E_RULES_TOKEN = New-RandomHex 32
+$certDir = Join-Path ([System.IO.Path]::GetTempPath()) "circleup-e2e-certs-$(New-RandomHex 8)"
+$env:E2E_CERTS_DIR = $certDir
 
 $ownerEmail = "full-owner-$(New-RandomHex 4)@example.test"
 $inviteeEmail = "full-invitee-$(New-RandomHex 4)@example.test"
@@ -104,9 +107,17 @@ $pw = "FullE2e!$(New-RandomHex 6)"
 $newPw = "FullNew!$(New-RandomHex 6)"
 
 try {
-    Write-Output "=== Starting isolated 5-service stack (circleup-e2e-full) ==="
+    $generator = Join-Path $PSScriptRoot "../../infrastructure/certs/generate-dev-certs"
+    if ($IsWindows) {
+        & "$generator.ps1" -OutDir $certDir
+    } else {
+        bash "$generator.sh" $certDir
+        if ($LASTEXITCODE -ne 0) { throw "Failed to generate E2E mTLS identities" }
+    }
+    Remove-Item -LiteralPath (Join-Path $certDir "ca.key")
+    Write-Output "=== Starting isolated gateway stack (circleup-e2e-full) ==="
     docker compose -p circleup-e2e-full -f $ComposeFile up -d --wait
-    if ($LASTEXITCODE -ne 0) { throw "Failed to start isolated 5-service E2E stack" }
+    if ($LASTEXITCODE -ne 0) { throw "Failed to start isolated gateway E2E stack" }
 
     # Create disposable MinIO bucket
     docker exec circleup-full-minio mc alias set local http://127.0.0.1:9000 $env:E2E_MINIO_KEY $env:E2E_MINIO_SECRET | Out-Null
@@ -114,6 +125,14 @@ try {
 
     Write-Output "=== 1. Gateway & Security Baseline ==="
     Assert-Status "Gateway /health" (Invoke-Api GET "/health").Status 200
+    Assert-Status "Location WebSocket requires a WebSocket handshake" (Invoke-Api GET "/api/location/ws").Status 400
+    Assert-Status "Notifications require authentication" (Invoke-Api GET "/api/notifications").Status 401
+    Assert-Status "Platform rules stay behind the gateway" (Invoke-Api GET "/internal/rules/resolve?ruleKey=group.size.max").Status 404
+    $rulesUrl = "http://full-auth:8081/internal/rules/resolve?ruleKey=group.size.max"
+    $status = docker exec circleup-full-group curl -sS -o /dev/null -w '%{http_code}' $rulesUrl
+    Assert-Status "Missing platform rules token is rejected" ([int]$status) 401
+    $status = docker exec circleup-full-group curl -sS -o /dev/null -w '%{http_code}' -H "X-Internal-Service-Token: $env:E2E_RULES_TOKEN" -H "X-Caller-Service: group-service" $rulesUrl
+    Assert-Status "Authorized Group Service can resolve a platform rule" ([int]$status) 200
     Assert-Status "Block /actuator/health" (Invoke-Api GET "/actuator/health").Status 404
     Assert-Status "Unauth /api/auth/me" (Invoke-Api GET "/api/auth/me").Status 401
     Assert-Status "Unauth /api/users/me" (Invoke-Api GET "/api/users/me").Status 401
@@ -174,6 +193,18 @@ try {
     $iCreate = Invoke-Api POST "/api/groups/$groupId/invitations" @{ inviteeUserId = $inviteeId } -Token $ownerToken
     Assert-Status "Live User check allows real invitee" $iCreate.Status 201
     $invId = $iCreate.Json.invitationId
+    $receivedInvitation = $false
+    for ($attempt = 0; $attempt -lt 10; $attempt++) {
+        $notifications = Invoke-Api GET "/api/notifications" -Token $inviteeToken
+        if ($notifications.Status -eq 200 -and ($notifications.Json.content | Where-Object {
+            $_.type -eq "GROUP_INVITATION" -and $_.referenceId -eq $invId
+        })) {
+            $receivedInvitation = $true
+            break
+        }
+        Start-Sleep -Seconds 1
+    }
+    Assert-True "Invitee receives the real Group-to-Notification mTLS event" $receivedInvitation
     Assert-Status "Outsider cannot accept invite" (Invoke-Api POST "/api/invitations/$invId/accept" @{} -Token $outsiderToken).Status 403
     Assert-Status "Invitee accepts invite" (Invoke-Api POST "/api/invitations/$invId/accept" @{} -Token $inviteeToken).Status 200
     $members = Invoke-Api GET "/api/groups/$groupId/members" -Token $inviteeToken
@@ -283,11 +314,45 @@ try {
         return [pscustomobject]@{ Socket = $ws; Reply = $reply }
     }
 
+    Assert-Status "Chat requires authentication" (Invoke-Api GET "/api/chat/conversations").Status 401
+    Assert-Status "Chat WebSocket requires a WebSocket handshake" (Invoke-Api GET "/api/chat/ws").Status 400
+    Assert-Status "Non-member cannot open group chat" (Invoke-Api POST "/api/chat/conversations/group/$groupId" @{} -Token $outsiderToken).Status 403
+    $chat = Invoke-Api POST "/api/chat/conversations/group/$groupId" @{} -Token $ownerToken
+    Assert-Status "Group member opens Chat conversation" $chat.Status 200
+    $chatId = $chat.Json.conversationId
+    $chatRead = Invoke-Api POST "/api/chat/conversations/group/$groupId" @{} -Token $inviteeToken
+    Assert-Status "Second member opens same Chat conversation" $chatRead.Status 200
+    Assert-True "Both members share the same conversation" ($chatId -eq $chatRead.Json.conversationId)
+    $chatSocket = Connect-Stomp "ws://localhost:18085/api/chat/ws" $Origin $inviteeToken
+    try {
+        Assert-True "Chat WebSocket accepts a member JWT" ($chatSocket.Reply -match "^CONNECTED")
+    } finally {
+        $chatSocket.Socket.Dispose()
+    }
+    $message = Invoke-Api POST "/api/chat/conversations/$chatId/messages" @{content="CircleUp CI message";messageType="TEXT"} -Token $ownerToken
+    Assert-Status "Chat message persisted" $message.Status 201
+    $history = Invoke-Api GET "/api/chat/conversations/$chatId/messages" -Token $inviteeToken
+    Assert-Status "Second member reads Chat history" $history.Status 200
+    Assert-True "Chat history contains the persisted message" ([bool]($history.Json.items | Where-Object { $_.messageId -eq $message.Json.messageId }))
+
     Assert-Status "Location session inactive before start" (Invoke-Api GET "/api/location/groups/$groupId/sessions/me" -Token $ownerToken).Status 404
 
     $locStart = Invoke-Api POST "/api/location/groups/$groupId/sessions/start" @{ durationMinutes = 30 } -Token $ownerToken
     Assert-Status "Location start session (owner)" $locStart.Status 200
     Assert-True "Location session status is ACTIVE" ($locStart.Json.status -eq "ACTIVE" -and $locStart.Json.userId -eq $ownerId)
+    $receivedLocation = $false
+    for ($attempt = 0; $attempt -lt 10; $attempt++) {
+        $notifications = Invoke-Api GET "/api/notifications" -Token $inviteeToken
+        if ($notifications.Status -eq 200 -and ($notifications.Json.content | Where-Object {
+            $_.type -eq "LOCATION_SHARING_STARTED" -and $_.groupId -eq $groupId
+        })) {
+            $receivedLocation = $true
+            break
+        }
+        Start-Sleep -Seconds 1
+    }
+    Assert-True "Location sharing notifies the other member over mTLS" $receivedLocation
+
 
     $lat = 12.9716
     $lng = 77.5946
@@ -405,11 +470,14 @@ try {
             Write-Output "WARN | Failed to collect E2E container logs: $($_.Exception.Message)"
         }
     }
-    Write-Output "=== Cleaning up isolated 5-service stack (circleup-e2e-full) ==="
+    Write-Output "=== Cleaning up isolated gateway stack (circleup-e2e-full) ==="
     docker compose -p circleup-e2e-full -f $ComposeFile down -v --remove-orphans | Out-Null
     Remove-Item Env:E2E_DB_PASSWORD -ErrorAction SilentlyContinue
     Remove-Item Env:E2E_JWT_SECRET -ErrorAction SilentlyContinue
     Remove-Item Env:E2E_OUTBOX_KEY -ErrorAction SilentlyContinue
     Remove-Item Env:E2E_MINIO_KEY -ErrorAction SilentlyContinue
     Remove-Item Env:E2E_MINIO_SECRET -ErrorAction SilentlyContinue
+    Remove-Item Env:E2E_RULES_TOKEN -ErrorAction SilentlyContinue
+    Remove-Item Env:E2E_CERTS_DIR -ErrorAction SilentlyContinue
+    if (Test-Path -LiteralPath $certDir) { Remove-Item -LiteralPath $certDir -Recurse -Force }
 }

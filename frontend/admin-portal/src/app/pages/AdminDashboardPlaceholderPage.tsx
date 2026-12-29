@@ -1,17 +1,23 @@
+import { useCallback, useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
+  ArrowRightIcon,
   CalendarIcon,
   CheckCircleIcon,
   DatabaseIcon,
   FlagIcon,
+  ImageIcon,
   LayersIcon,
-  ScaleIcon,
+  PhoneIcon,
+  RefreshIcon,
   ServerIcon,
   ShieldIcon,
   TerminalIcon,
   UsersIcon,
 } from '../../shared/components/AdminIcons';
-import { DashboardStatCard } from '../../features/dashboard/components/DashboardStatCard';
-import { QuickActionCard } from '../../features/dashboard/components/QuickActionCard';
+import { PageHeader } from '../../shared/components/PageHeader';
+import { CardSkeleton, ErrorState } from '../../shared/components/TableStates';
+import { formatDisplayDate, shortenId } from '../../shared/utils/formatters';
 import {
   RecentActivityPanel,
   type AdminActivityRecord,
@@ -20,138 +26,246 @@ import {
   ServiceStatusCard,
   type PlatformServiceItem,
 } from '../../features/dashboard/components/ServiceStatusCard';
-import { useAdminAuth } from '../providers/adminAuthContext';
+import { adminAuditLogsApi } from '../../features/audit-logs/api/adminAuditLogsApi';
+import { adminCallsApi } from '../../features/calls/api/adminCallsApi';
+import type { AdminCallSummaryResponse } from '../../features/calls/types/callTypes';
+import { adminEventsApi } from '../../features/events/api/adminEventsApi';
+import type { AdminEventSummaryResponse } from '../../features/events/types/eventTypes';
+import { adminGroupsApi } from '../../features/groups/api/adminGroupsApi';
+import type { AdminGroupSummaryDTO } from '../../features/groups/types/groupTypes';
+import { adminMediaApi } from '../../features/media/api/adminMediaApi';
+import type { AdminMediaSummaryResponse } from '../../features/media/types/mediaTypes';
+import { adminReportsApi } from '../../features/reports/api/adminReportsApi';
+import { adminUsersApi } from '../../features/users/api/adminUsersApi';
+import type { AdminUserSummaryResponse } from '../../features/users/types/userTypes';
 
-const STAT_METRICS = [
-  {
-    id: 'members',
-    label: 'Total Registered Members',
-    value: 'Not Connected',
-    statusLabel: 'Awaiting Service Integration',
-    description: 'Requires an admin user-metrics endpoint from Auth / User Service.',
-    icon: <UsersIcon size={18} />,
-  },
-  {
-    id: 'groups',
-    label: 'Active Groups',
-    value: 'Not Connected',
-    statusLabel: 'Awaiting Service Integration',
-    description: 'Pending Group Service administration summary endpoint.',
-    icon: <LayersIcon size={18} />,
-  },
-  {
-    id: 'events',
-    label: 'Upcoming Events',
-    value: 'Not Connected',
-    statusLabel: 'Awaiting Service Integration',
-    description: 'Pending Event Service administration summary endpoint.',
-    icon: <CalendarIcon size={18} />,
-  },
-  {
-    id: 'reports',
-    label: 'Pending Moderation Reports',
-    value: 'Not Connected',
-    statusLabel: 'Awaiting Service Integration',
-    description: 'Pending Moderation Report Service endpoint (Agent 4).',
-    icon: <FlagIcon size={18} />,
-  },
-];
+type AsyncState<T> =
+  | { status: 'loading' }
+  | { status: 'ready'; data: T }
+  | { status: 'error' };
 
 const PLATFORM_SERVICES: PlatformServiceItem[] = [
   {
-    id: 'auth-service',
-    name: 'Auth Service',
-    role: 'Identity & JWT',
+    id: 'identity',
+    name: 'Authentication',
+    role: 'Sign-in & tokens',
     state: 'unavailable',
-    statusText: 'Status unavailable',
-    detail: 'Actuator health endpoint is not exposed through the public /api gateway proxy.',
-    icon: <ShieldIcon size={17} />,
+    statusText: 'Not monitored',
+    detail: 'Health probe is not exposed to the browser.',
+    icon: <ShieldIcon size={16} />,
   },
   {
     id: 'member-web',
     name: 'Member Web',
-    role: 'Frontend Portal',
+    role: 'Web application',
     state: 'unavailable',
-    statusText: 'Status unavailable',
-    detail: 'No cross-portal uptime or telemetry probe is configured.',
-    icon: <LayersIcon size={17} />,
+    statusText: 'Not monitored',
+    detail: 'No cross-app uptime check is configured.',
+    icon: <LayersIcon size={16} />,
   },
   {
     id: 'admin-portal',
     name: 'Admin Portal',
-    role: 'Frontend Portal',
+    role: 'Admin workspace',
     state: 'unavailable',
-    statusText: 'Status unavailable',
-    detail: 'Live availability status is not reported solely from client rendering.',
-    icon: <TerminalIcon size={17} />,
+    statusText: 'Not monitored',
+    detail: 'Client rendering alone does not confirm backend health.',
+    icon: <TerminalIcon size={16} />,
   },
   {
-    id: 'postgresql',
-    name: 'PostgreSQL',
-    role: 'Primary Database',
+    id: 'database',
+    name: 'Primary Database',
+    role: 'Persistent storage',
     state: 'unavailable',
-    statusText: 'Status unavailable',
-    detail: 'Database health is monitored internally and never exposed directly to browsers.',
-    icon: <DatabaseIcon size={17} />,
+    statusText: 'Not monitored',
+    detail: 'Monitored internally and not exposed to browsers.',
+    icon: <DatabaseIcon size={16} />,
   },
   {
-    id: 'redis',
-    name: 'Redis',
-    role: 'Rate Limit & Sessions',
+    id: 'cache',
+    name: 'Session Cache',
+    role: 'Rate limits & sessions',
     state: 'unavailable',
-    statusText: 'Status unavailable',
-    detail: 'Cache and session-store health are monitored internally and not exposed to browsers.',
-    icon: <ServerIcon size={17} />,
+    statusText: 'Not monitored',
+    detail: 'Monitored internally and not exposed to browsers.',
+    icon: <ServerIcon size={16} />,
   },
 ];
 
-const EMPTY_ACTIVITY_RECORDS: AdminActivityRecord[] = [];
-
-function formatCurrentDate(): string {
-  return new Intl.DateTimeFormat('en-US', {
-    weekday: 'long',
-    year: 'numeric',
-    month: 'long',
-    day: 'numeric',
-  }).format(new Date());
+function formatActivityAction(eventType: string, outcome: string): string {
+  const readable = eventType
+    .toLowerCase()
+    .split('_')
+    .map((word) => (word ? `${word[0].toUpperCase()}${word.slice(1)}` : ''))
+    .join(' ');
+  const status = outcome === 'SUCCESS' ? 'Success' : 'Failed';
+  return `${readable} (${status})`;
 }
 
 export function AdminDashboardPlaceholderPage() {
-  const { isAuthenticated, isAdmin, user } = useAdminAuth();
-  const todayLabel = formatCurrentDate();
+  const [userSummary, setUserSummary] = useState<AsyncState<AdminUserSummaryResponse>>({
+    status: 'loading',
+  });
+  const [pendingReports, setPendingReports] = useState<AsyncState<number>>({
+    status: 'loading',
+  });
+  const [groupSummary, setGroupSummary] = useState<AsyncState<AdminGroupSummaryDTO>>({
+    status: 'loading',
+  });
+  const [eventSummary, setEventSummary] = useState<AsyncState<AdminEventSummaryResponse>>({
+    status: 'loading',
+  });
+  const [mediaSummary, setMediaSummary] = useState<AsyncState<AdminMediaSummaryResponse>>({
+    status: 'loading',
+  });
+  const [callSummary, setCallSummary] = useState<AsyncState<AdminCallSummaryResponse>>({
+    status: 'loading',
+  });
+  const [activity, setActivity] = useState<AsyncState<AdminActivityRecord[]>>({
+    status: 'loading',
+  });
+  const [lastUpdated, setLastUpdated] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+
+  const runFetch = useCallback(() => {
+    return Promise.allSettled([
+      adminUsersApi
+        .getUserSummary()
+        .then((data) => setUserSummary({ status: 'ready', data }))
+        .catch(() => setUserSummary({ status: 'error' })),
+      adminReportsApi
+        .listQueue({ status: 'PENDING', page: 0, size: 1 })
+        .then((page) => setPendingReports({ status: 'ready', data: page.totalElements }))
+        .catch(() => setPendingReports({ status: 'error' })),
+      adminGroupsApi
+        .getSummary()
+        .then((data) => setGroupSummary({ status: 'ready', data }))
+        .catch(() => setGroupSummary({ status: 'error' })),
+      adminEventsApi
+        .getSummary()
+        .then((data) => setEventSummary({ status: 'ready', data }))
+        .catch(() => setEventSummary({ status: 'error' })),
+      adminMediaApi
+        .getSummary()
+        .then((data) => setMediaSummary({ status: 'ready', data }))
+        .catch(() => setMediaSummary({ status: 'error' })),
+      adminCallsApi
+        .getSummary()
+        .then((data) => setCallSummary({ status: 'ready', data }))
+        .catch(() => setCallSummary({ status: 'error' })),
+      adminAuditLogsApi
+        .listAuditLogs({ page: 0, size: 5, sort: 'desc' })
+        .then((page) => {
+          const records: AdminActivityRecord[] = page.items.map((entry) => ({
+            id: entry.id,
+            actor: entry.userId ? `Actor ${shortenId(entry.userId)}` : 'System',
+            action: formatActivityAction(entry.eventType, entry.outcome),
+            timestamp: formatDisplayDate(entry.eventTimestamp),
+          }));
+          setActivity({ status: 'ready', data: records });
+        })
+        .catch(() => setActivity({ status: 'error' })),
+    ]);
+  }, []);
+
+  const loadAll = useCallback(() => {
+    setRefreshing(true);
+    void runFetch().then(() => {
+      setLastUpdated(new Date().toISOString());
+      setRefreshing(false);
+    });
+  }, [runFetch]);
+
+  useEffect(() => {
+    let active = true;
+    void runFetch().then(() => {
+      if (!active) return;
+      setLastUpdated(new Date().toISOString());
+    });
+    return () => {
+      active = false;
+    };
+  }, [runFetch]);
+
+  const metricsLoading =
+    userSummary.status === 'loading' &&
+    groupSummary.status === 'loading' &&
+    eventSummary.status === 'loading' &&
+    mediaSummary.status === 'loading' &&
+    callSummary.status === 'loading';
+
+  const userData = userSummary.status === 'ready' ? userSummary.data : null;
+  const pendingCount = pendingReports.status === 'ready' ? pendingReports.data : null;
 
   return (
     <div className="cu-stack">
-      <section className="cu-overview-hero" aria-labelledby="admin-overview-heading">
-        <div className="cu-overview-copy">
-          <div className="cu-overview-kicker">
-            <span className="cu-badge cu-badge--primary">CircleUp Administration</span>
-            <span className="cu-overview-date">{todayLabel}</span>
-          </div>
-          <h1 id="admin-overview-heading" className="cu-overview-title">
-            Platform Overview
-          </h1>
-          <p className="cu-overview-subtitle">
-            Monitor CircleUp&apos;s platform activity and administration status from one place.
-          </p>
-        </div>
-
-        <div className="cu-session-box" aria-label="Current administrator session">
-          <div className="cu-session-row">
-            <span className="cu-session-label">Administrator</span>
-            <span className="cu-session-value">{user?.email ?? 'Unavailable'}</span>
-          </div>
-          <div className="cu-session-row">
-            <span className="cu-session-label">Session Status</span>
-            {isAuthenticated && isAdmin ? (
-              <span className="cu-badge cu-badge--success">
-                <CheckCircleIcon size={12} />
-                <span>Active ROLE_ADMIN</span>
+      <PageHeader
+        id="admin-overview-heading"
+        title="Dashboard"
+        description="Overview of platform activity, items needing attention, and recent audit events."
+        actions={
+          <>
+            {lastUpdated ? (
+              <span className="cu-section-meta cu-tabular">
+                Last updated {formatDisplayDate(lastUpdated)}
               </span>
-            ) : (
-              <span className="cu-badge cu-badge--warning">Inactive</span>
-            )}
+            ) : null}
+            <button
+              type="button"
+              className="cu-btn cu-btn--sm"
+              onClick={() => loadAll()}
+              disabled={refreshing}
+            >
+              <RefreshIcon size={14} />
+              <span>{refreshing ? 'Refreshing...' : 'Refresh'}</span>
+            </button>
+          </>
+        }
+      />
+
+      <section aria-labelledby="needs-action-heading">
+        <h2 id="needs-action-heading" className="cu-section-title" style={{ marginBottom: 'var(--cu-space-3)' }}>
+          Needs Attention
+        </h2>
+        <div
+          className={
+            pendingCount && pendingCount > 0
+              ? 'cu-action-banner'
+              : 'cu-action-banner cu-action-banner--clear'
+          }
+        >
+          <div className="cu-action-banner-main">
+            <span className="cu-action-banner-icon" aria-hidden="true">
+              {pendingCount && pendingCount > 0 ? (
+                <FlagIcon size={18} />
+              ) : (
+                <CheckCircleIcon size={18} />
+              )}
+            </span>
+            <div>
+              <h3 className="cu-action-banner-title cu-tabular">
+                {pendingReports.status === 'loading'
+                  ? 'Checking pending moderation reports...'
+                  : pendingReports.status === 'error'
+                    ? 'Pending moderation reports unavailable'
+                    : pendingCount && pendingCount > 0
+                      ? `${pendingCount} pending moderation ${pendingCount === 1 ? 'report' : 'reports'}`
+                      : 'No pending moderation reports'}
+              </h3>
+              <p className="cu-action-banner-desc">
+                {pendingReports.status === 'error'
+                  ? 'Could not load the moderation queue right now.'
+                  : pendingCount && pendingCount > 0
+                    ? 'Review and resolve flagged users or groups awaiting moderator action.'
+                    : 'The moderation queue is clear right now.'}
+              </p>
+            </div>
           </div>
+
+          <Link to="/reports" className={pendingCount && pendingCount > 0 ? 'cu-btn cu-btn--primary cu-btn--sm' : 'cu-btn cu-btn--sm'}>
+            <span>Review Reports</span>
+            <ArrowRightIcon size={14} />
+          </Link>
         </div>
       </section>
 
@@ -160,21 +274,152 @@ export function AdminDashboardPlaceholderPage() {
           <h2 id="platform-metrics-heading" className="cu-section-title">
             Platform Metrics
           </h2>
-          <span className="cu-section-meta">Backend metric integrations pending</span>
+          <span className="cu-section-meta">Select any card to open its management view</span>
         </div>
-        <div className="cu-stats-grid">
-          {STAT_METRICS.map((metric) => (
-            <DashboardStatCard
-              key={metric.id}
-              label={metric.label}
-              value={metric.value}
-              statusLabel={metric.statusLabel}
-              description={metric.description}
-              icon={metric.icon}
-              availability="unavailable"
-            />
-          ))}
-        </div>
+
+        {metricsLoading ? (
+          <CardSkeleton count={6} />
+        ) : (
+          <div className="cu-stats-grid">
+            <Link to="/users" className="cu-stat-card cu-stat-card--link">
+              <div className="cu-stat-top">
+                <span className="cu-stat-label">Users</span>
+                <span className="cu-stat-icon" aria-hidden="true">
+                  <UsersIcon size={17} />
+                </span>
+              </div>
+              <div className={userData ? 'cu-stat-value' : 'cu-stat-value cu-stat-value--unavailable'}>
+                {userData ? userData.totalUsers : userSummary.status === 'loading' ? '—' : 'Unavailable'}
+              </div>
+              <p className="cu-stat-desc cu-tabular">
+                {userData
+                  ? `${userData.enabledUsers} enabled · ${userData.disabledUsers} disabled`
+                  : 'Registered accounts'}
+              </p>
+            </Link>
+
+            <Link to="/users" className="cu-stat-card cu-stat-card--link">
+              <div className="cu-stat-top">
+                <span className="cu-stat-label">Administrators</span>
+                <span className="cu-stat-icon" aria-hidden="true">
+                  <ShieldIcon size={17} />
+                </span>
+              </div>
+              <div className={userData ? 'cu-stat-value' : 'cu-stat-value cu-stat-value--unavailable'}>
+                {userData ? userData.adminUsers : userSummary.status === 'loading' ? '—' : 'Unavailable'}
+              </div>
+              <p className="cu-stat-desc">Accounts with Admin access</p>
+            </Link>
+
+            <Link to="/groups" className="cu-stat-card cu-stat-card--link">
+              <div className="cu-stat-top">
+                <span className="cu-stat-label">Groups</span>
+                <span className="cu-stat-icon" aria-hidden="true">
+                  <LayersIcon size={17} />
+                </span>
+              </div>
+              <div
+                className={
+                  groupSummary.status === 'ready'
+                    ? 'cu-stat-value'
+                    : 'cu-stat-value cu-stat-value--unavailable'
+                }
+              >
+                {groupSummary.status === 'ready'
+                  ? groupSummary.data.totalGroups
+                  : groupSummary.status === 'loading'
+                    ? '—'
+                    : 'Unavailable'}
+              </div>
+              <p className="cu-stat-desc cu-tabular">
+                {groupSummary.status === 'ready'
+                  ? `${groupSummary.data.activeGroups} active · ${groupSummary.data.archivedGroups} archived`
+                  : 'Platform groups'}
+              </p>
+            </Link>
+
+            <Link to="/events" className="cu-stat-card cu-stat-card--link">
+              <div className="cu-stat-top">
+                <span className="cu-stat-label">Events</span>
+                <span className="cu-stat-icon" aria-hidden="true">
+                  <CalendarIcon size={17} />
+                </span>
+              </div>
+              <div
+                className={
+                  eventSummary.status === 'ready'
+                    ? 'cu-stat-value'
+                    : 'cu-stat-value cu-stat-value--unavailable'
+                }
+              >
+                {eventSummary.status === 'ready'
+                  ? eventSummary.data.totalEvents
+                  : eventSummary.status === 'loading'
+                    ? '—'
+                    : 'Unavailable'}
+              </div>
+              <p className="cu-stat-desc cu-tabular">
+                {eventSummary.status === 'ready'
+                  ? `${eventSummary.data.upcomingEvents} upcoming · ${eventSummary.data.cancelledEvents} cancelled`
+                  : 'Scheduled events'}
+              </p>
+            </Link>
+
+            <Link to="/media" className="cu-stat-card cu-stat-card--link">
+              <div className="cu-stat-top">
+                <span className="cu-stat-label">Media</span>
+                <span className="cu-stat-icon" aria-hidden="true">
+                  <ImageIcon size={17} />
+                </span>
+              </div>
+              <div
+                className={
+                  mediaSummary.status === 'ready'
+                    ? 'cu-stat-value'
+                    : 'cu-stat-value cu-stat-value--unavailable'
+                }
+              >
+                {mediaSummary.status === 'ready'
+                  ? mediaSummary.data.totalItems
+                  : mediaSummary.status === 'loading'
+                    ? '—'
+                    : 'Unavailable'}
+              </div>
+              <p className="cu-stat-desc cu-tabular">
+                {mediaSummary.status === 'ready'
+                  ? `${mediaSummary.data.readyItems} ready · ${mediaSummary.data.failedItems} failed`
+                  : 'Uploaded items'}
+              </p>
+            </Link>
+
+            <Link to="/calls" className="cu-stat-card cu-stat-card--link">
+              <div className="cu-stat-top">
+                <span className="cu-stat-label">Calls</span>
+                <span className="cu-stat-icon" aria-hidden="true">
+                  <PhoneIcon size={17} />
+                </span>
+              </div>
+              <div
+                className={
+                  callSummary.status === 'ready'
+                    ? 'cu-stat-value'
+                    : 'cu-stat-value cu-stat-value--unavailable'
+                }
+              >
+                {callSummary.status === 'ready'
+                  ? callSummary.data.totalCalls
+                  : callSummary.status === 'loading'
+                    ? '—'
+                    : 'Unavailable'}
+              </div>
+              <p className="cu-stat-desc cu-tabular">
+                {callSummary.status === 'ready'
+                  ? `${callSummary.data.activeCalls} active · ${callSummary.data.endedCalls} ended`
+                  : 'Call sessions'}
+              </p>
+            </Link>
+          </div>
+        )}
       </section>
 
       <div className="cu-two-col">
@@ -185,10 +430,10 @@ export function AdminDashboardPlaceholderPage() {
                 Platform Services
               </h2>
               <p className="cu-panel-subtitle">
-                Infrastructure health is reported only from verified endpoints.
+                Status is only reported from verified health probes.
               </p>
             </div>
-            <span className="cu-badge cu-badge--muted">Monitoring pending</span>
+            <span className="cu-badge cu-badge--muted">Not monitored</span>
           </div>
           <ServiceStatusCard services={PLATFORM_SERVICES} />
         </section>
@@ -199,51 +444,25 @@ export function AdminDashboardPlaceholderPage() {
               <h2 id="recent-activity-heading" className="cu-panel-title">
                 Recent Admin Activity
               </h2>
-              <p className="cu-panel-subtitle">
-                Audit trail of administrative changes and reviews.
-              </p>
+              <p className="cu-panel-subtitle">Latest security and administrative events.</p>
             </div>
-            <span className="cu-badge cu-badge--muted">0 records</span>
+            <Link to="/audit-logs" className="cu-btn cu-btn--sm">
+              View All
+            </Link>
           </div>
-          <RecentActivityPanel records={EMPTY_ACTIVITY_RECORDS} />
+          {activity.status === 'loading' ? (
+            <p className="cu-muted">Loading recent activity...</p>
+          ) : activity.status === 'error' ? (
+            <ErrorState
+              title="Activity unavailable"
+              message="Recent audit activity could not be loaded."
+              onRetry={() => loadAll()}
+            />
+          ) : (
+            <RecentActivityPanel records={activity.data} />
+          )}
         </section>
       </div>
-
-      <section aria-labelledby="quick-admin-links-heading">
-        <div className="cu-section-header">
-          <h2 id="quick-admin-links-heading" className="cu-section-title">
-            Quick Administration Links
-          </h2>
-          <span className="cu-section-meta">Available administration workspaces</span>
-        </div>
-        <div className="cu-quick-grid">
-          <QuickActionCard
-            title="Admin Console"
-            description="Open the protected ROLE_ADMIN operational console shell."
-            icon={<TerminalIcon size={18} />}
-            badgeText="Available"
-            to="/console"
-          />
-          <QuickActionCard
-            title="User Management"
-            description="Review registered accounts, status flags, and role assignments."
-            icon={<UsersIcon size={18} />}
-            badgeText="Future Integration"
-          />
-          <QuickActionCard
-            title="Platform Rules"
-            description="Manage community guidelines and automated rule policies (Agent 3)."
-            icon={<ScaleIcon size={18} />}
-            badgeText="Agent 3"
-          />
-          <QuickActionCard
-            title="Moderation Reports"
-            description="Review flagged content and resolve member reports (Agent 4)."
-            icon={<FlagIcon size={18} />}
-            badgeText="Agent 4"
-          />
-        </div>
-      </section>
     </div>
   );
 }

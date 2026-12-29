@@ -6,6 +6,7 @@ import { ApiClientError } from '../../../shared/api/apiError';
 import * as profileApi from '../../profile/api/profileApi';
 import { expenseApi } from '../api/expenseApi';
 import { ExpensesPage } from '../pages/ExpensesPage';
+import { RecordSettlementModal } from '../components/RecordSettlementModal';
 import type {
   ExpenseResponse,
   GroupBalanceSummaryResponse,
@@ -584,5 +585,68 @@ describe('ExpensesPage', () => {
         }),
       );
     });
+  });
+
+  it('shows Settle button to debtor and creditor but hides it from unrelated group member', async () => {
+    const THIRD_USER = '44444444-4444-4444-8444-444444444444';
+
+    // Debtor (USER_2) sees Settle
+    const { unmount: unmountDebtor } = renderExpensesPage({
+      groupId: GROUP_ID,
+      authenticatedUserId: USER_2,
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Balances & Simplified Debts' }));
+    expect(await screen.findByRole('button', { name: 'Settle' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Record Settlement' })).toBeInTheDocument();
+    unmountDebtor();
+
+    // Creditor (USER_1) sees Settle
+    const { unmount: unmountCreditor } = renderExpensesPage({
+      groupId: GROUP_ID,
+      authenticatedUserId: USER_1,
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Balances & Simplified Debts' }));
+    expect(await screen.findByRole('button', { name: 'Settle' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Record Settlement' })).toBeInTheDocument();
+    unmountCreditor();
+
+    // Unrelated group member (THIRD_USER) sees the debt row but no Settle button
+    renderExpensesPage({
+      groupId: GROUP_ID,
+      authenticatedUserId: THIRD_USER,
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Balances & Simplified Debts' }));
+    expect(await screen.findByText(/Participants only/i)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Settle' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Record Settlement' })).not.toBeInTheDocument();
+  });
+
+  it('blocks unrelated group member from submitting arbitrary settlement in modal', () => {
+    const THIRD_USER = '44444444-4444-4444-8444-444444444444';
+    const onSubmit = vi.fn();
+
+    render(
+      <RecordSettlementModal
+        isOpen
+        groupId={GROUP_ID}
+        groupName="Testing"
+        currentUserId={THIRD_USER}
+        initialTransfer={{ fromUserId: USER_2, toUserId: USER_1, amount: 40.0 }}
+        balances={SAMPLE_BALANCES.balances}
+        members={[...MEMBERS, { id: THIRD_USER, label: 'Kiran' }]}
+        submitError={null}
+        isSubmitting={false}
+        onClose={vi.fn()}
+        onSubmit={onSubmit}
+      />,
+    );
+
+    expect(
+      screen.getByText('Only the debtor or creditor can record this settlement.'),
+    ).toBeInTheDocument();
+    const confirmBtn = screen.getByRole('button', { name: 'Confirm Settlement' });
+    expect(confirmBtn).toBeDisabled();
+    fireEvent.click(confirmBtn);
+    expect(onSubmit).not.toHaveBeenCalled();
   });
 });

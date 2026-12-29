@@ -84,8 +84,8 @@ describe('Admin Portal central auth flows', () => {
       expect(screen.getByRole('heading', { name: 'Admin Console' })).toBeInTheDocument();
     });
     expect(adminTokenStorage.getAccessToken()).toBe('admin-jwt-restored');
-    expect(screen.getByText('admin@circleup.test')).toBeInTheDocument();
-    expect(screen.getAllByText('ROLE_ADMIN').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText('admin@circleup.test').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText('Admin').length).toBeGreaterThanOrEqual(1);
   });
 
   it('rejects ROLE_USER session restored via bootstrapSession refresh, revokes cookie, and redirects to central login', async () => {
@@ -166,7 +166,8 @@ describe('Admin Portal central auth flows', () => {
       user: { id: 'admin-1', email: 'admin@circleup.test', roles: ['ROLE_ADMIN'] },
     });
 
-    fireEvent.click(screen.getByRole('button', { name: 'Sign Out' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Account menu' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Sign Out' }));
 
     await waitFor(() => {
       expect(mockedAdminAuthApi.logout).toHaveBeenCalledTimes(1);

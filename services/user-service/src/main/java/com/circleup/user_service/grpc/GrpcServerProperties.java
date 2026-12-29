@@ -22,6 +22,7 @@ public class GrpcServerProperties {
     private String trustCertPath = "";
     private String allowedDirectoryClients = "circleup-group";
     private String allowedSyncClients = "circleup-auth";
+    private String allowedFriendshipClients = "circleup-group,circleup-chat";
 
     public boolean isEnabled() {
         return enabled;
@@ -87,12 +88,24 @@ public class GrpcServerProperties {
         this.allowedSyncClients = allowedSyncClients;
     }
 
+    public String getAllowedFriendshipClients() {
+        return allowedFriendshipClients;
+    }
+
+    public void setAllowedFriendshipClients(String allowedFriendshipClients) {
+        this.allowedFriendshipClients = allowedFriendshipClients;
+    }
+
     public Set<String> parsedAllowedDirectoryClients() {
         return parseCsv(allowedDirectoryClients);
     }
 
     public Set<String> parsedAllowedSyncClients() {
         return parseCsv(allowedSyncClients);
+    }
+
+    public Set<String> parsedAllowedFriendshipClients() {
+        return parseCsv(allowedFriendshipClients);
     }
 
     private static Set<String> parseCsv(String raw) {

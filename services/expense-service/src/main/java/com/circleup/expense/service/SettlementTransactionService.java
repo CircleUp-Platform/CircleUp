@@ -1,17 +1,25 @@
 package com.circleup.expense.service;
 
+import com.circleup.expense.client.NotificationEventPublisher;
+import com.circleup.expense.client.NotificationEventPublisher.NotificationPayload;
 import com.circleup.expense.domain.MoneyPolicy;
 import com.circleup.expense.domain.Settlement;
 import com.circleup.expense.domain.SettlementStatus;
 import com.circleup.expense.repository.GroupBalanceLockRepository;
 import com.circleup.expense.repository.SettlementRepository;
+import com.circleup.grpc.notification.v1.NotificationReferenceType;
+import com.circleup.grpc.notification.v1.NotificationType;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.LinkedHashSet;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -23,14 +31,38 @@ class SettlementTransactionService {
 	private final GroupBalanceLockRepository lockRepository;
 	private final SettlementRepository settlementRepository;
 	private final BalanceService balanceService;
+	private final NotificationEventPublisher notificationPublisher;
 
 	SettlementTransactionService(
 			GroupBalanceLockRepository lockRepository,
 			SettlementRepository settlementRepository,
 			BalanceService balanceService) {
+		this(lockRepository, settlementRepository, balanceService, (NotificationEventPublisher) null);
+	}
+
+	@Autowired
+	SettlementTransactionService(
+			GroupBalanceLockRepository lockRepository,
+			SettlementRepository settlementRepository,
+			BalanceService balanceService,
+			ObjectProvider<NotificationEventPublisher> notificationPublisherProvider) {
+		this(
+				lockRepository,
+				settlementRepository,
+				balanceService,
+				notificationPublisherProvider != null ? notificationPublisherProvider.getIfAvailable() : null
+		);
+	}
+
+	SettlementTransactionService(
+			GroupBalanceLockRepository lockRepository,
+			SettlementRepository settlementRepository,
+			BalanceService balanceService,
+			NotificationEventPublisher notificationPublisher) {
 		this.lockRepository = lockRepository;
 		this.settlementRepository = settlementRepository;
 		this.balanceService = balanceService;
+		this.notificationPublisher = notificationPublisher;
 	}
 
 	@Transactional
@@ -109,7 +141,9 @@ class SettlementTransactionService {
 		);
 
 		try {
-			return settlementRepository.saveAndFlush(settlement);
+			Settlement saved = settlementRepository.saveAndFlush(settlement);
+			publishSettlementRecorded(saved, command.recordedByUserId());
+			return saved;
 		} catch (DataIntegrityViolationException ex) {
 			if (normalizedIdempotencyKey != null) {
 				throw new SettlementConflictException(
@@ -117,6 +151,39 @@ class SettlementTransactionService {
 				);
 			}
 			throw ex;
+		}
+	}
+
+	private void publishSettlementRecorded(Settlement settlement, UUID actorUserId) {
+		if (notificationPublisher == null || settlement.getId() == null) {
+			return;
+		}
+		Set<UUID> recipients = new LinkedHashSet<>();
+		if (settlement.getFromUserId() != null) {
+			recipients.add(settlement.getFromUserId());
+		}
+		if (settlement.getToUserId() != null) {
+			recipients.add(settlement.getToUserId());
+		}
+		String actorStr = actorUserId != null ? actorUserId.toString() : null;
+		String settlementIdStr = settlement.getId().toString();
+		String groupIdStr = settlement.getGroupId().toString();
+		for (UUID recipientId : recipients) {
+			if (recipientId.equals(actorUserId)) {
+				continue;
+			}
+			String recipientStr = recipientId.toString();
+			notificationPublisher.publishAfterCommit(new NotificationPayload(
+					recipientStr,
+					actorStr,
+					NotificationType.SETTLEMENT_RECORDED,
+					"Settlement recorded",
+					"A settlement involving you has been recorded.",
+					NotificationReferenceType.SETTLEMENT,
+					settlementIdStr,
+					groupIdStr,
+					"SETTLEMENT_RECORDED:" + settlementIdStr + ":" + recipientStr
+			));
 		}
 	}
 

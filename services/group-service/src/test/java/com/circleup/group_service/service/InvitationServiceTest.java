@@ -360,4 +360,57 @@ class InvitationServiceTest {
                 verifyingService.createInvitation("g1", new InvitationCreateRequestDTO("u2"), "owner-1"));
         verify(invitationRepository, never()).save(any());
     }
+
+    @Test
+    void createInvitationEnforcesAcceptedFriendshipIndependentlyAndFailsClosed() {
+        com.circleup.group_service.client.UserDirectoryClient dir =
+                Mockito.mock(com.circleup.group_service.client.UserDirectoryClient.class);
+        InvitationService friendGuardedService = new InvitationService(
+                invitationRepository,
+                groupRepository,
+                membershipRepository,
+                dir,
+                null,
+                null,
+                java.time.Duration.ofDays(7),
+                false,
+                true,
+                java.time.Clock.systemUTC(),
+                null);
+
+        when(groupRepository.findById("g1")).thenReturn(Optional.of(group("g1", "ACTIVE")));
+        when(groupRepository.findByIdForUpdate("g1")).thenReturn(Optional.of(group("g1", "ACTIVE")));
+        when(membershipRepository.findByGroupIdAndUserId("g1", "owner-1"))
+                .thenReturn(Optional.of(membership("g1", "owner-1", "OWNER")));
+        when(membershipRepository.findByGroupIdAndUserId("g1", "friend-a")).thenReturn(Optional.empty());
+        when(membershipRepository.findByGroupIdAndUserId("g1", "friend-b")).thenReturn(Optional.empty());
+        when(membershipRepository.findByGroupIdAndUserId("g1", "stranger")).thenReturn(Optional.empty());
+        when(invitationRepository.findByGroupIdAndInviteeUserIdAndStatus(Mockito.eq("g1"), any(), Mockito.eq("PENDING")))
+                .thenReturn(Optional.empty());
+        when(invitationRepository.save(any(Invitation.class))).thenAnswer(i -> i.getArgument(0));
+
+        // owner-1 is friends with friend-a and friend-b independently (never checks friend-a <-> friend-b)
+        when(dir.areFriends("owner-1", "friend-a")).thenReturn(true);
+        when(dir.areFriends("owner-1", "friend-b")).thenReturn(true);
+        when(dir.areFriends("owner-1", "stranger")).thenReturn(false);
+
+        assertEquals("PENDING",
+                friendGuardedService.createInvitation("g1", new InvitationCreateRequestDTO("friend-a"), "owner-1").status());
+        assertEquals("PENDING",
+                friendGuardedService.createInvitation("g1", new InvitationCreateRequestDTO("friend-b"), "owner-1").status());
+        verify(dir).areFriends("owner-1", "friend-a");
+        verify(dir).areFriends("owner-1", "friend-b");
+        verify(dir, never()).areFriends("friend-a", "friend-b");
+
+        // Non-friend or pending request rejected with 403-mapped GroupOperationForbiddenException
+        assertThrows(GroupOperationForbiddenException.class, () ->
+                friendGuardedService.createInvitation("g1", new InvitationCreateRequestDTO("stranger"), "owner-1"));
+
+        // User Service unavailable fails closed
+        when(dir.areFriends("owner-1", "down-user"))
+                .thenThrow(new UserServiceUnavailableException("down"));
+        when(membershipRepository.findByGroupIdAndUserId("g1", "down-user")).thenReturn(Optional.empty());
+        assertThrows(UserServiceUnavailableException.class, () ->
+                friendGuardedService.createInvitation("g1", new InvitationCreateRequestDTO("down-user"), "owner-1"));
+    }
 }

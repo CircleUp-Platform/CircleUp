@@ -22,4 +22,14 @@ public interface UserDirectoryClient {
     default Map<String, String> findDisplayNamesByUserIds(Collection<String> userIds) {
         return Map.of();
     }
+
+    /**
+     * Verifies whether two users are accepted mutual friends via User Service.
+     * Fails closed by default so callers never permit restricted operations without
+     * an explicit accepted-friendship confirmation.
+     */
+    default boolean areFriends(String userId1, String userId2) {
+        throw new com.circleup.group_service.exception.UserServiceUnavailableException(
+                "Unable to verify friendship status at this time.");
+    }
 }

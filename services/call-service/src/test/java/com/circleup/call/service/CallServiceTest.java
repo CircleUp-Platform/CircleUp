@@ -134,18 +134,17 @@ class CallServiceTest {
 	}
 
 	@Test
-	void joinHandlesConcurrentDuplicateInsertIdempotently() {
+	void joinHandlesDuplicateAcceptIdempotentlyWhenAlreadyJoined() {
 		UUID callId = UUID.randomUUID();
 		CallSession session = new CallSession(callId, groupId, ownerId, "room-1", CallType.VIDEO, Instant.now());
 		CallParticipant existing = new CallParticipant(UUID.randomUUID(), callId, memberId, Instant.now());
 		when(callSessionRepository.findById(callId)).thenReturn(Optional.of(session));
+		when(callSessionRepository.findByIdForUpdate(callId)).thenReturn(Optional.of(session));
 		when(groupMembershipClient.isGroupMember(groupId, memberId)).thenReturn(true);
 		when(liveKitClient.generateParticipantToken("room-1", memberId))
 				.thenReturn(new LiveKitClient.LiveKitAccessToken("tok-race", "wss://lk.example", Instant.now().plusSeconds(900)));
 		when(callParticipantRepository.findByCallIdAndUserId(callId, memberId))
-				.thenReturn(Optional.empty())
 				.thenReturn(Optional.of(existing));
-		when(callParticipantRepository.save(any())).thenThrow(new DataIntegrityViolationException("uk_call_participants_call_user"));
 		when(callParticipantRepository.findByCallIdOrderByJoinedAtAsc(callId)).thenReturn(List.of(existing));
 
 		CallJoinResponse resp = callService.joinCall(memberId, callId);
@@ -154,22 +153,37 @@ class CallServiceTest {
 	}
 
 	@Test
-	void joinAndLeaveLifecycleWorksAndRejectsEndedCalls() {
+	void joinAndLeaveLifecycleWorksAndRejectsEndedOrUninvitedCalls() {
 		UUID callId = UUID.randomUUID();
 		CallSession session = new CallSession(callId, groupId, ownerId, "room-1", CallType.VIDEO, Instant.now());
 		when(callSessionRepository.findById(callId)).thenReturn(Optional.of(session));
+		when(callSessionRepository.findByIdForUpdate(callId)).thenReturn(Optional.of(session));
 		when(groupMembershipClient.isGroupMember(groupId, memberId)).thenReturn(true);
 		when(liveKitClient.generateParticipantToken("room-1", memberId))
 				.thenReturn(new LiveKitClient.LiveKitAccessToken("tok-2", "wss://lk.example", Instant.now().plusSeconds(900)));
+
+		// Uninvited member cannot join or receive a LiveKit token
 		when(callParticipantRepository.findByCallIdAndUserId(callId, memberId)).thenReturn(Optional.empty());
-		when(callParticipantRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
-		when(callParticipantRepository.findByCallIdOrderByJoinedAtAsc(callId)).thenReturn(List.of());
+		assertThrows(GroupAccessDeniedException.class, () -> callService.joinCall(memberId, callId));
+		verify(liveKitClient, never()).generateParticipantToken("room-1", memberId);
+
+		// Invited RINGING member can join once conditional UPDATE succeeds
+		CallParticipant ringing = CallParticipant.ringing(UUID.randomUUID(), callId, memberId, Instant.now(), Instant.now().plusSeconds(45));
+		when(callParticipantRepository.findByCallIdAndUserId(callId, memberId)).thenReturn(Optional.of(ringing));
+		when(callParticipantRepository.acceptIfRinging(any(), any(), any())).thenReturn(1);
+		when(callParticipantRepository.findByCallIdOrderByJoinedAtAsc(callId)).thenReturn(List.of(ringing));
 
 		CallJoinResponse join = callService.joinCall(memberId, callId);
 		assertEquals("tok-2", join.livekitToken());
 
+		// Active JOINED member leaves via conditional UPDATE
 		CallParticipant joined = new CallParticipant(UUID.randomUUID(), callId, memberId, Instant.now());
-		when(callParticipantRepository.findByCallIdAndUserId(callId, memberId)).thenReturn(Optional.of(joined));
+		CallParticipant leftEntity = new CallParticipant(joined.getId(), callId, memberId, Instant.now());
+		leftEntity.leave(Instant.now());
+		when(callParticipantRepository.findByCallIdAndUserId(callId, memberId))
+				.thenReturn(Optional.of(joined))
+				.thenReturn(Optional.of(leftEntity));
+		when(callParticipantRepository.leaveIfJoined(any(), any(), any())).thenReturn(1);
 		CallParticipantResponse left = callService.leaveCall(memberId, callId);
 		assertEquals(ParticipantStatus.LEFT, left.status());
 
@@ -184,22 +198,31 @@ class CallServiceTest {
 	void endCallRequiresCreatorAndMarksParticipantsLeft() {
 		UUID callId = UUID.randomUUID();
 		CallSession session = new CallSession(callId, groupId, ownerId, "room-1", CallType.VIDEO, Instant.now());
-		when(callSessionRepository.findById(callId)).thenReturn(Optional.of(session));
+		CallSession endedSession = new CallSession(callId, groupId, ownerId, "room-1", CallType.VIDEO, Instant.now());
+		endedSession.end(ownerId, Instant.now());
+		when(callSessionRepository.findById(callId))
+				.thenReturn(Optional.of(session))
+				.thenReturn(Optional.of(session))
+				.thenReturn(Optional.of(endedSession));
+		when(callSessionRepository.findByIdForUpdate(callId)).thenReturn(Optional.of(session));
+		when(callSessionRepository.endIfActive(any(), any(), any())).thenReturn(1);
 		when(groupMembershipClient.isGroupMember(groupId, memberId)).thenReturn(true);
 		when(groupMembershipClient.isGroupMember(groupId, ownerId)).thenReturn(true);
 
 		assertThrows(GroupAccessDeniedException.class, () -> callService.endCall(memberId, callId));
 
 		CallParticipant p = new CallParticipant(UUID.randomUUID(), callId, ownerId, Instant.now());
-		when(callSessionRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+		CallParticipant leftP = new CallParticipant(p.getId(), callId, ownerId, Instant.now());
+		leftP.leave(Instant.now());
 		when(callParticipantRepository.findByCallIdAndStatus(callId, ParticipantStatus.JOINED)).thenReturn(List.of(p));
-		when(callParticipantRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
-		when(callParticipantRepository.findByCallIdOrderByJoinedAtAsc(callId)).thenReturn(List.of(p));
+		when(callParticipantRepository.findByCallIdAndStatus(callId, ParticipantStatus.RINGING)).thenReturn(List.of());
+		when(callParticipantRepository.leaveAllJoinedForCall(any(), any())).thenReturn(1);
+		when(callParticipantRepository.cancelAllRingingForCall(any(), any())).thenReturn(0);
+		when(callParticipantRepository.findByCallIdOrderByJoinedAtAsc(callId)).thenReturn(List.of(leftP));
 
 		CallSessionResponse ended = callService.endCall(ownerId, callId);
 		assertEquals(CallStatus.ENDED, ended.status());
-		assertNull(session.getActiveGroupId());
-		assertEquals(ParticipantStatus.LEFT, p.getStatus());
+		assertEquals(ParticipantStatus.LEFT, ended.participants().get(0).status());
 		verify(liveKitClient).deleteRoom("room-1");
 	}
 }

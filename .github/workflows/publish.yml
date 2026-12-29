@@ -11,18 +11,29 @@ jobs:
     if: >-
       github.event_name == 'push' &&
       github.ref == 'refs/heads/develop' &&
-      vars.CIRCLEUP_GHCR_PUBLISH == 'true'
+      github.ref_protected &&
+      vars.CIRCLEUP_GHCR_PILOT_APPROVAL == format('{0}:{1}:{2}', github.sha, github.run_id, github.run_attempt)
     permissions:
       contents: read
       packages: write
-    env:
-      IMAGE: ghcr.io/snirmal5498/circleup-media-pilot:sha-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
-
+    outputs:
+      tag: ${{ steps.push.outputs.tag }}
+      digest: ${{ steps.push.outputs.digest }}
+      image_id: ${{ steps.push.outputs.image_id }}
     steps:
       - name: Checkout source code
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           persist-credentials: false
+
+      - name: Set Media image reference
+        shell: bash
+        env:
+          REPOSITORY_OWNER: ${{ github.repository_owner }}
+        run: |
+          printf 'IMAGE=ghcr.io/%s/circleup-media-pilot:sha-%s-%s-%s\n' \
+            "${REPOSITORY_OWNER,,}" "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" \
+            >> "$GITHUB_ENV"
 
       - name: Build and inspect Media image
         run: |
@@ -38,19 +49,71 @@ jobs:
 
       - name: Scan release candidate with Trivy
         run: |
+          image_id=$(docker image inspect --format '{{.Id}}' "$IMAGE")
           docker save -o "$RUNNER_TEMP/media.tar" "$IMAGE"
+          mkdir -p "$RUNNER_TEMP/media-pilot"
           docker run --rm \
+            --user "$(id -u):$(id -g)" \
             -v "$RUNNER_TEMP/media.tar:/scan/image.tar:ro" \
+            -v "$RUNNER_TEMP/media-pilot:/reports" \
             aquasec/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 \
+            --cache-dir /tmp/trivy-cache \
             image --input /scan/image.tar \
             --scanners vuln --severity HIGH,CRITICAL \
+            --format json --output /reports/trivy.json \
             --timeout 10m --exit-code 1 --no-progress
+          printf 'SCANNED_MEDIA_IMAGE_ID=%s\n' "$image_id" >> "$GITHUB_ENV"
+          printf 'Scanned Media candidate image ID: %s\n' "$image_id"
 
       - name: Publish approved image to GHCR
+        id: push
         env:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          set -euo pipefail
+          test "$(docker image inspect --format '{{.Id}}' "$IMAGE")" = "$SCANNED_MEDIA_IMAGE_ID"
           trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
-          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           docker push "$IMAGE"
-          docker image inspect --format '{{json .RepoDigests}}' "$IMAGE"
+          digest=$(docker buildx imagetools inspect "$IMAGE" --format '{{json .Manifest}}' | jq -er '.digest | select(test("^sha256:[0-9a-f]{64}$"))')
+          printf 'tag=%s\ndigest=%s\nimage_id=%s\n' "$IMAGE" "$digest" "$SCANNED_MEDIA_IMAGE_ID" >> "$GITHUB_OUTPUT"
+          printf 'Published %s at %s\n' "$IMAGE" "$digest"
+
+      - name: Upload Media pilot Trivy report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: media-pilot-trivy-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/media-pilot/trivy.json
+          if-no-files-found: ignore
+          retention-days: 7
+
+  verify-media:
+    name: Verify published Media image on a clean runner
+    needs: publish-media
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      packages: read
+    steps:
+      - name: Pull approved digest and compare it to the scanned image
+        shell: bash
+        env:
+          IMAGE_TAG: ${{ needs.publish-media.outputs.tag }}
+          MANIFEST_DIGEST: ${{ needs.publish-media.outputs.digest }}
+          SCANNED_IMAGE_ID: ${{ needs.publish-media.outputs.image_id }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          [[ "$MANIFEST_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+          [[ "$SCANNED_IMAGE_ID" =~ ^sha256:[0-9a-f]{64}$ ]]
+          reference="${IMAGE_TAG%:*}@$MANIFEST_DIGEST"
+          trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          tag_digest=$(docker buildx imagetools inspect "$IMAGE_TAG" --format '{{json .Manifest}}' | jq -er .digest)
+          test "$tag_digest" = "$MANIFEST_DIGEST"
+          docker pull --platform linux/amd64 "$reference"
+          test "$(docker image inspect --format '{{.Id}}' "$reference")" = "$SCANNED_IMAGE_ID"
+          test "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$reference")" = "$GITHUB_SHA"
+          test "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.source"}}' "$reference")" = "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          printf 'Verified %s\nManifest digest: %s\nScanned and pulled image ID: %s\n' "$IMAGE_TAG" "$MANIFEST_DIGEST" "$SCANNED_IMAGE_ID"

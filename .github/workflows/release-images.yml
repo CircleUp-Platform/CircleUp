@@ -1,0 +1,209 @@
+name: Promote scanned CircleUp application images
+
+on:
+  workflow_call:
+    inputs:
+      images:
+        required: true
+        type: string
+      web_host:
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  inventory:
+    name: Validate the approved release inventory
+    if: >-
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/develop' &&
+      github.ref_protected &&
+      vars.CIRCLEUP_GHCR_RELEASE_APPROVAL == format('{0}:{1}:{2}', github.sha, github.run_id, github.run_attempt)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Reject a partial or unsupported set before publishing
+        env:
+          IMAGE_MATRIX: ${{ inputs.images }}
+        run: python3 .github/scripts/release-manifest.py
+
+  publish:
+    name: Promote scanned image - ${{ matrix.name }}
+    needs: inventory
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      packages: write
+      id-token: write
+      attestations: write
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix: ${{ fromJSON(inputs.images) }}
+    steps:
+      - name: Download the scanned image from this run
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: ${{ matrix.e2e && format('e2e-image-{0}', matrix.name) || format('release-image-{0}-{1}', github.run_attempt, matrix.name) }}
+          path: ${{ runner.temp }}/scanned
+
+      - name: Verify archive, load image and push its revision tag
+        id: push
+        shell: bash
+        env:
+          SERVICE_NAME: ${{ matrix.name }}
+          LOCAL_IMAGE: ${{ matrix.image }}
+          STAGING_WEB_HOST: ${{ inputs.web_host }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/scanned"
+          archive_sha=$(sha256sum image.tar | cut -d ' ' -f1)
+          sbom_sha=$(sha256sum sbom.spdx.json | cut -d ' ' -f1)
+          jq -e --arg name "$SERVICE_NAME" --arg image "$LOCAL_IMAGE" --arg revision "$GITHUB_SHA" \
+            --arg run_id "$GITHUB_RUN_ID" --arg attempt "$GITHUB_RUN_ATTEMPT" --arg web_host "$STAGING_WEB_HOST" \
+            --arg archive "$archive_sha" --arg sbom "$sbom_sha" \
+            '.name==$name and .image==$image and .revision==$revision and .run_id==$run_id and .attempt==$attempt
+              and .web_host==$web_host and .archive_sha256==$archive and .sbom_sha256==$sbom
+              and (.image_id|test("^sha256:[0-9a-f]{64}$")) and (.config_digest|test("^sha256:[0-9a-f]{64}$"))' \
+            release-input.json >/dev/null
+          docker load -i image.tar
+          test "$(docker image inspect --format '{{.Id}}' "$LOCAL_IMAGE")" = "$(jq -r .image_id release-input.json)"
+          test "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$LOCAL_IMAGE")" = "$GITHUB_SHA"
+          test "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.source"}}' "$LOCAL_IMAGE")" = "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          package="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/circleup-$SERVICE_NAME"
+          tag="$package:sha-$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker tag "$LOCAL_IMAGE" "$tag"
+          docker push "$tag"
+          digest=$(docker buildx imagetools inspect "$tag" --format '{{json .Manifest}}' | jq -er '.digest | select(test("^sha256:[0-9a-f]{64}$"))')
+          mkdir -p "$RUNNER_TEMP/published"
+          jq --arg package "$package" --arg digest "$digest" '. + {package:$package,digest:$digest}' \
+            release-input.json > "$RUNNER_TEMP/published/receipt.json"
+          cp sbom.spdx.json "$RUNNER_TEMP/published/"
+          printf 'package=%s\ndigest=%s\n' "$package" "$digest" >> "$GITHUB_OUTPUT"
+
+      - name: Attest image provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ steps.push.outputs.package }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+
+      - name: Attest the scanned image SBOM
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ steps.push.outputs.package }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          sbom-path: ${{ runner.temp }}/published/sbom.spdx.json
+
+      - name: Upload image receipt and SBOM for clean verification
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: published-release-${{ github.run_attempt }}-${{ matrix.name }}
+          path: ${{ runner.temp }}/published/
+          if-no-files-found: error
+          retention-days: 1
+
+  verify:
+    name: Verify digest and pull - ${{ matrix.name }}
+    needs: publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      packages: read
+      attestations: read
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix: ${{ fromJSON(inputs.images) }}
+    steps:
+      - name: Download the publisher receipt
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: published-release-${{ github.run_attempt }}-${{ matrix.name }}
+          path: ${{ runner.temp }}/published
+
+      - name: Verify the registry digest, pulled image and attestations
+        shell: bash
+        env:
+          SERVICE_NAME: ${{ matrix.name }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/published"
+          package="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/circleup-$SERVICE_NAME"
+          tag="$package:sha-$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          digest=$(jq -er '.digest|select(test("^sha256:[0-9a-f]{64}$"))' receipt.json)
+          reference="$package@$digest"
+          trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          tag_digest=$(docker buildx imagetools inspect "$tag" --format '{{json .Manifest}}' | jq -er .digest)
+          test "$tag_digest" = "$digest"
+
+          manifest=$(docker buildx imagetools inspect --raw "$reference")
+          if jq -e 'has("manifests")' >/dev/null <<< "$manifest"; then
+            child=$(jq -er '[.manifests[]|select(.platform.os=="linux" and .platform.architecture=="amd64")]|select(length==1)|.[0].digest' <<< "$manifest")
+            manifest=$(docker buildx imagetools inspect --raw "$package@$child")
+          fi
+          test "$(jq -er .config.digest <<< "$manifest")" = "$(jq -r .config_digest receipt.json)"
+          docker pull --platform linux/amd64 "$reference"
+          test "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$reference")" = "$GITHUB_SHA"
+          test "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.source"}}' "$reference")" = "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+
+          policy=(--repo "$GITHUB_REPOSITORY" --source-ref refs/heads/develop --source-digest "$GITHUB_SHA"
+            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release-images.yml")
+          gh attestation verify "oci://$reference" "${policy[@]}"
+          gh attestation verify "oci://$reference" "${policy[@]}" --predicate-type https://spdx.dev/Document/v2.3
+
+      - name: Upload verified image receipt
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: verified-release-${{ github.run_attempt }}-${{ matrix.name }}
+          path: ${{ runner.temp }}/published/
+          if-no-files-found: error
+          retention-days: 1
+
+  manifest:
+    name: Publish complete immutable deployment manifest
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: verified-release-${{ github.run_attempt }}-*
+          path: ${{ runner.temp }}/verified
+          merge-multiple: false
+      - name: Assemble the manifest and SBOMs
+        env:
+          IMAGE_MATRIX: ${{ inputs.images }}
+          STAGING_WEB_HOST: ${{ inputs.web_host }}
+        run: |
+          python3 .github/scripts/release-manifest.py --receipts "$RUNNER_TEMP/verified" --output "$RUNNER_TEMP/release"
+          python3 scripts/verify-release.py "$RUNNER_TEMP/release/release.json" --revision "$GITHUB_SHA" \
+            --web-host "$STAGING_WEB_HOST" --admin-cidr 192.0.2.1/32 >/dev/null
+      - name: Attest the complete manifest
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/release/release.json
+      - name: Upload deployment manifest and SBOMs
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: circleup-release-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/release/
+          if-no-files-found: error
+          retention-days: 30

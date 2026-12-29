@@ -5,6 +5,7 @@ export type NavIconKey =
   | 'invitations'
   | 'expenses'
   | 'events'
+  | 'chat'
   | 'media'
   | 'location'
   | 'notifications'
@@ -29,14 +30,16 @@ export interface UpcomingNavGroup {
 
 export const REGISTERED_NAV_ITEMS: RegisteredNavItem[] = [
   { label: 'Home', to: '/dashboard', icon: 'home' },
+  { label: 'Friends', to: '/friends', icon: 'groups' },
   { label: 'Groups', to: '/groups', icon: 'groups' },
   { label: 'Invitations', to: '/invitations', icon: 'invitations' },
   { label: 'Media', to: '/media', icon: 'media' },
   { label: 'Expenses', to: '/expenses', icon: 'expenses' },
   { label: 'Events', to: '/events', icon: 'events' },
-  { label: 'Chat', to: '/chat', icon: 'groups' },
+  { label: 'Chat', to: '/chat', icon: 'chat' },
   { label: 'Calls', to: '/calls', icon: 'calls' },
   { label: 'Location', to: '/location', icon: 'location' },
+  { label: 'Notifications', to: '/notifications', icon: 'notifications' },
   { label: 'Reports', to: '/reports', icon: 'reports' },
   { label: 'Profile', to: '/profile', icon: 'profile' },
 ];
@@ -49,11 +52,4 @@ export const MOBILE_NAV_ITEMS: RegisteredNavItem[] = [
   { label: 'Expenses', to: '/expenses', icon: 'expenses' },
 ];
 
-export const UPCOMING_NAV_GROUPS: UpcomingNavGroup[] = [
-  {
-    section: 'Coming soon',
-    items: [
-      { label: 'Notifications', icon: 'notifications' },
-    ],
-  },
-];
+export const UPCOMING_NAV_GROUPS: UpcomingNavGroup[] = [];

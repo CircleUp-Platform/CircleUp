@@ -7,6 +7,7 @@ import type {
   RsvpStatus,
 } from '../types/event';
 import { formatEventDateTime, formatEventTimeRange } from '../utils/datetime';
+import { EventReminderAndCallPanel } from './EventReminderAndCallPanel';
 import { EventRsvpPanel } from './EventRsvpPanel';
 
 interface EventDetailsModalProps {
@@ -163,6 +164,12 @@ export function EventDetailsModal({
               members={members}
               currentUserId={currentUserId}
               onSubmitRsvp={onSubmitRsvp}
+            />
+
+            <EventReminderAndCallPanel
+              eventId={event.id}
+              groupId={event.groupId}
+              isCancelled={isCancelled}
             />
 
             <div className="cu-events-modal-footer">

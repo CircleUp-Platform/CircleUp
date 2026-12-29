@@ -54,7 +54,7 @@ server {
         # Overwrite client-supplied forwarding headers safely using the TCP peer address
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $remote_addr;
-        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Proto $circleup_public_scheme;
         proxy_set_header X-Request-Id $correlation_id;
         proxy_pass_request_headers on;
 
@@ -87,7 +87,7 @@ server {
         # Overwrite client-supplied forwarding headers safely using the TCP peer address
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $remote_addr;
-        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Proto $circleup_public_scheme;
         proxy_set_header X-Request-Id $correlation_id;
         proxy_pass_request_headers on;
 
@@ -117,7 +117,7 @@ server {
 
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $remote_addr;
-        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Proto $circleup_public_scheme;
         proxy_set_header X-Request-Id $correlation_id;
         proxy_pass_request_headers on;
 
@@ -148,7 +148,7 @@ server {
 
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $remote_addr;
-        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Proto $circleup_public_scheme;
         proxy_set_header X-Request-Id $correlation_id;
         proxy_pass_request_headers on;
 
@@ -178,7 +178,7 @@ server {
 
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $remote_addr;
-        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Proto $circleup_public_scheme;
         proxy_set_header X-Request-Id $correlation_id;
         proxy_pass_request_headers on;
 
@@ -195,7 +195,7 @@ server {
 
     # Media Service routes (Agent 4 — Media & Albums API; container port 8087)
     location ^~ /api/media {
-        client_max_body_size 6m;
+        client_max_body_size 30m;
         set $media_upstream "http://${MEDIA_UPSTREAM_HOST}:8087";
         proxy_pass $media_upstream;
 
@@ -208,7 +208,7 @@ server {
 
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $remote_addr;
-        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Proto $circleup_public_scheme;
         proxy_set_header X-Request-Id $correlation_id;
         proxy_pass_request_headers on;
 
@@ -218,8 +218,8 @@ server {
         proxy_hide_header X-Request-Id;
 
         proxy_connect_timeout 5s;
-        proxy_send_timeout    15s;
-        proxy_read_timeout    30s;
+        proxy_send_timeout    60s;
+        proxy_read_timeout    60s;
         proxy_intercept_errors off;
     }
 
@@ -237,7 +237,7 @@ server {
 
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $remote_addr;
-        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Proto $circleup_public_scheme;
         proxy_set_header X-Request-Id $correlation_id;
         proxy_pass_request_headers on;
 
@@ -249,6 +249,38 @@ server {
         proxy_connect_timeout 5s;
         proxy_send_timeout    10s;
         proxy_read_timeout    15s;
+        proxy_intercept_errors off;
+    }
+
+    # Call Service SSE incoming-call signaling stream (authenticated, unbuffered, long-lived)
+    location = /api/calls/events {
+        set $call_upstream "http://${CALL_UPSTREAM_HOST}:8091";
+        proxy_pass $call_upstream;
+
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $proxy_host;
+        proxy_set_header Forwarded "";
+        proxy_set_header X-Forwarded-Host "";
+        proxy_set_header X-Forwarded-Port "";
+
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $circleup_public_scheme;
+        proxy_set_header X-Request-Id $correlation_id;
+        proxy_pass_request_headers on;
+
+        proxy_hide_header X-Powered-By;
+        proxy_hide_header X-Content-Type-Options;
+        proxy_hide_header X-Frame-Options;
+        proxy_hide_header X-Request-Id;
+
+        proxy_buffering off;
+        proxy_cache off;
+        chunked_transfer_encoding on;
+        proxy_connect_timeout 5s;
+        proxy_send_timeout    3600s;
+        proxy_read_timeout    3600s;
         proxy_intercept_errors off;
     }
 
@@ -266,7 +298,7 @@ server {
 
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $remote_addr;
-        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Proto $circleup_public_scheme;
         proxy_set_header X-Request-Id $correlation_id;
         proxy_pass_request_headers on;
 
@@ -297,7 +329,7 @@ server {
 
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $remote_addr;
-        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Proto $circleup_public_scheme;
         proxy_set_header X-Request-Id $correlation_id;
         proxy_pass_request_headers on;
 
@@ -326,7 +358,7 @@ server {
 
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $remote_addr;
-        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Proto $circleup_public_scheme;
         proxy_set_header X-Request-Id $correlation_id;
         proxy_pass_request_headers on;
 
@@ -343,12 +375,16 @@ server {
 
     # Location Service WebSocket / STOMP endpoint (Agent 4 — container port 8088)
     location ^~ /api/location/ws {
+        if ($http_upgrade !~* "^websocket$") {
+            return 400;
+        }
+
         set $location_upstream "http://${LOCATION_UPSTREAM_HOST}:8088";
         proxy_pass $location_upstream;
 
         proxy_http_version 1.1;
-        proxy_set_header Upgrade $http_upgrade;
-        proxy_set_header Connection $connection_upgrade;
+        proxy_set_header Upgrade websocket;
+        proxy_set_header Connection upgrade;
         proxy_set_header Host $proxy_host;
         proxy_set_header Forwarded "";
         proxy_set_header X-Forwarded-Host "";
@@ -356,7 +392,7 @@ server {
 
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $remote_addr;
-        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Proto $circleup_public_scheme;
         proxy_set_header X-Request-Id $correlation_id;
         proxy_pass_request_headers on;
 
@@ -374,6 +410,9 @@ server {
 
     # Location Service REST routes (Agent 4 — container port 8088)
     location ^~ /api/location {
+        limit_req zone=location_update_edge burst=15 nodelay;
+        limit_req zone=location_session_edge burst=10 nodelay;
+
         set $location_upstream "http://${LOCATION_UPSTREAM_HOST}:8088";
         proxy_pass $location_upstream;
 
@@ -386,7 +425,36 @@ server {
 
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $remote_addr;
-        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Proto $circleup_public_scheme;
+        proxy_set_header X-Request-Id $correlation_id;
+        proxy_pass_request_headers on;
+
+        proxy_hide_header X-Powered-By;
+        proxy_hide_header X-Content-Type-Options;
+        proxy_hide_header X-Frame-Options;
+        proxy_hide_header X-Request-Id;
+
+        proxy_connect_timeout 5s;
+        proxy_send_timeout    10s;
+        proxy_read_timeout    15s;
+        proxy_intercept_errors off;
+    }
+
+    # Notification Service routes (Agent 4 — Notifications API; container port 8092)
+    location ^~ /api/notifications {
+        set $notification_upstream "http://${NOTIFICATION_UPSTREAM_HOST}:8092";
+        proxy_pass $notification_upstream;
+
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $proxy_host;
+        proxy_set_header Forwarded "";
+        proxy_set_header X-Forwarded-Host "";
+        proxy_set_header X-Forwarded-Port "";
+
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $circleup_public_scheme;
         proxy_set_header X-Request-Id $correlation_id;
         proxy_pass_request_headers on;
 
@@ -403,12 +471,16 @@ server {
 
     # Chat Service WebSocket / STOMP endpoint (Agent 4 — container port 8093)
     location ^~ /api/chat/ws {
+        if ($http_upgrade !~* "^websocket$") {
+            return 400;
+        }
+
         set $chat_upstream "http://${CHAT_UPSTREAM_HOST}:8093";
         proxy_pass $chat_upstream;
 
         proxy_http_version 1.1;
-        proxy_set_header Upgrade $http_upgrade;
-        proxy_set_header Connection $connection_upgrade;
+        proxy_set_header Upgrade websocket;
+        proxy_set_header Connection upgrade;
         proxy_set_header Host $proxy_host;
         proxy_set_header Forwarded "";
         proxy_set_header X-Forwarded-Host "";
@@ -416,7 +488,7 @@ server {
 
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $remote_addr;
-        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Proto $circleup_public_scheme;
         proxy_set_header X-Request-Id $correlation_id;
         proxy_pass_request_headers on;
 
@@ -434,6 +506,7 @@ server {
 
     # Chat Service REST routes (Agent 4 — container port 8093)
     location ^~ /api/chat {
+        client_max_body_size 30m;
         set $chat_upstream "http://${CHAT_UPSTREAM_HOST}:8093";
         proxy_pass $chat_upstream;
 
@@ -446,7 +519,7 @@ server {
 
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $remote_addr;
-        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Proto $circleup_public_scheme;
         proxy_set_header X-Request-Id $correlation_id;
         proxy_pass_request_headers on;
 
@@ -456,8 +529,8 @@ server {
         proxy_hide_header X-Request-Id;
 
         proxy_connect_timeout 5s;
-        proxy_send_timeout    10s;
-        proxy_read_timeout    15s;
+        proxy_send_timeout    60s;
+        proxy_read_timeout    60s;
         proxy_intercept_errors off;
     }
 

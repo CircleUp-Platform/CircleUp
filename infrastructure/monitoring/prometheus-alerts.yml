@@ -1,0 +1,69 @@
+# CircleUp — Prometheus Alert Rules (Ready-to-Load Template)
+# Requires micrometer-registry-prometheus enabled internally on backend services.
+# DO NOT expose /actuator/prometheus through the public API Gateway.
+
+groups:
+  - name: circleup-availability
+    rules:
+      - alert: CircleUpServiceDown
+        expr: up{job=~"circleup-.*"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "CircleUp service {{ $labels.job }} is down"
+          description: "Scrape target {{ $labels.instance }} has been unreachable for more than 2 minutes."
+
+      - alert: CircleUpHigh5xxRate
+        expr: |
+          (sum by (application) (rate(http_server_requests_seconds_count{status=~"5.."}[5m]))
+          /
+          clamp_min(sum by (application) (rate(http_server_requests_seconds_count[5m])), 1e-6)) > 0.05
+        for: 3m
+        labels:
+          severity: critical
+        annotations:
+          summary: "High 5xx error rate on {{ $labels.application }}"
+          description: "5xx rate exceeded 5% over the last 3 minutes."
+
+      - alert: CircleUpHighLatencyP95
+        expr: |
+          histogram_quantile(0.95, sum by (le, application) (rate(http_server_requests_seconds_bucket[5m]))) > 2.0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High p95 latency on {{ $labels.application }}"
+          description: "p95 HTTP latency exceeded 2.0s over the last 5 minutes."
+
+  - name: circleup-resources-and-data
+    rules:
+      - alert: CircleUpJvmHeapHigh
+        expr: |
+          sum by (application) (jvm_memory_used_bytes{area="heap"})
+          /
+          clamp_min(sum by (application) (jvm_memory_max_bytes{area="heap"}), 1) > 0.85
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "JVM heap usage above 85% on {{ $labels.application }}"
+          description: "Heap utilization has stayed above 85% for 10 minutes."
+
+      - alert: CircleUpHikariPoolPending
+        expr: hikaricp_connections_pending > 0
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Database connection starvation on {{ $labels.application }}"
+          description: "Threads are waiting for PostgreSQL connections (HikariCP pending > 0)."
+
+      - alert: CircleUpAuthFailureSpike
+        expr: sum by (application) (rate(http_server_requests_seconds_count{status=~"401|403"}[5m])) > 10
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Elevated 401/403 rate on {{ $labels.application }}"
+          description: "Possible credential stuffing, Valkey revocation issue, or misconfigured client."

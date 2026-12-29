@@ -26,14 +26,18 @@ import org.mockito.ArgumentCaptor;
 
 import com.circleup.grpc.user.v1.BatchUsersRequest;
 import com.circleup.grpc.user.v1.BatchUsersResponse;
+import com.circleup.grpc.user.v1.FriendshipCheckRequest;
+import com.circleup.grpc.user.v1.FriendshipCheckResponse;
 import com.circleup.grpc.user.v1.SyncUserProfileRequest;
 import com.circleup.grpc.user.v1.SyncUserProfileResponse;
 import com.circleup.grpc.user.v1.UserExistsRequest;
 import com.circleup.grpc.user.v1.UserServiceGrpc;
+import com.circleup.user_service.dto.FriendshipCheckResponseDTO;
 import com.circleup.user_service.dto.UserCreateRequestDTO;
 import com.circleup.user_service.dto.UserSearchResultDTO;
 import com.circleup.user_service.exception.UserAlreadyExistsException;
 import com.circleup.user_service.repository.UserRepository;
+import com.circleup.user_service.service.FriendService;
 import com.circleup.user_service.service.UserService;
 
 import io.grpc.Attributes;
@@ -53,6 +57,7 @@ class UserGrpcServiceTest {
 
     private UserRepository userRepository;
     private UserService userService;
+    private FriendService friendService;
     private Server server;
     private ManagedChannel channel;
     private UserServiceGrpc.UserServiceBlockingStub stub;
@@ -61,10 +66,11 @@ class UserGrpcServiceTest {
     void setUp() throws Exception {
         userRepository = mock(UserRepository.class);
         userService = mock(UserService.class);
+        friendService = mock(FriendService.class);
         String name = InProcessServerBuilder.generateName();
         server = InProcessServerBuilder.forName(name)
                 .directExecutor()
-                .addService(new UserGrpcService(userRepository, userService))
+                .addService(new UserGrpcService(userRepository, userService, friendService))
                 .build()
                 .start();
         channel = InProcessChannelBuilder.forName(name).directExecutor().build();
@@ -122,10 +128,38 @@ class UserGrpcServiceTest {
     }
 
     @Test
+    void checkFriendshipReturnsTrueOnlyForAcceptedFriends() {
+        String id1 = UUID.randomUUID().toString();
+        String id2 = UUID.randomUUID().toString();
+        when(friendService.checkAcceptedFriendship(id1, id2))
+                .thenReturn(new FriendshipCheckResponseDTO(id1, id2, true, "FRIENDS"));
+        FriendshipCheckResponse yes = stub.checkFriendship(
+                FriendshipCheckRequest.newBuilder().setUserId1(id1).setUserId2(id2).build());
+        assertTrue(yes.getAreFriends());
+        assertEquals("FRIENDS", yes.getStatus());
+
+        String id3 = UUID.randomUUID().toString();
+        when(friendService.checkAcceptedFriendship(id1, id3))
+                .thenReturn(new FriendshipCheckResponseDTO(id1, id3, false, "NONE"));
+        FriendshipCheckResponse no = stub.checkFriendship(
+                FriendshipCheckRequest.newBuilder().setUserId1(id1).setUserId2(id3).build());
+        assertFalse(no.getAreFriends());
+        assertEquals("NONE", no.getStatus());
+    }
+
+    @Test
+    void checkFriendshipRejectsInvalidUuid() {
+        StatusRuntimeException ex = assertThrows(StatusRuntimeException.class,
+                () -> stub.checkFriendship(FriendshipCheckRequest.newBuilder()
+                        .setUserId1("bad").setUserId2(UUID.randomUUID().toString()).build()));
+        assertEquals(Status.Code.INVALID_ARGUMENT, ex.getStatus().getCode());
+    }
+
+    @Test
     @SuppressWarnings("unchecked")
     void interceptorEnforcesMethodLevelIdentitySeparation() throws Exception {
         MtlsClientIdentityInterceptor interceptor = new MtlsClientIdentityInterceptor(
-                Set.of("circleup-group"), Set.of("circleup-auth"));
+                Set.of("circleup-group"), Set.of("circleup-auth"), Set.of("circleup-group", "circleup-chat"));
 
         // circleup-group denied on SyncUserProfile
         ServerCall<Object, Object> syncCall = mockCall("circleup.user.v1.UserService/SyncUserProfile", "circleup-group");
@@ -142,6 +176,21 @@ class UserGrpcServiceTest {
         when(okNext.startCall(any(), any())).thenReturn(new ServerCall.Listener<>() {});
         interceptor.interceptCall(authSyncCall, new Metadata(), okNext);
         verify(okNext).startCall(eq(authSyncCall), any(Metadata.class));
+
+        // circleup-chat allowed on CheckFriendship, circleup-expense denied
+        ServerCall<Object, Object> chatFriendCall = mockCall("circleup.user.v1.UserService/CheckFriendship", "circleup-chat");
+        ServerCallHandler<Object, Object> chatNext = mock(ServerCallHandler.class);
+        when(chatNext.startCall(any(), any())).thenReturn(new ServerCall.Listener<>() {});
+        interceptor.interceptCall(chatFriendCall, new Metadata(), chatNext);
+        verify(chatNext).startCall(eq(chatFriendCall), any(Metadata.class));
+
+        ServerCall<Object, Object> expenseFriendCall = mockCall("circleup.user.v1.UserService/CheckFriendship", "circleup-expense");
+        ServerCallHandler<Object, Object> deniedNext = mock(ServerCallHandler.class);
+        interceptor.interceptCall(expenseFriendCall, new Metadata(), deniedNext);
+        ArgumentCaptor<Status> deniedStatus = ArgumentCaptor.forClass(Status.class);
+        verify(expenseFriendCall).close(deniedStatus.capture(), any(Metadata.class));
+        assertEquals(Status.Code.PERMISSION_DENIED, deniedStatus.getValue().getCode());
+        verify(deniedNext, never()).startCall(any(), any());
     }
 
     @SuppressWarnings("unchecked")

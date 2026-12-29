@@ -41,6 +41,30 @@ type RefreshHandler = () => Promise<string | null>;
 
 const unauthorizedListeners = new Set<UnauthorizedListener>();
 let registeredRefreshHandler: RefreshHandler | null = null;
+let sharedRefreshPromise: Promise<string | null> | null = null;
+
+/**
+ * Shared single-flight access-token refresh used by ALL REST requests and WebSockets.
+ * Guarantees only one refresh network request is in flight at any time.
+ */
+export function refreshAccessTokenSingleFlight(): Promise<string | null> {
+  if (!registeredRefreshHandler) {
+    return Promise.resolve(null);
+  }
+  if (!sharedRefreshPromise) {
+    sharedRefreshPromise = registeredRefreshHandler()
+      .then((nextToken) => {
+        if (nextToken) {
+          tokenStorage.setAccessToken(nextToken);
+        }
+        return nextToken;
+      })
+      .finally(() => {
+        sharedRefreshPromise = null;
+      });
+  }
+  return sharedRefreshPromise;
+}
 
 export function registerUnauthorizedHandler(listener: UnauthorizedListener): () => void {
   unauthorizedListeners.add(listener);
@@ -125,8 +149,7 @@ export function createHttpClient(options: HttpClientOptions = {}): AxiosInstance
 }
 
 export const httpClient = createHttpClient({
-  refreshAccessToken: () =>
-    registeredRefreshHandler ? registeredRefreshHandler() : Promise.resolve(null),
+  refreshAccessToken: refreshAccessTokenSingleFlight,
   onUnauthorized: () => {
     unauthorizedListeners.forEach((listener) => listener());
   },

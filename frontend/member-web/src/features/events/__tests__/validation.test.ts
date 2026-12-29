@@ -73,7 +73,7 @@ describe('validateEventForm', () => {
     );
 
     expect(result.isValid).toBe(false);
-    expect(result.errors.groupId).toBe('Group ID must be a valid UUID.');
+    expect(result.errors.groupId).toBe('Please select a valid group.');
     expect(result.errors.title).toBe('Event title is required.');
     expect(result.errors.startTime).toBe('Start date and time are required.');
   });
@@ -99,7 +99,7 @@ describe('validateEventForm', () => {
       'Event end time must be after its start time.',
     );
     expect(result.errors.rsvpDeadline).toBe(
-      'RSVP deadline must be before the event start time.',
+      'RSVP Response Deadline must be before the event start time.',
     );
     expect(result.errors.maxAttendees).toBe(
       'Maximum attendees must be at least 1.',

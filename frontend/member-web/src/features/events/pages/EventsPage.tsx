@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../../../app/providers/authContext';
 import { normalizeApiError } from '../../../shared/api/apiError';
@@ -49,9 +49,7 @@ export function EventsPage({
   const effectiveCurrentUserId =
     (propCurrentUserId ?? user?.id ?? '').trim() || undefined;
 
-  const [groupInput, setGroupInput] = useState(resolvedContextGroupId);
   const [submittedGroupId, setSubmittedGroupId] = useState('');
-  const [groupInputError, setGroupInputError] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<EventStatusFilter>('ALL');
   const [reloadNonce, setReloadNonce] = useState(0);
 
@@ -250,6 +248,11 @@ export function EventsPage({
     groupsState.memberUserId === effectiveCurrentUserId &&
     groupsState.unavailable;
 
+  const isLoadingGroups =
+    Boolean(effectiveCurrentUserId) &&
+    !resolvedContextGroupId &&
+    groupsState.memberUserId !== effectiveCurrentUserId;
+
   const events =
     activeGroupId && eventsState.groupId === activeGroupId
       ? eventsState.items
@@ -290,35 +293,16 @@ export function EventsPage({
     return effectiveMembers === undefined;
   })();
 
-  const triggerReload = useCallback(() => {
+  function triggerReload() {
     setReloadNonce((n) => n + 1);
-  }, []);
-
-  function handleSelectGroupFromDropdown(nextGroupId: string) {
-    setGroupInput(nextGroupId);
-    setGroupInputError(null);
-    setFeedbackNotice(null);
-    setSubmittedGroupId(nextGroupId);
   }
 
-  function handleLoadGroupSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const trimmed = groupInput.trim();
-    if (!trimmed) {
-      setGroupInputError('Enter a Group UUID to load events.');
-      return;
-    }
-    if (!isValidUuid(trimmed)) {
-      setGroupInputError('Group ID must be a valid UUID.');
-      return;
-    }
-
-    setGroupInputError(null);
+  function handleSelectGroupFromDropdown(nextGroupId: string) {
     setFeedbackNotice(null);
-    if (trimmed === activeGroupId) {
+    if (nextGroupId && nextGroupId === activeGroupId) {
       triggerReload();
     } else {
-      setSubmittedGroupId(trimmed);
+      setSubmittedGroupId(nextGroupId);
     }
   }
 
@@ -358,11 +342,9 @@ export function EventsPage({
       const created = await eventApi.create(payload);
       setFormOpen(false);
       setFeedbackNotice(`Created event "${created.title}".`);
-      setGroupInputError(null);
       if (created.groupId === activeGroupId) {
         triggerReload();
       } else {
-        setGroupInput(created.groupId);
         setSubmittedGroupId(created.groupId);
       }
     } catch (err) {
@@ -515,71 +497,40 @@ export function EventsPage({
       {!resolvedContextGroupId && (
         <section className="cu-card" aria-label="Group selection">
           <div className="cu-events-section-stack">
-            {availableGroups.length > 0 && (
-              <div className="cu-events-field">
-                <label className="cu-events-label" htmlFor="events-group-select">
-                  Select Group
-                </label>
-                <select
-                  id="events-group-select"
-                  className="cu-events-select"
-                  value={
-                    availableGroups.some((g) => g.groupId === activeGroupId)
-                      ? activeGroupId
-                      : ''
-                  }
-                  onChange={(e) => handleSelectGroupFromDropdown(e.target.value)}
-                >
-                  <option value="">Choose one of your groups...</option>
-                  {availableGroups.map((group) => (
-                    <option key={group.groupId} value={group.groupId}>
-                      {group.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
-
-            <form
-              className="cu-events-toolbar"
-              onSubmit={handleLoadGroupSubmit}
-              noValidate
-            >
-              <div className="cu-events-field cu-events-field--grow">
-                <label
-                  className="cu-events-label"
-                  htmlFor="events-group-id-input"
-                >
-                  Group ID (UUID)
-                </label>
-                <input
-                  id="events-group-id-input"
-                  type="text"
-                  className={`cu-events-input cu-mono${groupInputError ? ' cu-events-input--error' : ''}`}
-                  value={groupInput}
-                  onChange={(e) => {
-                    setGroupInput(e.target.value);
-                    if (groupInputError) {
-                      setGroupInputError(null);
-                    }
-                  }}
-                  placeholder="Enter Group UUID to load events"
-                />
-                {groupInputError && (
-                  <p className="cu-events-error-text" role="alert">
-                    {groupInputError}
-                  </p>
-                )}
-                {groupDirectoryUnavailable && (
-                  <p className="cu-events-hint">
-                    Group directory is currently unavailable. Enter a Group UUID directly to load or create events.
-                  </p>
-                )}
-              </div>
-              <button type="submit" className="cu-btn cu-btn--primary">
-                Load Group Events
-              </button>
-            </form>
+            <div className="cu-events-field">
+              <label className="cu-events-label" htmlFor="events-group-select">
+                Select Group
+              </label>
+              <select
+                id="events-group-select"
+                className="cu-events-select"
+                value={
+                  availableGroups.some((g) => g.groupId === activeGroupId)
+                    ? activeGroupId
+                    : ''
+                }
+                disabled={availableGroups.length === 0}
+                onChange={(e) => handleSelectGroupFromDropdown(e.target.value)}
+              >
+                <option value="">
+                  {availableGroups.length > 0
+                    ? 'Choose one of your groups...'
+                    : groupDirectoryUnavailable
+                      ? 'Groups are temporarily unavailable'
+                      : 'No groups available yet'}
+                </option>
+                {availableGroups.map((group) => (
+                  <option key={group.groupId} value={group.groupId}>
+                    {group.name}
+                  </option>
+                ))}
+              </select>
+              {groupDirectoryUnavailable && (
+                <p className="cu-events-hint">
+                  Group directory is currently unavailable. Please try again later.
+                </p>
+              )}
+            </div>
           </div>
         </section>
       )}
@@ -622,8 +573,12 @@ export function EventsPage({
       <EventFormModal
         isOpen={formOpen}
         mode={formMode}
-        initialGroupId={activeGroupId || groupInput.trim()}
+        initialGroupId={activeGroupId}
         initialEvent={editingEvent}
+        availableGroups={availableGroups}
+        isLoadingGroups={isLoadingGroups}
+        groupsUnavailable={groupDirectoryUnavailable}
+        selectedGroupName={resolvedGroupDetails?.name}
         isLoadingInitial={isLoadingEdit}
         loadError={editLoadError}
         submitError={formSubmitError}

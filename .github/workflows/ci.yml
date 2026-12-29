@@ -22,10 +22,31 @@ jobs:
       backend: ${{ steps.matrices.outputs.backend }}
       images: ${{ steps.matrices.outputs.images }}
       external_images: ${{ steps.matrices.outputs.external_images }}
+      release: ${{ steps.release.outputs.selected }}
+      staging_web_host: ${{ steps.release.outputs.staging_web_host }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
+      - id: release
+        name: Classify the exact approved release attempt
+        shell: bash
+        env:
+          RELEASE_SELECTED: ${{ github.event_name == 'push' && github.ref == 'refs/heads/develop' && github.ref_protected && vars.CIRCLEUP_GHCR_RELEASE_APPROVAL == format('{0}:{1}:{2}', github.sha, github.run_id, github.run_attempt) }}
+          PILOT_SELECTED: ${{ vars.CIRCLEUP_GHCR_PILOT_APPROVAL == format('{0}:{1}:{2}', github.sha, github.run_id, github.run_attempt) }}
+          STAGING_WEB_HOST: ${{ vars.CIRCLEUP_STAGING_WEB_HOST }}
+        run: |
+          if [[ "$RELEASE_SELECTED" == true ]]; then
+            if [[ "$PILOT_SELECTED" == true ]]; then
+              echo "Choose one publishing mode for this attempt." >&2
+              exit 1
+            fi
+            domain='^[a-z0-9]+([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]+([a-z0-9-]*[a-z0-9])?)+$'
+            [[ "$STAGING_WEB_HOST" =~ $domain ]]
+            printf 'staging_web_host=%s\n' "$STAGING_WEB_HOST" >> "$GITHUB_OUTPUT"
+          fi
+          printf 'selected=%s\n' "$RELEASE_SELECTED" >> "$GITHUB_OUTPUT"
+
       - id: matrices
         name: Read Maven projects and Compose build definitions
         shell: bash
@@ -39,7 +60,7 @@ jobs:
         run: |
           docker compose -f tests/e2e/compose.e2e.yml config --format json > "$RUNNER_TEMP/e2e.json"
           docker compose -f tests/e2e/compose.full.yml config --format json > "$RUNNER_TEMP/full.json"
-          docker compose --env-file .env.example --profile '*' config --format json \
+          docker compose -f docker-compose.yml --env-file .env.example --profile '*' config --format json \
             | python3 .github/scripts/ci-matrices.py "$RUNNER_TEMP/e2e.json" "$RUNNER_TEMP/full.json" >> "$GITHUB_OUTPUT"
 
   backend:
@@ -236,7 +257,8 @@ jobs:
             services/group-service/src/main/proto/circleup/group/v1/group_service.proto \
             services/expense-service/src/main/proto/circleup/group/v1/group_service.proto \
             services/media-service/src/main/proto/circleup/group/v1/group_service.proto \
-            services/call-service/src/main/proto/circleup/group/v1/group_service.proto; do
+            services/call-service/src/main/proto/circleup/group/v1/group_service.proto \
+            services/location-service/src/main/proto/circleup/group/v1/group_service.proto; do
             COPY_HASH=$(sha256sum "$copy" | awk '{print $1}')
             if [ "$GROUP_HASH" != "$COPY_HASH" ]; then
               echo "ERROR: Protobuf contract drift detected in $copy"
@@ -257,6 +279,23 @@ jobs:
             fi
           done
           echo "OK: All user_service.proto copies match SHA-256 $USER_HASH"
+
+          NOTIF_HASH=$(sha256sum contracts/proto/circleup/notification/v1/notification_service.proto | awk '{print $1}')
+          for copy in \
+            services/notification-service/src/main/proto/circleup/notification/v1/notification_service.proto \
+            services/group-service/src/main/proto/circleup/notification/v1/notification_service.proto \
+            services/expense-service/src/main/proto/circleup/notification/v1/notification_service.proto \
+            services/report-service/src/main/proto/circleup/notification/v1/notification_service.proto \
+            services/call-service/src/main/proto/circleup/notification/v1/notification_service.proto \
+            services/event-service/src/main/proto/circleup/notification/v1/notification_service.proto \
+            services/auth-service/src/main/proto/circleup/notification/v1/notification_service.proto; do
+            COPY_HASH=$(sha256sum "$copy" | awk '{print $1}')
+            if [ "$NOTIF_HASH" != "$COPY_HASH" ]; then
+              echo "ERROR: Protobuf contract drift detected in $copy"
+              exit 1
+            fi
+          done
+          echo "OK: All notification_service.proto copies match SHA-256 $NOTIF_HASH"
 
       - name: Check for insecure TLS patterns in gRPC services
         run: |
@@ -282,6 +321,90 @@ jobs:
           docker compose -f tests/e2e/compose.e2e.yml config --quiet
           docker compose -f tests/e2e/compose.full.yml config --quiet
 
+      - name: Verify Flyway migration version uniqueness per service
+        run: |
+          for dir in services/*/src/main/resources/db/migration; do
+            [ -d "$dir" ] || continue
+            dups=$(find "$dir" -maxdepth 1 -name 'V*.sql' -printf '%f\n' | sed 's/__.*//' | sort | uniq -d)
+            if [ -n "$dups" ]; then
+              echo "ERROR: Duplicate Flyway migration version(s) in $dir: $dups"
+              exit 1
+            fi
+          done
+          echo "OK: All Flyway migration versions are unique per service."
+
+      - name: Verify local Compose setup and database permissions
+        shell: bash
+        run: |
+          python3 tests/deploy/check-model.py
+          docker run --rm --network none \
+            -e STAGING_WEB_HOST=app.example.test -e STAGING_MEDIA_HOST=media.example.test \
+            -e STAGING_LIVEKIT_HOST=live.example.test -e STAGING_ADMIN_CIDR=192.0.2.10/32 \
+            -v "$PWD/infrastructure/staging/Caddyfile:/etc/caddy/Caddyfile:ro" \
+            caddy:2-alpine caddy adapt --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null
+          docker run --rm --network none \
+            -e STAGING_WEB_HOST=app.circleup.test -e STAGING_MEDIA_HOST=media.circleup.test \
+            -e STAGING_LIVEKIT_HOST=live.circleup.test -e STAGING_ADMIN_CIDR=192.0.2.10/32 \
+            -v "$PWD/infrastructure/staging/Caddyfile:/etc/caddy/Caddyfile:ro" \
+            -v "$PWD/infrastructure/staging/edge-private.caddy:/etc/caddy/private-tls/edge.caddy:ro" \
+            caddy:2-alpine caddy adapt --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null
+          ./scripts/setup-local.sh
+          bash tests/local/check-postgres.sh
+          bash tests/local/check-postgres.sh staging
+
+      - name: Smoke-test local storage, cache, mail, and call infrastructure
+        shell: bash
+        run: |
+          compose=(docker compose -f compose.local.yaml -p circleup-ci-local-support --profile full)
+          permission_container="circleup-ci-minio-permissions-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          cleanup() {
+            local status=$?
+            if (( status != 0 )); then
+              docker inspect --format 'MinIO client: exit={{.State.ExitCode}} oom_killed={{.State.OOMKilled}}' "$permission_container" || true
+            fi
+            docker rm -f "$permission_container" >/dev/null 2>&1 || true
+            "${compose[@]}" down --volumes
+          }
+          trap cleanup EXIT
+          "${compose[@]}" up -d --wait --wait-timeout 180 valkey mailpit minio livekit
+          curl -fsS -o /dev/null http://127.0.0.1:8025/readyz
+          curl -fsS -o /dev/null http://127.0.0.1:7880/
+          "${compose[@]}" exec -T valkey sh -ec '
+            valkey-cli ping | grep -q NOAUTH
+            export REDISCLI_AUTH="$VALKEY_PASSWORD"
+            valkey-cli --user "$VALKEY_USERNAME" ping | grep -qx PONG
+            valkey-cli --user "$VALKEY_USERNAME" set circleup:ci:persistence verified | grep -qx OK
+          '
+          "${compose[@]}" restart valkey
+          "${compose[@]}" up -d --wait --wait-timeout 60 valkey
+          "${compose[@]}" exec -T valkey sh -ec '
+            REDISCLI_AUTH="$VALKEY_PASSWORD" valkey-cli --user "$VALKEY_USERNAME" get circleup:ci:persistence | grep -qx verified
+          '
+          "${compose[@]}" run --rm --no-deps minio-init
+          "${compose[@]}" run --rm --no-deps minio-init
+          "${compose[@]}" run --name "$permission_container" --no-deps --entrypoint /bin/sh minio-init -ec '
+            printf "%s\n" "Configure scoped MinIO client."
+            mc alias set app http://minio:9000 "$MINIO_ACCESS_KEY" "$MINIO_SECRET_KEY" >/dev/null
+            printf "%s\n" "Write, read and delete a small MinIO object."
+            printf "circleup smoke" >/tmp/ci-smoke
+            mc cp /tmp/ci-smoke app/circleup-media/ci-smoke >/dev/null
+            test "$(mc cat app/circleup-media/ci-smoke)" = "circleup smoke"
+            mc rm app/circleup-media/ci-smoke >/dev/null
+            printf "%s\n" "Confirm only the admin account can list MinIO IAM policies."
+            mc alias set admin http://minio:9000 "$MINIO_ROOT_USER" "$MINIO_ROOT_PASSWORD" >/dev/null
+            mc --json admin policy list admin >/dev/null
+            if response=$(mc --json admin policy list app 2>&1); then
+              printf "%s\n" "Unexpected MinIO IAM policy access for the Media Service user." >&2
+              exit 1
+            else
+              status=$?
+              if [ "$status" -ne 1 ] || ! printf "%s\n" "$response" | grep -Eiq "AccessDenied|Access Denied"; then
+                printf "Expected MinIO AccessDenied, client exited %s.\n" "$status" >&2
+                exit 1
+              fi
+            fi
+          '
+
   docker-images:
     name: Docker Image - ${{ matrix.name }}
     runs-on: ubuntu-latest
@@ -302,12 +425,36 @@ jobs:
           BUILD_CONTEXT: ${{ matrix.context }}
           DOCKERFILE: ${{ matrix.dockerfile }}
           IMAGE: ${{ matrix.image }}
+          RELEASE_SELECTED: ${{ needs.plan.outputs.release }}
+          STAGING_WEB_HOST: ${{ needs.plan.outputs.staging_web_host || vars.CIRCLEUP_STAGING_WEB_HOST }}
           CIRCLEUP_JWT_SECRET: ci-validation-placeholder-not-a-secret
         run: |
+          labels=()
+          compose=(docker compose -f docker-compose.yml --env-file .env.example --profile '*')
+          if [[ "$RELEASE_SELECTED" == true ]]; then
+            source="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+            labels=(--label "org.opencontainers.image.source=$source" --label "org.opencontainers.image.revision=$GITHUB_SHA")
+            if [[ -n "$COMPOSE_SERVICE" ]]; then
+              jq -n --arg service "$COMPOSE_SERVICE" --arg source "$source" --arg revision "$GITHUB_SHA" \
+                '{services:{($service):{build:{labels:{"org.opencontainers.image.source":$source,"org.opencontainers.image.revision":$revision}}}}}' \
+                > "$RUNNER_TEMP/release-labels.json"
+              compose+=(-f "$RUNNER_TEMP/release-labels.json")
+            fi
+          fi
           if [[ -n "$COMPOSE_SERVICE" ]]; then
-            docker compose --env-file .env.example --profile '*' build "$COMPOSE_SERVICE"
+            "${compose[@]}" build "$COMPOSE_SERVICE"
           else
-            docker build --tag "$IMAGE" --file "$DOCKERFILE" "$BUILD_CONTEXT"
+            build_args=("${labels[@]}")
+            if [[ "$BUILD_CONTEXT" == frontend && -n "$STAGING_WEB_HOST" ]]; then
+              domain='^[a-z0-9]+[a-z0-9.-]*\.[a-z]{2,}$'
+              [[ "$STAGING_WEB_HOST" =~ $domain ]]
+              if [[ "$DOCKERFILE" == frontend/member-web/Dockerfile ]]; then
+                build_args+=(--build-arg "VITE_ADMIN_PORTAL_URL=https://$STAGING_WEB_HOST/admin/console")
+              else
+                build_args+=(--build-arg "VITE_MAIN_LOGIN_URL=https://$STAGING_WEB_HOST/login" --build-arg VITE_ADMIN_BASE_PATH=/admin/)
+              fi
+            fi
+            docker build "${build_args[@]}" --tag "$IMAGE" --file "$DOCKERFILE" "$BUILD_CONTEXT"
           fi
           docker image inspect --format '{{.Id}} {{.Os}}/{{.Architecture}}' "$IMAGE"
           if [[ -f "$BUILD_CONTEXT/pom.xml" ]]; then
@@ -318,6 +465,28 @@ jobs:
             '
           elif [[ "$BUILD_CONTEXT" == gateway/nginx ]]; then
             docker run --rm --network none "$IMAGE" nginx -t
+          elif [[ "$BUILD_CONTEXT" == frontend ]]; then
+            docker run --rm --network none --entrypoint sh "$IMAGE" -ec '
+              test "$(id -u)" -ne 0
+              test -s /usr/share/nginx/html/index.html
+              nginx -t
+            '
+            if [[ "$DOCKERFILE" == frontend/admin-portal/Dockerfile && -n "$STAGING_WEB_HOST" ]]; then
+              docker run --rm --network none --entrypoint grep "$IMAGE" -q /admin/assets/ /usr/share/nginx/html/index.html
+            fi
+            container="$(docker run -d --network none "$IMAGE")"
+            trap 'docker rm -f "$container" >/dev/null' EXIT
+            for attempt in {1..20}; do
+              if docker exec "$container" wget -qO /dev/null http://127.0.0.1:8080/health; then
+                break
+              fi
+              sleep 1
+            done
+            docker exec "$container" sh -ec '
+              wget -qO /dev/null http://127.0.0.1:8080/health
+              wget -qO /tmp/circleup-spa-smoke.html http://127.0.0.1:8080/smoke/deep-link
+              cmp /tmp/circleup-spa-smoke.html /usr/share/nginx/html/index.html
+            '
           fi
       - name: Scan built Docker image with Trivy
         shell: bash
@@ -357,49 +526,48 @@ jobs:
           path: ${{ runner.temp }}/trivy-report/trivy-image-${{ matrix.name }}.json
           if-no-files-found: warn
           retention-days: 7
-      - name: Stage verified image archive for E2E
-        if: >-
-          success() && (
-            matrix.name == 'auth-service' ||
-            matrix.name == 'user-service' ||
-            matrix.name == 'group-service' ||
-            matrix.name == 'expense-service' ||
-            matrix.name == 'media-service' ||
-            matrix.name == 'location-service' ||
-            matrix.name == 'gateway'
-          )
+      - name: Stage scanned image for E2E or approved promotion
+        if: success() && (matrix.e2e || needs.plan.outputs.release == 'true')
         shell: bash
         env:
           IMAGE: ${{ matrix.image }}
+          SERVICE_NAME: ${{ matrix.name }}
+          RELEASE_SELECTED: ${{ needs.plan.outputs.release }}
+          STAGING_WEB_HOST: ${{ needs.plan.outputs.staging_web_host }}
         run: |
           set -euo pipefail
           test -s "$RUNNER_TEMP/image.tar"
-          stage_dir="$RUNNER_TEMP/e2e-image"
+          stage_dir="$RUNNER_TEMP/scanned-image"
           mkdir -p "$stage_dir"
-          image_id="$(docker image inspect --format '{{.Id}}' "$IMAGE")"
-          tar_sha256="$(sha256sum "$RUNNER_TEMP/image.tar" | awk '{print $1}')"
+          image_id=$(docker image inspect --format '{{.Id}}' "$IMAGE")
+          tar_sha256=$(sha256sum "$RUNNER_TEMP/image.tar" | cut -d ' ' -f1)
+          printf 'IMAGE_NAME=%s\nIMAGE_ID=%s\nTAR_SHA256=%s\n' "$IMAGE" "$image_id" "$tar_sha256" > "$stage_dir/image.meta"
+          if [[ "$RELEASE_SELECTED" == true ]]; then
+            docker run --rm --user "$(id -u):$(id -g)" \
+              -v "$RUNNER_TEMP/image.tar:/scan/image.tar:ro" \
+              -v "$stage_dir:/reports" \
+              aquasec/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 \
+              --cache-dir /tmp/trivy-cache image --input /scan/image.tar \
+              --format spdx-json --output /reports/sbom.spdx.json --timeout 10m --no-progress
+            jq -e '.spdxVersion == "SPDX-2.3" and (.packages | type == "array" and length > 0)' "$stage_dir/sbom.spdx.json" >/dev/null
+            sbom_sha256=$(sha256sum "$stage_dir/sbom.spdx.json" | cut -d ' ' -f1)
+            scan="$RUNNER_TEMP/trivy-report/trivy-image-$SERVICE_NAME.json"
+            config_digest=$(jq -er '.Metadata.ImageID | select(test("^sha256:[0-9a-f]{64}$"))' "$scan")
+            jq -e '[.Results[]?.Vulnerabilities[]?|select(.Severity=="HIGH" or .Severity=="CRITICAL")]|length==0' "$scan" >/dev/null
+            jq -n --arg name "$SERVICE_NAME" --arg image "$IMAGE" --arg id "$image_id" \
+              --arg archive "$tar_sha256" --arg sbom "$sbom_sha256" --arg config "$config_digest" \
+              --arg revision "$GITHUB_SHA" --arg run_id "$GITHUB_RUN_ID" --arg attempt "$GITHUB_RUN_ATTEMPT" \
+              --arg web_host "$STAGING_WEB_HOST" \
+              '{name:$name,image:$image,image_id:$id,archive_sha256:$archive,sbom_sha256:$sbom,config_digest:$config,revision:$revision,run_id:$run_id,attempt:$attempt,web_host:$web_host}' \
+              > "$stage_dir/release-input.json"
+          fi
           mv "$RUNNER_TEMP/image.tar" "$stage_dir/image.tar"
-          {
-            echo "IMAGE_NAME=$IMAGE"
-            echo "IMAGE_ID=$image_id"
-            echo "TAR_SHA256=$tar_sha256"
-          } > "$stage_dir/image.meta"
-          echo "Staged $IMAGE ($image_id, tar sha256=$tar_sha256)"
-      - name: Upload verified E2E image archive
-        if: >-
-          success() && (
-            matrix.name == 'auth-service' ||
-            matrix.name == 'user-service' ||
-            matrix.name == 'group-service' ||
-            matrix.name == 'expense-service' ||
-            matrix.name == 'media-service' ||
-            matrix.name == 'location-service' ||
-            matrix.name == 'gateway'
-          )
+      - name: Upload scanned image archive
+        if: success() && (matrix.e2e || needs.plan.outputs.release == 'true')
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: e2e-image-${{ matrix.name }}
-          path: ${{ runner.temp }}/e2e-image/
+          name: ${{ matrix.e2e && format('e2e-image-{0}', matrix.name) || format('release-image-{0}-{1}', github.run_attempt, matrix.name) }}
+          path: ${{ runner.temp }}/scanned-image/
           if-no-files-found: error
           retention-days: 1
 
@@ -636,7 +804,7 @@ jobs:
   # ==========================================================================
 
   e2e-tests:
-    name: E2E Suite - 5-Service Stack
+    name: E2E Suite - Gateway and Notification mTLS
     runs-on: ubuntu-latest
     timeout-minutes: 25
     needs:
@@ -669,7 +837,9 @@ jobs:
             "expense-service=circleup-expense-service:1.0"
             "media-service=circleup-media-service:1.0"
             "location-service=circleup-location-service:1.0"
+            "notification-service=circleup-notification-service:1.0"
             "gateway=circleup-gateway:1.0"
+            "chat-service=circleup-chat-service:1.0"
           )
           for entry in "${required_images[@]}"; do
             svc="${entry%%=*}"
@@ -716,7 +886,7 @@ jobs:
             rm -f "$tar_file"
           done
 
-      - name: Run isolated 5-service E2E suite
+      - name: Run isolated gateway E2E suite
         env:
           E2E_LOG_DIR: e2e-artifacts
         run: |
@@ -782,8 +952,23 @@ jobs:
     if: >-
       github.event_name == 'push' &&
       github.ref == 'refs/heads/develop' &&
-      vars.CIRCLEUP_GHCR_PUBLISH == 'true'
+      github.ref_protected &&
+      vars.CIRCLEUP_GHCR_PILOT_APPROVAL == format('{0}:{1}:{2}', github.sha, github.run_id, github.run_attempt)
     permissions:
       contents: read
       packages: write
     uses: ./.github/workflows/publish.yml
+
+  publish-release:
+    name: Publish verified application release
+    needs: [plan, final-quality-gate]
+    if: needs.plan.outputs.release == 'true'
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/release-images.yml
+    with:
+      images: ${{ needs.plan.outputs.images }}
+      web_host: ${{ needs.plan.outputs.staging_web_host }}

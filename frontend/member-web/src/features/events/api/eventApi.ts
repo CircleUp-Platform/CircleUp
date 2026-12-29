@@ -141,4 +141,42 @@ export const eventApi = {
     );
     return response.data;
   },
+
+  async listReminders(eventId: string): Promise<Array<{
+    id: string;
+    eventId: string;
+    offsetMinutes: number;
+    scheduledFor: string;
+    status: 'PENDING' | 'SENT' | 'CANCELLED' | 'FAILED';
+    sentAt: string | null;
+  }>> {
+    const response = await httpClient.get(
+      `${EVENTS_BASE_PATH}/${encodeURIComponent(eventId)}/reminders`,
+    );
+    return response.data;
+  },
+
+  async getEventCall(groupId: string, eventId: string): Promise<{
+    id: string;
+    groupId: string;
+    eventId: string | null;
+    callType: 'AUDIO' | 'VIDEO';
+    status: 'ACTIVE' | 'ENDED';
+    startedAt: string;
+  } | null> {
+    const response = await httpClient.get(
+      `/calls/groups/${encodeURIComponent(groupId)}/events/${encodeURIComponent(eventId)}`,
+    );
+    if (response.status === 204 || !response.data) {
+      return null;
+    }
+    return response.data;
+  },
+
+  async startEventCall(groupId: string, eventId: string, callType: 'AUDIO' | 'VIDEO' = 'VIDEO'): Promise<{
+    session: { id: string; groupId: string; eventId: string | null; status: 'ACTIVE' | 'ENDED' };
+  }> {
+    const response = await httpClient.post('/calls', { groupId, eventId, callType });
+    return response.data;
+  },
 };

@@ -12,12 +12,14 @@ import {
   MailIcon,
   MapPinIcon,
   MenuIcon,
+  MessageSquareIcon,
   PhoneIcon,
   UserIcon,
   UsersIcon,
   WalletIcon,
 } from '../../shared/components/Icons';
 import { ThemeSwitcher } from '../../shared/components/ThemeSwitcher';
+import { IncomingCallListener } from '../../features/calls/components/IncomingCallListener';
 import { useAuth } from '../providers/authContext';
 import {
   MOBILE_NAV_ITEMS,
@@ -40,6 +42,8 @@ function renderNavIcon(icon: NavIconKey, size = 17) {
       return <WalletIcon size={size} />;
     case 'events':
       return <CalendarIcon size={size} />;
+    case 'chat':
+      return <MessageSquareIcon size={size} />;
     case 'media':
       return <ImageIcon size={size} />;
     case 'location':
@@ -70,14 +74,22 @@ function getPageTitle(pathname: string): string {
       return 'Home';
     case '/profile':
       return 'Profile';
+    case '/friends':
+      return 'Friends';
     case '/groups':
       return 'Groups';
     case '/invitations':
       return 'Invitations';
     case '/media':
       return 'Media Albums';
+    case '/events':
+      return 'Events';
+    case '/chat':
+      return 'Chat';
     case '/calls':
       return 'Calls';
+    case '/notifications':
+      return 'Notifications';
     case '/reports':
       return 'Reports';
     case '/unauthorized':
@@ -288,7 +300,13 @@ export function AppLayout() {
           </div>
         </header>
 
-        <main className="cu-content cu-content--with-bottom-nav">
+        <main
+          className={
+            location.pathname === '/chat'
+              ? 'cu-content cu-content--flush'
+              : 'cu-content cu-content--with-bottom-nav'
+          }
+        >
           <Outlet />
         </main>
 
@@ -312,6 +330,7 @@ export function AppLayout() {
             ))}
           </nav>
         )}
+        {isAuthenticated && <IncomingCallListener />}
       </div>
     </div>
   );

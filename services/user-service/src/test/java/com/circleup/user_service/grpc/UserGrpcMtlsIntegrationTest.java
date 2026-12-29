@@ -31,15 +31,19 @@ import org.junit.jupiter.api.io.TempDir;
 
 import com.circleup.grpc.user.v1.BatchUsersRequest;
 import com.circleup.grpc.user.v1.BatchUsersResponse;
+import com.circleup.grpc.user.v1.FriendshipCheckRequest;
+import com.circleup.grpc.user.v1.FriendshipCheckResponse;
 import com.circleup.grpc.user.v1.SyncUserProfileRequest;
 import com.circleup.grpc.user.v1.SyncUserProfileResponse;
 import com.circleup.grpc.user.v1.UserExistsRequest;
 import com.circleup.grpc.user.v1.UserExistsResponse;
 import com.circleup.grpc.user.v1.UserServiceGrpc;
+import com.circleup.user_service.dto.FriendshipCheckResponseDTO;
 import com.circleup.user_service.dto.UserSearchResultDTO;
 import com.circleup.user_service.grpc.TestMtlsCerts.CaBundle;
 import com.circleup.user_service.grpc.TestMtlsCerts.CertMaterial;
 import com.circleup.user_service.repository.UserRepository;
+import com.circleup.user_service.service.FriendService;
 import com.circleup.user_service.service.UserService;
 
 import io.grpc.Attributes;
@@ -75,11 +79,13 @@ class UserGrpcMtlsIntegrationTest {
     private static CertMaterial serverCert;
     private static CertMaterial groupClientCert;
     private static CertMaterial authClientCert;
+    private static CertMaterial chatClientCert;
     private static CertMaterial expenseClientCert;
     private static CertMaterial untrustedGroupCert;
 
     private UserRepository userRepository;
     private UserService userService;
+    private FriendService friendService;
     private Server server;
     private int port;
     private final AtomicReference<String> negotiatedProtocol = new AtomicReference<>();
@@ -99,6 +105,9 @@ class UserGrpcMtlsIntegrationTest {
         authClientCert = TestMtlsCerts.issueLeaf(
                 certDir, trustedCa, "auth-client", "circleup-auth",
                 "dns:circleup-auth", "clientAuth");
+        chatClientCert = TestMtlsCerts.issueLeaf(
+                certDir, trustedCa, "chat-client", "circleup-chat",
+                "dns:circleup-chat", "clientAuth");
         expenseClientCert = TestMtlsCerts.issueLeaf(
                 certDir, trustedCa, "expense-client", "circleup-expense",
                 "dns:circleup-expense", "clientAuth");
@@ -114,6 +123,7 @@ class UserGrpcMtlsIntegrationTest {
         rpcReceived.set(false);
         userRepository = mock(UserRepository.class);
         userService = mock(UserService.class);
+        friendService = mock(FriendService.class);
 
         GrpcServerProperties props = new GrpcServerProperties();
         props.setEnabled(true);
@@ -149,10 +159,11 @@ class UserGrpcMtlsIntegrationTest {
                     }
                 })
                 .addService(ServerInterceptors.intercept(
-                        new UserGrpcService(userRepository, userService),
+                        new UserGrpcService(userRepository, userService, friendService),
                         new MtlsClientIdentityInterceptor(
                                 props.parsedAllowedDirectoryClients(),
-                                props.parsedAllowedSyncClients()),
+                                props.parsedAllowedSyncClients(),
+                                props.parsedAllowedFriendshipClients()),
                         protocolCapture))
                 .build()
                 .start();
@@ -364,6 +375,66 @@ class UserGrpcMtlsIntegrationTest {
             assertTlsHandshakeRejected(ex);
         } finally {
             closeChannel(channel);
+        }
+    }
+
+    @Test
+    void groupAndChatClientsCanCallCheckFriendshipWhileOthersAreDenied() throws Exception {
+        String id1 = UUID.randomUUID().toString();
+        String id2 = UUID.randomUUID().toString();
+        String id3 = UUID.randomUUID().toString();
+        when(friendService.checkAcceptedFriendship(id1, id2))
+                .thenReturn(new FriendshipCheckResponseDTO(id1, id2, true, "FRIENDS"));
+        when(friendService.checkAcceptedFriendship(id1, id3))
+                .thenReturn(new FriendshipCheckResponseDTO(id1, id3, false, "NONE"));
+
+        ManagedChannel groupChannel = openChannel(groupClientCert);
+        try {
+            FriendshipCheckResponse yes = stub(groupChannel).checkFriendship(
+                    FriendshipCheckRequest.newBuilder().setUserId1(id1).setUserId2(id2).build());
+            assertTrue(yes.getAreFriends());
+            assertEquals("FRIENDS", yes.getStatus());
+        } finally {
+            closeChannel(groupChannel);
+        }
+
+        ManagedChannel chatChannel = openChannel(chatClientCert);
+        try {
+            FriendshipCheckResponse no = stub(chatChannel).checkFriendship(
+                    FriendshipCheckRequest.newBuilder().setUserId1(id1).setUserId2(id3).build());
+            assertFalse(no.getAreFriends());
+            assertEquals("NONE", no.getStatus());
+
+            // circleup-chat must NOT be allowed on directory or sync RPCs
+            assertEquals(Status.Code.PERMISSION_DENIED, assertThrows(StatusRuntimeException.class,
+                    () -> stub(chatChannel).checkUserExists(UserExistsRequest.newBuilder().setUserId(id1).build()))
+                    .getStatus().getCode());
+            assertEquals(Status.Code.PERMISSION_DENIED, assertThrows(StatusRuntimeException.class,
+                    () -> stub(chatChannel).syncUserProfile(SyncUserProfileRequest.newBuilder()
+                            .setUserId(id1).setFullName("Chat").setEmail("chat@example.test").build()))
+                    .getStatus().getCode());
+        } finally {
+            closeChannel(chatChannel);
+        }
+
+        ManagedChannel authChannel = openChannel(authClientCert);
+        try {
+            assertEquals(Status.Code.PERMISSION_DENIED, assertThrows(StatusRuntimeException.class,
+                    () -> stub(authChannel).checkFriendship(
+                            FriendshipCheckRequest.newBuilder().setUserId1(id1).setUserId2(id2).build()))
+                    .getStatus().getCode());
+        } finally {
+            closeChannel(authChannel);
+        }
+
+        ManagedChannel expenseChannel = openChannel(expenseClientCert);
+        try {
+            assertEquals(Status.Code.PERMISSION_DENIED, assertThrows(StatusRuntimeException.class,
+                    () -> stub(expenseChannel).checkFriendship(
+                            FriendshipCheckRequest.newBuilder().setUserId1(id1).setUserId2(id2).build()))
+                    .getStatus().getCode());
+        } finally {
+            closeChannel(expenseChannel);
         }
     }
 

@@ -1,6 +1,9 @@
 package com.circleup.location.service;
 
+import com.circleup.grpc.notification.v1.NotificationReferenceType;
+import com.circleup.grpc.notification.v1.NotificationType;
 import com.circleup.location.client.GroupMembershipClient;
+import com.circleup.location.client.NotificationEventPublisher;
 import com.circleup.location.config.LocationProperties;
 import com.circleup.location.dto.GroupLiveLocationsResponse;
 import com.circleup.location.dto.LiveMemberLocationResponse;
@@ -49,6 +52,7 @@ public class LocationSharingService {
 	private final LocationProperties properties;
 	private final Clock clock;
 	private final TransactionTemplate transactionTemplate;
+	private final NotificationEventPublisher notificationPublisher;
 	private final AtomicLong eventSequence = new AtomicLong(0);
 	private final ConcurrentHashMap<SessionKey, PublishState> publishStates = new ConcurrentHashMap<>();
 
@@ -59,7 +63,8 @@ public class LocationSharingService {
 			EphemeralLocationStore ephemeralLocationStore,
 			LocationBroadcastPublisher broadcastPublisher,
 			LocationProperties properties,
-			PlatformTransactionManager transactionManager
+			PlatformTransactionManager transactionManager,
+			NotificationEventPublisher notificationPublisher
 	) {
 		this(
 				repository,
@@ -68,7 +73,8 @@ public class LocationSharingService {
 				broadcastPublisher,
 				properties,
 				Clock.systemUTC(),
-				new TransactionTemplate(Objects.requireNonNull(transactionManager, "transactionManager must not be null"))
+				new TransactionTemplate(Objects.requireNonNull(transactionManager, "transactionManager must not be null")),
+				notificationPublisher
 		);
 	}
 
@@ -80,7 +86,7 @@ public class LocationSharingService {
 			LocationProperties properties,
 			Clock clock
 	) {
-		this(repository, groupMembershipClient, ephemeralLocationStore, broadcastPublisher, properties, clock, (TransactionTemplate) null);
+		this(repository, groupMembershipClient, ephemeralLocationStore, broadcastPublisher, properties, clock, (TransactionTemplate) null, null);
 	}
 
 	public LocationSharingService(
@@ -99,8 +105,21 @@ public class LocationSharingService {
 				broadcastPublisher,
 				properties,
 				clock,
-				transactionManager != null ? new TransactionTemplate(transactionManager) : null
+				transactionManager != null ? new TransactionTemplate(transactionManager) : null,
+				null
 		);
+	}
+
+	public LocationSharingService(
+			LocationShareSessionRepository repository,
+			GroupMembershipClient groupMembershipClient,
+			EphemeralLocationStore ephemeralLocationStore,
+			LocationBroadcastPublisher broadcastPublisher,
+			LocationProperties properties,
+			Clock clock,
+			NotificationEventPublisher notificationPublisher
+	) {
+		this(repository, groupMembershipClient, ephemeralLocationStore, broadcastPublisher, properties, clock, (TransactionTemplate) null, notificationPublisher);
 	}
 
 	private LocationSharingService(
@@ -110,7 +129,8 @@ public class LocationSharingService {
 			LocationBroadcastPublisher broadcastPublisher,
 			LocationProperties properties,
 			Clock clock,
-			TransactionTemplate transactionTemplate
+			TransactionTemplate transactionTemplate,
+			NotificationEventPublisher notificationPublisher
 	) {
 		this.repository = Objects.requireNonNull(repository, "repository must not be null");
 		this.groupMembershipClient = Objects.requireNonNull(groupMembershipClient, "groupMembershipClient must not be null");
@@ -119,6 +139,7 @@ public class LocationSharingService {
 		this.properties = Objects.requireNonNull(properties, "properties must not be null");
 		this.clock = Objects.requireNonNull(clock, "clock must not be null");
 		this.transactionTemplate = transactionTemplate;
+		this.notificationPublisher = notificationPublisher;
 	}
 
 	public LocationShareSessionResponse startOrRenewSession(UUID groupId, UUID userId, Integer durationMinutes) {
@@ -139,7 +160,7 @@ public class LocationSharingService {
 					existing.renew(newExpiresAt);
 					LocationShareSession renewed = repository.save(existing);
 					markSessionActiveWithRollback(groupId, userId, renewed.getId());
-					return new StartOutcome(toResponse(renewed), null, null, 0L);
+					return new StartOutcome(toResponse(renewed), null, null, 0L, null);
 				}
 				existing.expire(now);
 				repository.saveAndFlush(existing);
@@ -156,11 +177,20 @@ public class LocationSharingService {
 			);
 			LocationShareSession saved = repository.save(created);
 			markSessionActiveWithRollback(groupId, userId, saved.getId());
-			return new StartOutcome(toResponse(saved), expiredEvent, expiredSessionId, expiredSeq);
+			return new StartOutcome(toResponse(saved), expiredEvent, expiredSessionId, expiredSeq, saved);
 		});
 
 		if (outcome.expiredEvent() != null) {
 			publishTerminalEvent(outcome.expiredEvent(), outcome.expiredSessionId(), outcome.expiredSequence(), true);
+		}
+		if (outcome.createdSession() != null) {
+			publishLocationNotification(
+					NotificationType.LOCATION_SHARING_STARTED,
+					"Location sharing started",
+					"A group member started sharing their live location.",
+					outcome.createdSession(),
+					userId
+			);
 		}
 		return outcome.response();
 	}
@@ -182,10 +212,17 @@ public class LocationSharingService {
 			LocationBroadcastEvent stoppedEvent = lifecycleEvent(
 					LocationBroadcastEvent.TYPE_STOPPED, groupId, userId, now, saved.getExpiresAt()
 			);
-			return new StopOutcome(toResponse(saved), stoppedEvent, saved.getId(), stoppedSeq);
+			return new StopOutcome(toResponse(saved), stoppedEvent, saved.getId(), stoppedSeq, saved);
 		});
 
 		publishTerminalEvent(outcome.event(), outcome.sessionId(), outcome.sequence(), true);
+		publishLocationNotification(
+				NotificationType.LOCATION_SHARING_STOPPED,
+				"Location sharing stopped",
+				"A group member stopped sharing their live location.",
+				outcome.stoppedSession(),
+				userId
+		);
 		return outcome.response();
 	}
 
@@ -527,7 +564,8 @@ public class LocationSharingService {
 			LocationShareSessionResponse response,
 			LocationBroadcastEvent expiredEvent,
 			UUID expiredSessionId,
-			long expiredSequence
+			long expiredSequence,
+			LocationShareSession createdSession
 	) {
 	}
 
@@ -535,7 +573,8 @@ public class LocationSharingService {
 			LocationShareSessionResponse response,
 			LocationBroadcastEvent event,
 			UUID sessionId,
-			long sequence
+			long sequence,
+			LocationShareSession stoppedSession
 	) {
 	}
 
@@ -627,6 +666,44 @@ public class LocationSharingService {
 			Instant expiresAt
 	) {
 		return new LocationBroadcastEvent(type, groupId, userId, null, null, null, timestamp, expiresAt);
+	}
+
+	private void publishLocationNotification(
+			NotificationType type,
+			String title,
+			String body,
+			LocationShareSession session,
+			UUID actorUserId
+	) {
+		if (notificationPublisher == null) {
+			return;
+		}
+		List<UUID> memberIds = groupMembershipClient.listGroupMemberIds(session.getGroupId());
+		if (memberIds == null || memberIds.isEmpty()) {
+			return;
+		}
+		String actorId = actorUserId.toString();
+		String sessionId = session.getId().toString();
+		String groupId = session.getGroupId().toString();
+
+		for (UUID recipientId : memberIds) {
+			if (recipientId == null || actorUserId.equals(recipientId)) {
+				continue;
+			}
+			String recipient = recipientId.toString();
+			String dedupKey = type.name() + ":" + sessionId + ":" + recipient;
+			notificationPublisher.publishAfterCommit(new NotificationEventPublisher.NotificationPayload(
+					recipient,
+					actorId,
+					type,
+					title,
+					body,
+					NotificationReferenceType.LOCATION,
+					sessionId,
+					groupId,
+					dedupKey
+			));
+		}
 	}
 
 	private static LocationShareSessionResponse toResponse(LocationShareSession session) {

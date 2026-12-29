@@ -76,6 +76,42 @@ class GroupGrpcServiceTest {
                 .setUserId(nonMemberId)
                 .build());
         assertThat(nonMemberResp.getIsMember()).isFalse();
+        assertThat(nonMemberResp.getIsOwner()).isFalse();
+    }
+
+    @Test
+    void returnsRoleAndIsOwnerForOwnerMembership() {
+        String groupId = UUID.randomUUID().toString();
+        String ownerId = UUID.randomUUID().toString();
+        String memberId = UUID.randomUUID().toString();
+
+        com.circleup.group_service.entity.GroupMembership ownerMembership =
+                Mockito.mock(com.circleup.group_service.entity.GroupMembership.class);
+        when(ownerMembership.getRole()).thenReturn("OWNER");
+        when(membershipRepository.findByGroupIdAndUserId(groupId, ownerId))
+                .thenReturn(java.util.Optional.of(ownerMembership));
+
+        com.circleup.group_service.entity.GroupMembership regularMembership =
+                Mockito.mock(com.circleup.group_service.entity.GroupMembership.class);
+        when(regularMembership.getRole()).thenReturn("MEMBER");
+        when(membershipRepository.findByGroupIdAndUserId(groupId, memberId))
+                .thenReturn(java.util.Optional.of(regularMembership));
+
+        MembershipResponse ownerResp = stub.validateMembership(MembershipRequest.newBuilder()
+                .setGroupId(groupId)
+                .setUserId(ownerId)
+                .build());
+        assertThat(ownerResp.getIsMember()).isTrue();
+        assertThat(ownerResp.getRole()).isEqualTo("OWNER");
+        assertThat(ownerResp.getIsOwner()).isTrue();
+
+        MembershipResponse memberResp = stub.validateMembership(MembershipRequest.newBuilder()
+                .setGroupId(groupId)
+                .setUserId(memberId)
+                .build());
+        assertThat(memberResp.getIsMember()).isTrue();
+        assertThat(memberResp.getRole()).isEqualTo("MEMBER");
+        assertThat(memberResp.getIsOwner()).isFalse();
     }
 
     @Test

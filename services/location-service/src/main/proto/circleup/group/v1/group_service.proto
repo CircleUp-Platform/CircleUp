@@ -1,4 +1,4 @@
-﻿syntax = "proto3";
+syntax = "proto3";
 
 package circleup.group.v1;
 
@@ -9,6 +9,9 @@ option java_outer_classname = "GroupServiceProto";
 service GroupService {
   rpc ValidateMembership(MembershipRequest)
       returns (MembershipResponse);
+  // Restricted via mTLS identity interceptor strictly to authorized callers (circleup-call, circleup-event, circleup-location).
+  rpc ListGroupMemberIds(ListGroupMemberIdsRequest)
+      returns (ListGroupMemberIdsResponse);
 }
 
 message MembershipRequest {
@@ -19,4 +22,15 @@ message MembershipRequest {
 message MembershipResponse {
   bool is_member = 1;
   string message = 2;
+  string role = 3;
+  bool is_owner = 4;
+}
+
+message ListGroupMemberIdsRequest {
+  string group_id = 1;
+}
+
+message ListGroupMemberIdsResponse {
+  repeated string member_user_ids = 1;
+  string group_name = 2;
 }

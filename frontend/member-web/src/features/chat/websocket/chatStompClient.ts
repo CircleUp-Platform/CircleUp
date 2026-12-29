@@ -1,3 +1,4 @@
+import { refreshAccessTokenSingleFlight } from '../../../shared/api/httpClient';
 import { tokenStorage } from '../../../shared/auth/tokenStorage';
 import type { ChatBroadcastEvent } from '../types/chat';
 
@@ -32,12 +33,17 @@ function buildWsUrl(): string {
 export function createChatStompClient(options: {
   url?: string;
   getAccessToken?: () => string | null;
+  refreshAccessToken?: () => Promise<string | null>;
   onConnectionChange?: (connected: boolean) => void;
+  onReconnected?: () => void;
   onError?: (message: string) => void;
 } = {}): ChatStompClient {
   const getToken = options.getAccessToken ?? (() => tokenStorage.getAccessToken());
+  const refreshToken = options.refreshAccessToken ?? refreshAccessTokenSingleFlight;
   let socket: WebSocket | null = null;
   let connected = false;
+  let hasConnectedOnce = false;
+  let authErrorSeen = false;
   let intentional = false;
   let seq = 0;
   let buffer = '';
@@ -76,10 +82,16 @@ export function createChatStompClient(options: {
         if (c > 0) headers[lines[i].slice(0, c).trim()] = lines[i].slice(c + 1).trim();
       }
       if (command === 'CONNECTED') {
+        const isReconnect = hasConnectedOnce;
         connected = true;
+        hasConnectedOnce = true;
+        authErrorSeen = false;
         attempts = 0;
         options.onConnectionChange?.(true);
         subs.forEach((s) => send('SUBSCRIBE', { id: s.id, destination: s.dest }));
+        if (isReconnect) {
+          options.onReconnected?.();
+        }
       } else if (command === 'MESSAGE') {
         const convId = headers.subscription ? subToConv.get(headers.subscription) : undefined;
         const sub = convId ? subs.get(convId) : undefined;
@@ -91,7 +103,11 @@ export function createChatStompClient(options: {
           options.onError?.('Received malformed chat event.');
         }
       } else if (command === 'ERROR') {
-        options.onError?.(headers.message || 'Chat WebSocket error.');
+        const msg = headers.message || 'Chat WebSocket error.';
+        if (/jwt|token|auth|unauth|401|expired/i.test(msg)) {
+          authErrorSeen = true;
+        }
+        options.onError?.(msg);
       }
     }
   };
@@ -134,12 +150,24 @@ export function createChatStompClient(options: {
           settled = true;
           reject(new Error('Chat WebSocket closed.'));
         }
-        if (!intentional && attempts < 5 && subs.size > 0) {
+        if (!intentional && subs.size > 0) {
           attempts += 1;
+          const delayMs = authErrorSeen
+            ? 500
+            : Math.min(30_000, 1500 * Math.pow(2, Math.min(attempts - 1, 4)));
           reconnectTimer = setTimeout(() => {
             reconnectTimer = null;
-            void connect().catch(() => {});
-          }, 3000);
+            void (async () => {
+              if (authErrorSeen || attempts >= 2) {
+                try {
+                  await refreshToken();
+                } catch {
+                  // let next retry or unauthorized handler take over
+                }
+              }
+              await connect().catch(() => {});
+            })();
+          }, delayMs);
         }
       };
     });

@@ -19,10 +19,9 @@ export function RecentActivityPanel({ records }: RecentActivityPanelProps) {
         <span className="cu-empty-icon" aria-hidden="true">
           <ActivityIcon size={20} />
         </span>
-        <h3 className="cu-empty-title">No admin activity records available yet.</h3>
+        <h3 className="cu-empty-title">No recent admin activity yet.</h3>
         <p className="cu-empty-desc">
-          Administrative actions and audit events will appear here once the audit-log service
-          endpoint is connected.
+          Administrative and security events will appear here as they are recorded.
         </p>
       </div>
     );
@@ -36,10 +35,10 @@ export function RecentActivityPanel({ records }: RecentActivityPanelProps) {
             <strong>{record.action}</strong>
             <p className="cu-service-detail">
               {record.actor}
-              {record.target ? ` • ${record.target}` : ''}
+              {record.target ? ` · ${record.target}` : ''}
             </p>
           </div>
-          <span className="cu-service-role">{record.timestamp}</span>
+          <span className="cu-service-role cu-tabular">{record.timestamp}</span>
         </li>
       ))}
     </ul>

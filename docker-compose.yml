@@ -84,6 +84,8 @@ services:
       AUTH_EMAIL_VERIFICATION_BASE_URL: ${AUTH_EMAIL_VERIFICATION_BASE_URL}
       AUTH_PASSWORD_RESET_ENABLED: ${AUTH_PASSWORD_RESET_ENABLED:-true}
       AUTH_PASSWORD_RESET_BASE_URL: ${AUTH_PASSWORD_RESET_BASE_URL}
+      AUTH_GUARDIAN_CONSENT_CONFIRM_BASE_URL: ${AUTH_GUARDIAN_CONSENT_CONFIRM_BASE_URL:-}
+      CIRCLEUP_GUARDIAN_CONSENT_CONFIRM_BASE_URL: ${AUTH_GUARDIAN_CONSENT_CONFIRM_BASE_URL:-}
       AUTH_EMAIL_OUTBOX_WORKER_ENABLED: ${AUTH_EMAIL_OUTBOX_WORKER_ENABLED:-true}
       AUTH_EMAIL_OUTBOX_RETENTION_ENABLED: ${AUTH_EMAIL_OUTBOX_RETENTION_ENABLED:-true}
       AUTH_EMAIL_OUTBOX_SENT_RETENTION: ${AUTH_EMAIL_OUTBOX_SENT_RETENTION:-30d}
@@ -111,6 +113,12 @@ services:
       GRPC_CLIENT_CERT_CHAIN_PATH: ${GRPC_CLIENT_CERT_CHAIN_PATH:-/run/secrets/grpc/auth-client.crt}
       GRPC_CLIENT_PRIVATE_KEY_PATH: ${GRPC_CLIENT_PRIVATE_KEY_PATH:-/run/secrets/grpc/auth-client.key}
       GRPC_TRUST_CERT_PATH: ${GRPC_TRUST_CERT_PATH:-/run/secrets/grpc/ca.crt}
+      # Notification Service gRPC + mTLS producer (post-commit, fail-open)
+      NOTIFICATION_GRPC_ENABLED: ${NOTIFICATION_GRPC_ENABLED:-false}
+      NOTIFICATION_SERVICE_GRPC_TARGET: ${NOTIFICATION_SERVICE_GRPC_TARGET:-circleup-notification:9092}
+      NOTIFICATION_SERVICE_GRPC_DEADLINE: ${NOTIFICATION_SERVICE_GRPC_DEADLINE:-1500ms}
+      # Internal Dynamic Rules Catalog service-to-service token (never exposed via Gateway)
+      CIRCLEUP_INTERNAL_RULES_SERVICE_TOKEN: ${INTERNAL_RULES_SERVICE_TOKEN:-}
     volumes:
       - ${GRPC_CERTS_DIR:-./infrastructure/certs/generated}/ca.crt:/run/secrets/grpc/ca.crt:ro
       - ${GRPC_CERTS_DIR:-./infrastructure/certs/generated}/auth-client.crt:/run/secrets/grpc/auth-client.crt:ro
@@ -224,6 +232,10 @@ services:
       MEDIA_CLEANUP_BATCH_SIZE: ${MEDIA_CLEANUP_BATCH_SIZE:-50}
       # Group Service membership integration (internal Docker network)
       GROUP_SERVICE_URL: ${GROUP_SERVICE_URL:-http://circleup-group:8083}
+      # Dynamic platform rules enforcement via Auth Service internal endpoint
+      CIRCLEUP_RULES_ENABLED: ${CIRCLEUP_RULES_ENABLED:-false}
+      CIRCLEUP_RULES_AUTH_SERVICE_URL: ${AUTH_SERVICE_INTERNAL_URL:-http://circleup-auth:8081}
+      CIRCLEUP_INTERNAL_RULES_SERVICE_TOKEN: ${INTERNAL_RULES_SERVICE_TOKEN:-}
       GROUP_SERVICE_TRANSPORT: ${GROUP_SERVICE_TRANSPORT:-rest}
       GROUP_SERVICE_GRPC_TARGET: ${GROUP_SERVICE_GRPC_TARGET:-circleup-group:9093}
       GROUP_SERVICE_GRPC_DEADLINE: ${GROUP_SERVICE_GRPC_DEADLINE:-3s}
@@ -279,6 +291,7 @@ services:
       # Invitation expiry & invitee check (keep disabled until user-service is deployed in Compose)
       GROUP_INVITATION_EXPIRATION: ${GROUP_INVITATION_EXPIRATION:-7d}
       GROUP_VERIFY_INVITEE_EXISTS: ${GROUP_VERIFY_INVITEE_EXISTS:-false}
+      GROUP_INVITATION_REQUIRE_FRIENDSHIP: ${GROUP_INVITATION_REQUIRE_FRIENDSHIP:-true}
       USER_SERVICE_TRANSPORT: ${USER_SERVICE_TRANSPORT:-rest}
       USER_SERVICE_URL: ${GROUP_USER_SERVICE_URL:-http://circleup-user:8081}
       USER_SERVICE_GRPC_TARGET: ${USER_SERVICE_GRPC_TARGET:-circleup-user:9091}
@@ -297,10 +310,18 @@ services:
       GRPC_SERVER_ENABLED: ${GRPC_SERVER_ENABLED:-false}
       GRPC_SERVER_PORT: ${GRPC_SERVER_PORT:-9093}
       GRPC_TLS_ENABLED: ${GRPC_TLS_ENABLED:-true}
-      GRPC_ALLOWED_CLIENTS: ${GRPC_ALLOWED_CLIENTS:-circleup-expense,circleup-media,circleup-call}
+      GRPC_ALLOWED_CLIENTS: ${GRPC_ALLOWED_CLIENTS:-circleup-expense,circleup-media,circleup-call,circleup-location}
       GRPC_SERVER_CERT_CHAIN_PATH: ${GRPC_SERVER_CERT_CHAIN_PATH:-/run/secrets/grpc/group-server.crt}
       GRPC_SERVER_PRIVATE_KEY_PATH: ${GRPC_SERVER_PRIVATE_KEY_PATH:-/run/secrets/grpc/group-server.key}
       GRPC_TRUST_CERT_PATH: ${GRPC_TRUST_CERT_PATH:-/run/secrets/grpc/ca.crt}
+      # Notification Service gRPC + mTLS producer (post-commit, fail-open)
+      NOTIFICATION_GRPC_ENABLED: ${NOTIFICATION_GRPC_ENABLED:-false}
+      NOTIFICATION_SERVICE_GRPC_TARGET: ${NOTIFICATION_SERVICE_GRPC_TARGET:-circleup-notification:9092}
+      NOTIFICATION_SERVICE_GRPC_DEADLINE: ${NOTIFICATION_SERVICE_GRPC_DEADLINE:-1500ms}
+      # Dynamic platform rules enforcement via Auth Service internal endpoint
+      CIRCLEUP_RULES_ENABLED: ${CIRCLEUP_RULES_ENABLED:-false}
+      CIRCLEUP_RULES_AUTH_SERVICE_URL: ${AUTH_SERVICE_INTERNAL_URL:-http://circleup-auth:8081}
+      CIRCLEUP_INTERNAL_RULES_SERVICE_TOKEN: ${INTERNAL_RULES_SERVICE_TOKEN:-}
     volumes:
       - ${GRPC_CERTS_DIR:-./infrastructure/certs/generated}/ca.crt:/run/secrets/grpc/ca.crt:ro
       - ${GRPC_CERTS_DIR:-./infrastructure/certs/generated}/group-server.crt:/run/secrets/grpc/group-server.crt:ro
@@ -363,6 +384,10 @@ services:
       GRPC_CLIENT_CERT_CHAIN_PATH: ${GRPC_CLIENT_CERT_CHAIN_PATH:-/run/secrets/grpc/expense-client.crt}
       GRPC_CLIENT_PRIVATE_KEY_PATH: ${GRPC_CLIENT_PRIVATE_KEY_PATH:-/run/secrets/grpc/expense-client.key}
       GRPC_TRUST_CERT_PATH: ${GRPC_TRUST_CERT_PATH:-/run/secrets/grpc/ca.crt}
+      # Notification Service gRPC + mTLS producer (post-commit, fail-open)
+      NOTIFICATION_GRPC_ENABLED: ${NOTIFICATION_GRPC_ENABLED:-false}
+      NOTIFICATION_SERVICE_GRPC_TARGET: ${NOTIFICATION_SERVICE_GRPC_TARGET:-circleup-notification:9092}
+      NOTIFICATION_SERVICE_GRPC_DEADLINE: ${NOTIFICATION_SERVICE_GRPC_DEADLINE:-1500ms}
     volumes:
       - ${GRPC_CERTS_DIR:-./infrastructure/certs/generated}/ca.crt:/run/secrets/grpc/ca.crt:ro
       - ${GRPC_CERTS_DIR:-./infrastructure/certs/generated}/expense-client.crt:/run/secrets/grpc/expense-client.crt:ro
@@ -418,9 +443,14 @@ services:
       GRPC_TLS_ENABLED: ${GRPC_TLS_ENABLED:-true}
       GRPC_ALLOWED_DIRECTORY_CLIENTS: ${GRPC_ALLOWED_DIRECTORY_CLIENTS:-circleup-group}
       GRPC_ALLOWED_SYNC_CLIENTS: ${GRPC_ALLOWED_SYNC_CLIENTS:-circleup-auth}
+      GRPC_ALLOWED_FRIENDSHIP_CLIENTS: ${GRPC_ALLOWED_FRIENDSHIP_CLIENTS:-circleup-group,circleup-chat,circleup-call}
       GRPC_SERVER_CERT_CHAIN_PATH: ${GRPC_SERVER_CERT_CHAIN_PATH:-/run/secrets/grpc/user-server.crt}
       GRPC_SERVER_PRIVATE_KEY_PATH: ${GRPC_SERVER_PRIVATE_KEY_PATH:-/run/secrets/grpc/user-server.key}
       GRPC_TRUST_CERT_PATH: ${GRPC_TRUST_CERT_PATH:-/run/secrets/grpc/ca.crt}
+      # Notification Service gRPC + mTLS producer (post-commit, fail-open)
+      NOTIFICATION_GRPC_ENABLED: ${NOTIFICATION_GRPC_ENABLED:-false}
+      NOTIFICATION_SERVICE_GRPC_TARGET: ${NOTIFICATION_SERVICE_GRPC_TARGET:-circleup-notification:9092}
+      NOTIFICATION_SERVICE_GRPC_DEADLINE: ${NOTIFICATION_SERVICE_GRPC_DEADLINE:-1500ms}
     volumes:
       - ${GRPC_CERTS_DIR:-./infrastructure/certs/generated}/ca.crt:/run/secrets/grpc/ca.crt:ro
       - ${GRPC_CERTS_DIR:-./infrastructure/certs/generated}/user-server.crt:/run/secrets/grpc/user-server.crt:ro
@@ -476,13 +506,24 @@ services:
       VALKEY_SSL_ENABLED: ${VALKEY_SSL_ENABLED:-false}
       # Group Service membership integration (internal Docker network)
       GROUP_SERVICE_URL: ${GROUP_SERVICE_URL:-http://circleup-group:8083}
+      # Dynamic platform rules enforcement via Auth Service internal endpoint
+      CIRCLEUP_RULES_ENABLED: ${CIRCLEUP_RULES_ENABLED:-false}
+      CIRCLEUP_RULES_AUTH_SERVICE_URL: ${AUTH_SERVICE_INTERNAL_URL:-http://circleup-auth:8081}
+      CIRCLEUP_INTERNAL_RULES_SERVICE_TOKEN: ${INTERNAL_RULES_SERVICE_TOKEN:-}
       GROUP_SERVICE_TRANSPORT: ${GROUP_SERVICE_TRANSPORT:-rest}
       GROUP_SERVICE_GRPC_TARGET: ${GROUP_SERVICE_GRPC_TARGET:-circleup-group:9093}
       GROUP_SERVICE_GRPC_DEADLINE: ${GROUP_SERVICE_GRPC_DEADLINE:-3s}
+      USER_SERVICE_GRPC_ENABLED: ${CALL_USER_SERVICE_GRPC_ENABLED:-true}
+      USER_SERVICE_GRPC_TARGET: ${USER_SERVICE_GRPC_TARGET:-circleup-user:9091}
+      USER_SERVICE_GRPC_DEADLINE: ${USER_SERVICE_GRPC_DEADLINE:-3s}
       GRPC_TLS_ENABLED: ${GRPC_TLS_ENABLED:-true}
       GRPC_CLIENT_CERT_CHAIN_PATH: ${GRPC_CLIENT_CERT_CHAIN_PATH:-/run/secrets/grpc/call-client.crt}
       GRPC_CLIENT_PRIVATE_KEY_PATH: ${GRPC_CLIENT_PRIVATE_KEY_PATH:-/run/secrets/grpc/call-client.key}
       GRPC_TRUST_CERT_PATH: ${GRPC_TRUST_CERT_PATH:-/run/secrets/grpc/ca.crt}
+      # Notification Service gRPC + mTLS producer (post-commit, fail-open)
+      NOTIFICATION_GRPC_ENABLED: ${NOTIFICATION_GRPC_ENABLED:-false}
+      NOTIFICATION_SERVICE_GRPC_TARGET: ${NOTIFICATION_SERVICE_GRPC_TARGET:-circleup-notification:9092}
+      NOTIFICATION_SERVICE_GRPC_DEADLINE: ${NOTIFICATION_SERVICE_GRPC_DEADLINE:-1500ms}
       # LiveKit SFU configuration (backend-only; disabled/fail-closed by default)
       LIVEKIT_ENABLED: ${LIVEKIT_ENABLED:-false}
       LIVEKIT_URL: ${LIVEKIT_URL:-}
@@ -578,10 +619,86 @@ services:
       REPORT_RATE_LIMIT_ENABLED: ${REPORT_RATE_LIMIT_ENABLED:-true}
       REPORT_RATE_LIMIT_MAX_REQUESTS: ${REPORT_RATE_LIMIT_MAX_REQUESTS:-10}
       REPORT_RATE_LIMIT_WINDOW: ${REPORT_RATE_LIMIT_WINDOW:-1m}
+      # Notification Service gRPC + mTLS producer (post-commit, fail-open)
+      NOTIFICATION_GRPC_ENABLED: ${NOTIFICATION_GRPC_ENABLED:-false}
+      NOTIFICATION_SERVICE_GRPC_TARGET: ${NOTIFICATION_SERVICE_GRPC_TARGET:-circleup-notification:9092}
+      NOTIFICATION_SERVICE_GRPC_DEADLINE: ${NOTIFICATION_SERVICE_GRPC_DEADLINE:-1500ms}
+      GRPC_TLS_ENABLED: ${GRPC_TLS_ENABLED:-true}
+      GRPC_CLIENT_CERT_CHAIN_PATH: ${GRPC_CLIENT_CERT_CHAIN_PATH:-/run/secrets/grpc/report-client.crt}
+      GRPC_CLIENT_PRIVATE_KEY_PATH: ${GRPC_CLIENT_PRIVATE_KEY_PATH:-/run/secrets/grpc/report-client.key}
+      GRPC_TRUST_CERT_PATH: ${GRPC_TRUST_CERT_PATH:-/run/secrets/grpc/ca.crt}
+    volumes:
+      - ${GRPC_CERTS_DIR:-./infrastructure/certs/generated}/ca.crt:/run/secrets/grpc/ca.crt:ro
+      - ${GRPC_CERTS_DIR:-./infrastructure/certs/generated}/report-client.crt:/run/secrets/grpc/report-client.crt:ro
+      - ${GRPC_CERTS_DIR:-./infrastructure/certs/generated}/report-client.key:/run/secrets/grpc/report-client.key:ro
     networks:
       - circleup-net
+      - circleup-grpc-net
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://localhost:8090/actuator/health | grep -q UP"]
+      interval: 30s
+      timeout: 5s
+      start_period: 45s
+      retries: 3
+
+  notification-service:
+    build:
+      context: ./services/notification-service
+      dockerfile: Dockerfile
+    image: circleup-notification-service:1.0
+    container_name: circleup-notification
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 512m
+    depends_on:
+      valkey:
+        condition: service_healthy
+    environment:
+      SPRING_PROFILES_ACTIVE: ${NOTIFICATION_SPRING_PROFILES_ACTIVE:-prod}
+      # Shared PostgreSQL database with isolated 'notification_service' schema
+      NOTIFICATION_DB_URL: ${NOTIFICATION_DB_URL:-jdbc:postgresql://${DB_HOST}:${DB_PORT:-5432}/${DB_NAME:-circleup_wxgv}?currentSchema=notification_service&sslmode=${DB_SSL_MODE:-require}}
+      DB_HOST: ${DB_HOST}
+      DB_PORT: ${DB_PORT:-5432}
+      DB_NAME: ${DB_NAME:-circleup_wxgv}
+      DB_SSL_MODE: ${DB_SSL_MODE:-require}
+      NOTIFICATION_DB_USERNAME: ${NOTIFICATION_DB_USERNAME:-${MEDIA_DB_USERNAME}}
+      NOTIFICATION_DB_PASSWORD: ${NOTIFICATION_DB_PASSWORD:-${MEDIA_DB_PASSWORD}}
+      # Runtime-only isolation: Flyway V1 and V2 are already applied to notification_service
+      SPRING_FLYWAY_ENABLED: ${NOTIFICATION_FLYWAY_ENABLED:-false}
+      NOTIFICATION_FLYWAY_CREATE_SCHEMAS: ${NOTIFICATION_FLYWAY_CREATE_SCHEMAS:-false}
+      # Validation-only JWT configuration matching Auth Service
+      CIRCLEUP_JWT_SECRET: ${CIRCLEUP_JWT_SECRET}
+      JWT_ISSUER: ${JWT_ISSUER:-circleup-auth-service}
+      AUTH_TOKEN_VERSION_KEY_PREFIX: ${AUTH_TOKEN_VERSION_KEY_PREFIX:-circleup:auth}
+      # Valkey connection for mandatory fail-closed token-version verification
+      VALKEY_HOST: ${VALKEY_HOST:-valkey}
+      VALKEY_PORT: ${VALKEY_PORT:-6379}
+      VALKEY_USERNAME: ${VALKEY_USERNAME:-}
+      VALKEY_PASSWORD: ${VALKEY_PASSWORD:-}
+      VALKEY_SSL_ENABLED: ${VALKEY_SSL_ENABLED:-false}
+      # Internal gRPC + mTLS notification ingestion server (default false until notification-server certs are provisioned)
+      NOTIFICATION_GRPC_SERVER_ENABLED: ${NOTIFICATION_GRPC_SERVER_ENABLED:-false}
+      NOTIFICATION_GRPC_SERVER_PORT: ${NOTIFICATION_GRPC_SERVER_PORT:-9092}
+      NOTIFICATION_GRPC_TLS_ENABLED: ${NOTIFICATION_GRPC_TLS_ENABLED:-true}
+      NOTIFICATION_GRPC_SERVER_CERT_CHAIN_PATH: ${NOTIFICATION_GRPC_SERVER_CERT_CHAIN_PATH:-/run/secrets/grpc/notification-server.crt}
+      NOTIFICATION_GRPC_SERVER_PRIVATE_KEY_PATH: ${NOTIFICATION_GRPC_SERVER_PRIVATE_KEY_PATH:-/run/secrets/grpc/notification-server.key}
+      NOTIFICATION_GRPC_TRUST_CERT_PATH: ${NOTIFICATION_GRPC_TRUST_CERT_PATH:-/run/secrets/grpc/ca.crt}
+      NOTIFICATION_GRPC_ALLOWED_CLIENTS: ${NOTIFICATION_GRPC_ALLOWED_CLIENTS:-circleup-group,circleup-expense,circleup-call,circleup-report,circleup-event,circleup-auth,circleup-location,circleup-user}
+    volumes:
+      - ${GRPC_CERTS_DIR:-./infrastructure/certs/generated}/ca.crt:/run/secrets/grpc/ca.crt:ro
+      - ${GRPC_CERTS_DIR:-./infrastructure/certs/generated}/notification-server.crt:/run/secrets/grpc/notification-server.crt:ro
+      - ${GRPC_CERTS_DIR:-./infrastructure/certs/generated}/notification-server.key:/run/secrets/grpc/notification-server.key:ro
+    networks:
+      - circleup-net
+      - circleup-grpc-net
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8092/actuator/health | grep -q UP"]
       interval: 30s
       timeout: 5s
       start_period: 45s
@@ -631,9 +748,25 @@ services:
       REDIS_PASSWORD: ${VALKEY_PASSWORD:-}
       REDIS_SSL_ENABLED: ${VALKEY_SSL_ENABLED:-false}
       # Group Service REST membership validation on internal Docker network
+      GROUP_SERVICE_TRANSPORT: ${GROUP_SERVICE_TRANSPORT:-rest}
       GROUP_SERVICE_URL: ${EVENT_GROUP_SERVICE_URL:-http://circleup-group:8083}
+      GROUP_SERVICE_GRPC_TARGET: ${GROUP_SERVICE_GRPC_TARGET:-circleup-group:9093}
+      GROUP_SERVICE_GRPC_DEADLINE: ${GROUP_SERVICE_GRPC_DEADLINE:-3s}
+      # Notification Service gRPC + mTLS producer (post-commit, fail-open)
+      NOTIFICATION_GRPC_ENABLED: ${NOTIFICATION_GRPC_ENABLED:-false}
+      NOTIFICATION_SERVICE_GRPC_TARGET: ${NOTIFICATION_SERVICE_GRPC_TARGET:-circleup-notification:9092}
+      NOTIFICATION_SERVICE_GRPC_DEADLINE: ${NOTIFICATION_SERVICE_GRPC_DEADLINE:-1500ms}
+      GRPC_TLS_ENABLED: ${GRPC_TLS_ENABLED:-true}
+      GRPC_CLIENT_CERT_CHAIN_PATH: ${GRPC_CLIENT_CERT_CHAIN_PATH:-/run/secrets/grpc/event-client.crt}
+      GRPC_CLIENT_PRIVATE_KEY_PATH: ${GRPC_CLIENT_PRIVATE_KEY_PATH:-/run/secrets/grpc/event-client.key}
+      GRPC_TRUST_CERT_PATH: ${GRPC_TRUST_CERT_PATH:-/run/secrets/grpc/ca.crt}
+    volumes:
+      - ${GRPC_CERTS_DIR:-./infrastructure/certs/generated}/ca.crt:/run/secrets/grpc/ca.crt:ro
+      - ${GRPC_CERTS_DIR:-./infrastructure/certs/generated}/event-client.crt:/run/secrets/grpc/event-client.crt:ro
+      - ${GRPC_CERTS_DIR:-./infrastructure/certs/generated}/event-client.key:/run/secrets/grpc/event-client.key:ro
     networks:
       - circleup-net
+      - circleup-grpc-net
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://localhost:8085/actuator/health"]
       interval: 30s
@@ -685,9 +818,14 @@ services:
       GROUP_SERVICE_GRPC_TARGET: ${GROUP_SERVICE_GRPC_TARGET:-circleup-group:9093}
       GROUP_SERVICE_GRPC_DEADLINE: ${GROUP_SERVICE_GRPC_DEADLINE:-3s}
       GRPC_TLS_ENABLED: ${GRPC_TLS_ENABLED:-true}
-      GRPC_CLIENT_CERT_CHAIN_PATH: ${GRPC_CLIENT_CERT_CHAIN_PATH:-/run/secrets/grpc/media-client.crt}
-      GRPC_CLIENT_PRIVATE_KEY_PATH: ${GRPC_CLIENT_PRIVATE_KEY_PATH:-/run/secrets/grpc/media-client.key}
+      GRPC_CLIENT_CERT_CHAIN_PATH: ${LOCATION_GRPC_CLIENT_CERT_CHAIN_PATH:-/run/secrets/grpc/location-client.crt}
+      GRPC_CLIENT_PRIVATE_KEY_PATH: ${LOCATION_GRPC_CLIENT_PRIVATE_KEY_PATH:-/run/secrets/grpc/location-client.key}
       GRPC_TRUST_CERT_PATH: ${GRPC_TRUST_CERT_PATH:-/run/secrets/grpc/ca.crt}
+      # Notification Service gRPC + mTLS producer (post-commit, fail-open)
+      NOTIFICATION_GRPC_ENABLED: ${NOTIFICATION_GRPC_ENABLED:-false}
+      NOTIFICATION_GRPC_TARGET: ${NOTIFICATION_GRPC_TARGET:-circleup-notification:9092}
+      NOTIFICATION_GRPC_DEADLINE: ${NOTIFICATION_GRPC_DEADLINE:-1500ms}
+      NOTIFICATION_GRPC_TLS_ENABLED: ${NOTIFICATION_GRPC_TLS_ENABLED:-true}
       # Location sharing session limits & WebSocket origin allowlist (wildcard '*' is rejected at startup)
       LOCATION_WS_ALLOWED_ORIGINS: ${LOCATION_WS_ALLOWED_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173}
       LOCATION_DEFAULT_DURATION: ${LOCATION_DEFAULT_DURATION:-60m}
@@ -699,8 +837,13 @@ services:
       LOCATION_CLEANUP_ENABLED: ${LOCATION_CLEANUP_ENABLED:-true}
       LOCATION_CLEANUP_INTERVAL: ${LOCATION_CLEANUP_INTERVAL:-1m}
       LOCATION_CLEANUP_BATCH_SIZE: ${LOCATION_CLEANUP_BATCH_SIZE:-100}
+    volumes:
+      - ${GRPC_CERTS_DIR:-./infrastructure/certs/generated}/ca.crt:/run/secrets/grpc/ca.crt:ro
+      - ${GRPC_CERTS_DIR:-./infrastructure/certs/generated}/location-client.crt:/run/secrets/grpc/location-client.crt:ro
+      - ${GRPC_CERTS_DIR:-./infrastructure/certs/generated}/location-client.key:/run/secrets/grpc/location-client.key:ro
     networks:
       - circleup-net
+      - circleup-grpc-net
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://localhost:8088/actuator/health | grep -q UP"]
       interval: 30s
@@ -735,6 +878,8 @@ services:
       DB_SSL_MODE: ${DB_SSL_MODE:-require}
       CHAT_DB_USERNAME: ${CHAT_DB_USERNAME:-${MEDIA_DB_USERNAME}}
       CHAT_DB_PASSWORD: ${CHAT_DB_PASSWORD:-${MEDIA_DB_PASSWORD}}
+      CHAT_DB_POOL_MAX_SIZE: ${CHAT_DB_POOL_MAX_SIZE:-10}
+      CHAT_DB_POOL_MIN_IDLE: ${CHAT_DB_POOL_MIN_IDLE:-2}
       SPRING_FLYWAY_ENABLED: ${CHAT_FLYWAY_ENABLED:-false}
       CHAT_FLYWAY_CREATE_SCHEMAS: ${CHAT_FLYWAY_CREATE_SCHEMAS:-false}
       CIRCLEUP_JWT_SECRET: ${CIRCLEUP_JWT_SECRET}
@@ -747,9 +892,26 @@ services:
       VALKEY_SSL_ENABLED: ${VALKEY_SSL_ENABLED:-false}
       GROUP_SERVICE_URL: ${GROUP_SERVICE_URL:-http://circleup-group:8083}
       USER_SERVICE_URL: ${USER_SERVICE_URL:-http://circleup-user:8081}
+      USER_SERVICE_GRPC_ENABLED: ${CHAT_USER_SERVICE_GRPC_ENABLED:-true}
+      USER_SERVICE_GRPC_TARGET: ${USER_SERVICE_GRPC_TARGET:-circleup-user:9091}
+      USER_SERVICE_GRPC_DEADLINE: ${USER_SERVICE_GRPC_DEADLINE:-3s}
+      GRPC_TLS_ENABLED: ${GRPC_TLS_ENABLED:-true}
+      GRPC_CLIENT_CERT_PATH: ${CHAT_GRPC_CLIENT_CERT_PATH:-/run/secrets/grpc/chat-client.crt}
+      GRPC_CLIENT_KEY_PATH: ${CHAT_GRPC_CLIENT_KEY_PATH:-/run/secrets/grpc/chat-client.key}
+      GRPC_TRUST_CERT_PATH: ${GRPC_TRUST_CERT_PATH:-/run/secrets/grpc/ca.crt}
       CHAT_WS_ALLOWED_ORIGINS: ${CHAT_WS_ALLOWED_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173}
+      MINIO_ENDPOINT: ${MINIO_ENDPOINT:-http://minio:9000}
+      MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:-}
+      MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:-}
+      MINIO_BUCKET: ${CHAT_MINIO_BUCKET:-${MINIO_BUCKET:-circleup-media}}
+      CHAT_ATTACHMENT_MAX_SIZE_BYTES: ${CHAT_ATTACHMENT_MAX_SIZE_BYTES:-26214400}
+    volumes:
+      - ${GRPC_CERTS_DIR:-./infrastructure/certs/generated}/ca.crt:/run/secrets/grpc/ca.crt:ro
+      - ${GRPC_CERTS_DIR:-./infrastructure/certs/generated}/chat-client.crt:/run/secrets/grpc/chat-client.crt:ro
+      - ${GRPC_CERTS_DIR:-./infrastructure/certs/generated}/chat-client.key:/run/secrets/grpc/chat-client.key:ro
     networks:
       - circleup-net
+      - circleup-grpc-net
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://localhost:8093/actuator/health | grep -q UP"]
       interval: 30s
@@ -785,6 +947,7 @@ services:
       EXPENSE_UPSTREAM_HOST: ${EXPENSE_UPSTREAM_HOST:-circleup-expense}
       CALL_UPSTREAM_HOST: ${CALL_UPSTREAM_HOST:-circleup-call}
       REPORT_UPSTREAM_HOST: ${REPORT_UPSTREAM_HOST:-circleup-report}
+      NOTIFICATION_UPSTREAM_HOST: ${NOTIFICATION_UPSTREAM_HOST:-circleup-notification}
       EVENT_UPSTREAM_HOST: ${EVENT_UPSTREAM_HOST:-circleup-event}
       LOCATION_UPSTREAM_HOST: ${LOCATION_UPSTREAM_HOST:-circleup-location}
       CHAT_UPSTREAM_HOST: ${CHAT_UPSTREAM_HOST:-circleup-chat}

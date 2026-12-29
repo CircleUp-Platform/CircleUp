@@ -94,6 +94,9 @@ public class LocationProperties {
 				"http://localhost:5173",
 				"http://127.0.0.1:5173"
 		));
+		private boolean revalidationEnabled = true;
+		private Duration jwtRevalidationInterval = Duration.ofSeconds(15);
+		private Duration membershipRevalidationInterval = Duration.ofSeconds(30);
 
 		public List<String> getAllowedOrigins() {
 			return allowedOrigins;
@@ -101,6 +104,30 @@ public class LocationProperties {
 
 		public void setAllowedOrigins(List<String> allowedOrigins) {
 			this.allowedOrigins = allowedOrigins;
+		}
+
+		public boolean isRevalidationEnabled() {
+			return revalidationEnabled;
+		}
+
+		public void setRevalidationEnabled(boolean revalidationEnabled) {
+			this.revalidationEnabled = revalidationEnabled;
+		}
+
+		public Duration getJwtRevalidationInterval() {
+			return jwtRevalidationInterval;
+		}
+
+		public void setJwtRevalidationInterval(Duration jwtRevalidationInterval) {
+			this.jwtRevalidationInterval = jwtRevalidationInterval;
+		}
+
+		public Duration getMembershipRevalidationInterval() {
+			return membershipRevalidationInterval;
+		}
+
+		public void setMembershipRevalidationInterval(Duration membershipRevalidationInterval) {
+			this.membershipRevalidationInterval = membershipRevalidationInterval;
 		}
 	}
 

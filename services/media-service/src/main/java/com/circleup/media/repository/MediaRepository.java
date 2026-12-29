@@ -2,10 +2,13 @@ package com.circleup.media.repository;
 
 import com.circleup.media.dto.MediaItemResponse;
 import com.circleup.media.entity.Media;
+import com.circleup.media.entity.MediaType;
+import com.circleup.media.entity.UploadStatus;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
@@ -17,7 +20,22 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
-public interface MediaRepository extends JpaRepository<Media, UUID> {
+public interface MediaRepository extends JpaRepository<Media, UUID>, JpaSpecificationExecutor<Media> {
+
+	long countByUploadStatus(UploadStatus uploadStatus);
+
+	long countByMediaType(MediaType mediaType);
+
+	@Query("SELECT COALESCE(SUM(m.fileSizeBytes), 0) FROM Media m")
+	long sumFileSizeBytes();
+
+	@Query("""
+			SELECT COALESCE(SUM(m.fileSizeBytes), 0)
+			FROM Media m
+			WHERE m.groupId = :groupId
+			  AND m.uploadStatus IN (com.circleup.media.entity.UploadStatus.PENDING, com.circleup.media.entity.UploadStatus.READY)
+			""")
+	long sumActiveBytesByGroupId(@Param("groupId") UUID groupId);
 
 	List<Media> findByGroupIdOrderByCreatedAtDesc(UUID groupId);
 
@@ -34,7 +52,7 @@ public interface MediaRepository extends JpaRepository<Media, UUID> {
 					SELECT new com.circleup.media.dto.MediaItemResponse(
 						m.id, a.id, m.groupId, m.uploadedBy, m.mediaType,
 						m.originalFilename, m.contentType, m.fileSizeBytes,
-						m.uploadStatus, m.caption, m.createdAt
+						m.uploadStatus, m.caption, m.createdAt, m.thumbnailStatus
 					)
 					FROM Media m
 					LEFT JOIN m.album a
@@ -54,7 +72,7 @@ public interface MediaRepository extends JpaRepository<Media, UUID> {
 					SELECT new com.circleup.media.dto.MediaItemResponse(
 						m.id, a.id, m.groupId, m.uploadedBy, m.mediaType,
 						m.originalFilename, m.contentType, m.fileSizeBytes,
-						m.uploadStatus, m.caption, m.createdAt
+						m.uploadStatus, m.caption, m.createdAt, m.thumbnailStatus
 					)
 					FROM Media m
 					LEFT JOIN m.album a
@@ -91,7 +109,7 @@ public interface MediaRepository extends JpaRepository<Media, UUID> {
 				new com.circleup.media.dto.MediaItemResponse(
 					m.id, a.id, m.groupId, m.uploadedBy, m.mediaType,
 					m.originalFilename, m.contentType, m.fileSizeBytes,
-					m.uploadStatus, m.caption, m.createdAt
+					m.uploadStatus, m.caption, m.createdAt, m.thumbnailStatus
 				),
 				a.visibility,
 				a.createdBy
@@ -118,7 +136,8 @@ public interface MediaRepository extends JpaRepository<Media, UUID> {
 
 	@Query("""
 			SELECT new com.circleup.media.repository.MediaDownloadView(
-				m.id, m.groupId, m.uploadedBy, a.visibility, a.createdBy, m.uploadStatus, m.storageKey
+				m.id, m.groupId, m.uploadedBy, a.visibility, a.createdBy,
+				m.uploadStatus, m.storageKey, m.thumbnailKey, m.thumbnailStatus
 			)
 			FROM Media m
 			LEFT JOIN m.album a
@@ -161,7 +180,7 @@ public interface MediaRepository extends JpaRepository<Media, UUID> {
 	int fencePendingToFailed(@Param("ids") List<UUID> ids, @Param("now") Instant now);
 
 	@Query("""
-			SELECT new com.circleup.media.repository.MediaCleanupCandidate(m.id, m.storageKey)
+			SELECT new com.circleup.media.repository.MediaCleanupCandidate(m.id, m.storageKey, m.thumbnailKey)
 			FROM Media m
 			WHERE m.uploadStatus = com.circleup.media.entity.UploadStatus.FAILED
 			  AND m.updatedAt < :cutoff
@@ -174,7 +193,7 @@ public interface MediaRepository extends JpaRepository<Media, UUID> {
 					SELECT new com.circleup.media.dto.MediaItemResponse(
 						m.id, a.id, m.groupId, m.uploadedBy, m.mediaType,
 						m.originalFilename, m.contentType, m.fileSizeBytes,
-						m.uploadStatus, m.caption, m.createdAt
+						m.uploadStatus, m.caption, m.createdAt, m.thumbnailStatus
 					)
 					FROM Media m
 					JOIN m.album a

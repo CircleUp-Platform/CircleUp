@@ -1,0 +1,42 @@
+{
+	admin off
+}
+
+{$STAGING_WEB_HOST} {
+	import /etc/caddy/private-tls/*.caddy
+	@admin_outside {
+		path /admin /admin/* /api/admin /api/admin/*
+		not remote_ip {$STAGING_ADMIN_CIDR}
+	}
+	route /admin {
+		respond @admin_outside 403
+		redir /admin/ 308
+	}
+	respond @admin_outside 403
+
+	handle_path /admin/* {
+		reverse_proxy admin-portal:8080
+	}
+	handle /api/* {
+		reverse_proxy gateway:8080
+	}
+	handle {
+		reverse_proxy member-web:8080
+	}
+}
+
+{$STAGING_MEDIA_HOST} {
+	import /etc/caddy/private-tls/*.caddy
+	# Publish only the object path used by presigned URLs. The console stays private.
+	@media {
+		path /circleup-media/*
+		method GET HEAD PUT OPTIONS
+	}
+	reverse_proxy @media minio:9000
+	respond 404
+}
+
+{$STAGING_LIVEKIT_HOST} {
+	import /etc/caddy/private-tls/*.caddy
+	reverse_proxy livekit:7880
+}

@@ -434,6 +434,18 @@ input {
   flex: 1;
 }
 
+.cu-content--flush {
+  padding: 0;
+  max-width: none;
+  margin: 0;
+  width: 100%;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
 /* ============================================================================
    UI Primitives (Card, Badge, Button, PageHeader, EmptyState, Notice)
    ============================================================================ */

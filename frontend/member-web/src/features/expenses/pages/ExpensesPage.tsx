@@ -788,6 +788,7 @@ export function ExpensesPage({
           participantDetail={participantDetail}
           isLoadingParticipantDetail={isLoadingParticipantDetail}
           participantDetailError={participantDetailError}
+          currentUserId={effectiveCurrentUserId}
           members={effectiveMembers}
           onSelectParticipant={setSelectedParticipantId}
           onStartSettle={handleOpenSettle}
@@ -860,6 +861,7 @@ export function ExpensesPage({
         isOpen={settlementModalOpen}
         groupId={activeGroupId}
         groupName={resolvedGroupDetails?.name}
+        currentUserId={effectiveCurrentUserId}
         initialTransfer={settlementInitialTransfer}
         balances={balancesSummary?.balances ?? []}
         members={effectiveMembers}

@@ -12,6 +12,14 @@ import { AdminDashboardPlaceholderPage } from './pages/AdminDashboardPlaceholder
 import { AdminNotFoundPage } from './pages/AdminNotFoundPage';
 import { AdminProtectedConsolePage } from './pages/AdminProtectedConsolePage';
 import { AdminReportsPage } from '../features/reports/pages/AdminReportsPage';
+import { AdminAuditLogsPage } from '../features/audit-logs/pages/AdminAuditLogsPage';
+import { AdminCallsPage } from '../features/calls/pages/AdminCallsPage';
+import { AdminEventsPage } from '../features/events/pages/AdminEventsPage';
+import { AdminGroupsPage } from '../features/groups/pages/AdminGroupsPage';
+import { AdminMediaPage } from '../features/media/pages/AdminMediaPage';
+import { AdminGuardianConsentsPage } from '../features/guardian-consents/pages/AdminGuardianConsentsPage';
+import { AdminRulesPage } from '../features/rules/pages/AdminRulesPage';
+import { AdminUsersPage } from '../features/users/pages/AdminUsersPage';
 import { AdminUnauthorizedPage } from './pages/AdminUnauthorizedPage';
 import { useAdminAuth } from './providers/adminAuthContext';
 
@@ -81,7 +89,15 @@ export function AdminRoutes() {
       <Route element={<AdminProtectedRoute />}>
         <Route element={<AdminLayout />}>
           <Route path="/dashboard" element={<AdminDashboardPlaceholderPage />} />
+          <Route path="/users" element={<AdminUsersPage />} />
+          <Route path="/groups" element={<AdminGroupsPage />} />
+          <Route path="/events" element={<AdminEventsPage />} />
+          <Route path="/media" element={<AdminMediaPage />} />
+          <Route path="/calls" element={<AdminCallsPage />} />
           <Route path="/reports" element={<AdminReportsPage />} />
+          <Route path="/audit-logs" element={<AdminAuditLogsPage />} />
+          <Route path="/rules" element={<AdminRulesPage />} />
+          <Route path="/guardian-consents" element={<AdminGuardianConsentsPage />} />
           <Route path="/console" element={<AdminProtectedConsolePage />} />
         </Route>
       </Route>
