@@ -1,5 +1,6 @@
 package com.circleup.call.controller;
 
+import com.circleup.call.client.FriendshipVerificationUnavailableException;
 import com.circleup.call.client.GroupMembershipUnavailableException;
 import com.circleup.call.livekit.LiveKitUnavailableException;
 import com.circleup.call.security.ApiErrorResponse;
@@ -46,6 +47,11 @@ public class GlobalExceptionHandler {
 	@ExceptionHandler(GroupMembershipUnavailableException.class)
 	public ResponseEntity<ApiErrorResponse> handleGroupUnavailable(GroupMembershipUnavailableException ex, HttpServletRequest req) {
 		return build(HttpStatus.SERVICE_UNAVAILABLE, "GROUP_MEMBERSHIP_UNAVAILABLE", ex.getMessage(), req, Collections.emptyList());
+	}
+
+	@ExceptionHandler(FriendshipVerificationUnavailableException.class)
+	public ResponseEntity<ApiErrorResponse> handleFriendshipUnavailable(FriendshipVerificationUnavailableException ex, HttpServletRequest req) {
+		return build(HttpStatus.SERVICE_UNAVAILABLE, "FRIENDSHIP_VERIFICATION_UNAVAILABLE", ex.getMessage(), req, Collections.emptyList());
 	}
 
 	@ExceptionHandler(LiveKitUnavailableException.class)

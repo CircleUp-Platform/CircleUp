@@ -185,6 +185,37 @@
   display: none;
 }
 
+.cu-chat__call-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.55rem 1rem;
+  background: var(--cu-color-primary-soft);
+  border-bottom: 1px solid var(--cu-color-border-strong);
+  font-size: 0.85rem;
+  flex-shrink: 0;
+}
+
+.cu-chat__call-entry {
+  align-self: center;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.32rem 0.75rem;
+  margin: 0.25rem 0;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  background: var(--cu-color-surface);
+  color: var(--cu-color-text-muted);
+  border: 1px solid var(--cu-color-border);
+}
+
+.cu-chat__call-entry--missed {
+  border-color: var(--cu-danger, #dc2626);
+  color: var(--cu-danger, #dc2626);
+}
+
 .cu-chat__messages {
   flex: 1;
   overflow-y: auto;

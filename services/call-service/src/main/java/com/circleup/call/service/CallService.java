@@ -1,5 +1,6 @@
 package com.circleup.call.service;
 
+import com.circleup.call.client.FriendshipClient;
 import com.circleup.call.client.GroupMembershipClient;
 import com.circleup.call.client.NotificationEventPublisher;
 import com.circleup.call.client.NotificationEventPublisher.NotificationPayload;
@@ -53,6 +54,7 @@ public class CallService {
 	private final CallSessionRepository callSessionRepository;
 	private final CallParticipantRepository callParticipantRepository;
 	private final GroupMembershipClient groupMembershipClient;
+	private final FriendshipClient friendshipClient;
 	private final LiveKitClient liveKitClient;
 	private final TransactionTemplate txTemplate;
 	private final CallSignalingService signalingService;
@@ -70,12 +72,14 @@ public class CallService {
 			ObjectProvider<CallSignalingService> signalingProvider,
 			ObjectProvider<NotificationEventPublisher> notificationPublisherProvider,
 			ObjectProvider<PlatformRuleClient> platformRuleClientProvider,
+			ObjectProvider<FriendshipClient> friendshipClientProvider,
 			@Value("${circleup.calls.ring-timeout:45s}") Duration ringTimeout
 	) {
 		this(
 				callSessionRepository,
 				callParticipantRepository,
 				groupMembershipClient,
+				friendshipClientProvider != null ? friendshipClientProvider.getIfAvailable() : null,
 				liveKitClient,
 				transactionManager,
 				signalingProvider != null ? signalingProvider.getIfAvailable() : null,
@@ -94,7 +98,7 @@ public class CallService {
 			GroupMembershipClient groupMembershipClient,
 			LiveKitClient liveKitClient
 	) {
-		this(callSessionRepository, callParticipantRepository, groupMembershipClient, liveKitClient, null,
+		this(callSessionRepository, callParticipantRepository, groupMembershipClient, null, liveKitClient, null,
 				(CallSignalingService) null, (NotificationEventPublisher) null, null, DEFAULT_RING_TIMEOUT);
 	}
 
@@ -107,7 +111,8 @@ public class CallService {
 			NotificationEventPublisher notificationPublisher,
 			Duration ringTimeout
 	) {
-		this(callSessionRepository, callParticipantRepository, groupMembershipClient, liveKitClient, null, signalingService, notificationPublisher, null, ringTimeout);
+		this(callSessionRepository, callParticipantRepository, groupMembershipClient, null, liveKitClient, null,
+				signalingService, notificationPublisher, null, ringTimeout);
 	}
 
 	public CallService(
@@ -117,14 +122,29 @@ public class CallService {
 			LiveKitClient liveKitClient,
 			PlatformRuleClient platformRuleClient
 	) {
-		this(callSessionRepository, callParticipantRepository, groupMembershipClient, liveKitClient, null,
+		this(callSessionRepository, callParticipantRepository, groupMembershipClient, null, liveKitClient, null,
 				(CallSignalingService) null, (NotificationEventPublisher) null, platformRuleClient, DEFAULT_RING_TIMEOUT);
+	}
+
+	public CallService(
+			CallSessionRepository callSessionRepository,
+			CallParticipantRepository callParticipantRepository,
+			GroupMembershipClient groupMembershipClient,
+			FriendshipClient friendshipClient,
+			LiveKitClient liveKitClient,
+			CallSignalingService signalingService,
+			NotificationEventPublisher notificationPublisher,
+			Duration ringTimeout
+	) {
+		this(callSessionRepository, callParticipantRepository, groupMembershipClient, friendshipClient, liveKitClient, null,
+				signalingService, notificationPublisher, null, ringTimeout);
 	}
 
 	private CallService(
 			CallSessionRepository callSessionRepository,
 			CallParticipantRepository callParticipantRepository,
 			GroupMembershipClient groupMembershipClient,
+			FriendshipClient friendshipClient,
 			LiveKitClient liveKitClient,
 			PlatformTransactionManager transactionManager,
 			CallSignalingService signalingService,
@@ -135,6 +155,7 @@ public class CallService {
 		this.callSessionRepository = callSessionRepository;
 		this.callParticipantRepository = callParticipantRepository;
 		this.groupMembershipClient = groupMembershipClient;
+		this.friendshipClient = friendshipClient;
 		this.liveKitClient = liveKitClient;
 		this.txTemplate = transactionManager != null ? new TransactionTemplate(transactionManager) : null;
 		this.signalingService = signalingService;
@@ -160,6 +181,12 @@ public class CallService {
 	}
 
 	public CallJoinResponse startCall(UUID actorUserId, StartCallRequest request) {
+		if (request.groupId() == null && request.recipientUserId() != null) {
+			return startDirectCall(actorUserId, request);
+		}
+		if (request.groupId() == null) {
+			throw new IllegalArgumentException("Either groupId or recipientUserId is required.");
+		}
 		assertGroupMember(request.groupId(), actorUserId);
 
 		// Dynamic platform rule check BEFORE creating LiveKit room.
@@ -264,9 +291,105 @@ public class CallService {
 		}
 	}
 
+	public CallJoinResponse startDirectCall(UUID actorUserId, StartCallRequest request) {
+		UUID recipientId = request.recipientUserId();
+		if (recipientId == null || recipientId.equals(actorUserId)) {
+			throw new IllegalArgumentException("Cannot start a direct call with yourself.");
+		}
+		// Dynamic platform rule check BEFORE creating LiveKit room.
+		if (platformRuleClient != null && platformRuleClient.isEnabled()) {
+			var callsEnabled = platformRuleClient.getOptionalBooleanRule("feature.calls.enabled", null, null);
+			if (callsEnabled.isPresent() && !callsEnabled.get()) {
+				throw new GroupAccessDeniedException("Calling is currently disabled by platform policy.");
+			}
+		}
+		assertFriends(actorUserId, recipientId);
+
+		boolean recipientBusy = callParticipantRepository.existsByUserIdAndStatus(recipientId, ParticipantStatus.JOINED);
+		UUID callId = UUID.randomUUID();
+		String roomName = "circleup-dm-" + callId;
+
+		if (recipientBusy) {
+			CallSessionResponse busyResp = executeInTx(() -> {
+				Instant now = Instant.now();
+				CallSession session = CallSession.createDirect(
+						callId, actorUserId, recipientId, request.conversationId(), roomName, request.callType(), now);
+				session.end(actorUserId, now);
+				CallSession saved = callSessionRepository.save(session);
+				CallParticipant caller = callParticipantRepository.save(
+						new CallParticipant(UUID.randomUUID(), callId, actorUserId, now));
+				caller.leave(now);
+				callParticipantRepository.save(caller);
+				CallParticipant busyRecipient = callParticipantRepository.save(
+						CallParticipant.busy(UUID.randomUUID(), callId, recipientId, now));
+				return CallSessionResponse.from(saved, List.of(
+						CallParticipantResponse.from(caller),
+						CallParticipantResponse.from(busyRecipient)
+				));
+			});
+			return new CallJoinResponse(busyResp, null, null, null);
+		}
+
+		liveKitClient.createRoom(roomName);
+		final Instant[] ringBounds = new Instant[2];
+		try {
+			LiveKitClient.LiveKitAccessToken token = liveKitClient.generateParticipantToken(roomName, actorUserId);
+			CallSessionResponse sessionResp = executeInTx(() -> {
+				Instant now = Instant.now();
+				Instant ringExpiresAt = now.plus(ringTimeout);
+				ringBounds[0] = now;
+				ringBounds[1] = ringExpiresAt;
+
+				CallSession session = callSessionRepository.save(
+						CallSession.createDirect(callId, actorUserId, recipientId, request.conversationId(), roomName, request.callType(), now)
+				);
+				CallParticipant caller = callParticipantRepository.save(
+						new CallParticipant(UUID.randomUUID(), callId, actorUserId, now)
+				);
+				CallParticipant callee = callParticipantRepository.save(
+						CallParticipant.ringing(UUID.randomUUID(), callId, recipientId, now, ringExpiresAt)
+				);
+				return CallSessionResponse.from(session, List.of(
+						CallParticipantResponse.from(caller),
+						CallParticipantResponse.from(callee)
+				));
+			});
+
+			IncomingCallResponse incoming = new IncomingCallResponse(
+					callId,
+					null,
+					null,
+					actorUserId,
+					request.callType(),
+					ringBounds[0],
+					ringBounds[1]
+			);
+			if (signalingService != null) {
+				signalingService.sendToUsers(List.of(recipientId), "CALL_INCOMING", incoming);
+			}
+			if (notificationPublisher != null) {
+				notificationPublisher.publish(new NotificationPayload(
+						recipientId.toString(),
+						actorUserId.toString(),
+						NotificationType.CALL_STARTED,
+						"Incoming call",
+						"A friend is calling you.",
+						NotificationReferenceType.CALL,
+						callId.toString(),
+						"",
+						"CALL_STARTED:" + callId + ":" + recipientId
+				));
+			}
+			return new CallJoinResponse(sessionResp, token.token(), token.serverUrl(), token.expiresAt());
+		} catch (RuntimeException ex) {
+			cleanupRoomQuietly(roomName, callId);
+			throw ex;
+		}
+	}
+
 	public CallJoinResponse acceptCall(UUID actorUserId, UUID callId) {
 		CallSession initial = requireCall(callId);
-		assertGroupMember(initial.getGroupId(), actorUserId);
+		assertCallAccess(initial, actorUserId);
 
 		// Lock call_sessions first (consistent order: call_sessions -> call_participants),
 		// verify ACTIVE, and atomically transition RINGING -> JOINED BEFORE issuing LiveKit token.
@@ -327,7 +450,7 @@ public class CallService {
 
 	public CallParticipantResponse declineCall(UUID actorUserId, UUID callId) {
 		CallSession initial = requireCall(callId);
-		assertGroupMember(initial.getGroupId(), actorUserId);
+		assertCallAccess(initial, actorUserId);
 
 		final boolean[] transitioned = {false};
 		final boolean[] autoEnded = {false};
@@ -367,7 +490,7 @@ public class CallService {
 			List<UUID> targets = eligibleSignalingTargets(callId);
 			signalingService.sendToUsers(targets, "CALL_PARTICIPANT_UPDATED", Map.of(
 					"callId", callId.toString(),
-					"groupId", initial.getGroupId().toString(),
+					"groupId", initial.getGroupId() != null ? initial.getGroupId().toString() : "",
 					"userId", actorUserId.toString(),
 					"status", ParticipantStatus.DECLINED.name()
 			));
@@ -377,7 +500,7 @@ public class CallService {
 				List<UUID> endedTargets = List.of(initial.getCreatedByUserId(), actorUserId).stream().distinct().toList();
 				signalingService.sendToUsers(endedTargets, "CALL_ENDED", Map.of(
 						"callId", callId.toString(),
-						"groupId", initial.getGroupId().toString(),
+						"groupId", initial.getGroupId() != null ? initial.getGroupId().toString() : "",
 						"reason", "ALL_INVITEES_TERMINAL"
 				));
 			}
@@ -388,7 +511,7 @@ public class CallService {
 
 	public CallJoinResponse joinCall(UUID actorUserId, UUID callId) {
 		CallSession initial = requireCall(callId);
-		assertGroupMember(initial.getGroupId(), actorUserId);
+		assertCallAccess(initial, actorUserId);
 
 		// Lock call_sessions first, validate ACTIVE status and participant invitation state
 		// strictly BEFORE issuing a LiveKit token.
@@ -450,7 +573,7 @@ public class CallService {
 	@Transactional
 	public CallParticipantResponse leaveCall(UUID actorUserId, UUID callId) {
 		CallSession session = requireCallForUpdate(callId);
-		assertGroupMember(session.getGroupId(), actorUserId);
+		assertCallAccess(session, actorUserId);
 
 		if (session.getStatus() == CallStatus.ENDED) {
 			throw new ResourceConflictException("Cannot leave a call that has already ended.");
@@ -470,7 +593,7 @@ public class CallService {
 
 	public CallSessionResponse endCall(UUID actorUserId, UUID callId) {
 		CallSession initial = requireCall(callId);
-		assertGroupMember(initial.getGroupId(), actorUserId);
+		assertCallAccess(initial, actorUserId);
 
 		if (!initial.getCreatedByUserId().equals(actorUserId)) {
 			throw new GroupAccessDeniedException("Only the call creator can end this call.");
@@ -511,7 +634,7 @@ public class CallService {
 		if (signalingService != null && !notifyEndedUserIds.isEmpty()) {
 			signalingService.sendToUsers(notifyEndedUserIds.stream().distinct().toList(), "CALL_ENDED", Map.of(
 					"callId", callId.toString(),
-					"groupId", initial.getGroupId().toString()
+					"groupId", initial.getGroupId() != null ? initial.getGroupId().toString() : ""
 			));
 		}
 
@@ -557,22 +680,23 @@ public class CallService {
 
 			if (missedSession != null) {
 				transitioned++;
+				String groupIdStr = missedSession.getGroupId() != null ? missedSession.getGroupId().toString() : "";
 				if (signalingService != null) {
 					signalingService.sendToUser(userId, "CALL_EXPIRED", Map.of(
 							"callId", callId.toString(),
-							"groupId", missedSession.getGroupId().toString(),
+							"groupId", groupIdStr,
 							"status", ParticipantStatus.MISSED.name()
 					));
 					signalingService.sendToUser(missedSession.getCreatedByUserId(), "CALL_PARTICIPANT_UPDATED", Map.of(
 							"callId", callId.toString(),
-							"groupId", missedSession.getGroupId().toString(),
+							"groupId", groupIdStr,
 							"userId", userId.toString(),
 							"status", ParticipantStatus.MISSED.name()
 					));
 					if (autoEnded[0]) {
 						signalingService.sendToUser(missedSession.getCreatedByUserId(), "CALL_ENDED", Map.of(
 								"callId", callId.toString(),
-								"groupId", missedSession.getGroupId().toString(),
+								"groupId", groupIdStr,
 								"reason", "ALL_INVITEES_TERMINAL"
 						));
 					}
@@ -582,11 +706,11 @@ public class CallService {
 							userId.toString(),
 							missedSession.getCreatedByUserId().toString(),
 							NotificationType.CALL_MISSED,
-							"Missed group call",
-							"You missed a group call.",
+							missedSession.isDirect() ? "Missed call" : "Missed group call",
+							missedSession.isDirect() ? "You missed a direct call." : "You missed a group call.",
 							NotificationReferenceType.CALL,
 							callId.toString(),
-							missedSession.getGroupId().toString(),
+							groupIdStr,
 							"CALL_MISSED:" + callId + ":" + userId
 					));
 				}
@@ -625,7 +749,7 @@ public class CallService {
 	@Transactional(readOnly = true)
 	public CallSessionResponse getCall(UUID actorUserId, UUID callId) {
 		CallSession session = requireCall(callId);
-		assertGroupMember(session.getGroupId(), actorUserId);
+		assertCallAccess(session, actorUserId);
 		List<CallParticipantResponse> participants = callParticipantRepository.findByCallIdOrderByJoinedAtAsc(callId)
 				.stream().map(CallParticipantResponse::from).toList();
 		return CallSessionResponse.from(session, participants);
@@ -643,6 +767,25 @@ public class CallService {
 				.toList();
 	}
 
+	@Transactional(readOnly = true)
+	public List<CallSessionResponse> listConversationCalls(UUID actorUserId, UUID conversationId) {
+		List<CallSession> sessions = callSessionRepository.findByConversationIdOrderByCreatedAtDesc(conversationId);
+		List<CallSessionResponse> results = new ArrayList<>();
+		for (CallSession session : sessions) {
+			if (session.isDirect()) {
+				if (!actorUserId.equals(session.getCreatedByUserId()) && !actorUserId.equals(session.getRecipientUserId())) {
+					throw new GroupAccessDeniedException("You are not a participant in this conversation's calls.");
+				}
+			} else if (session.getGroupId() != null) {
+				assertGroupMember(session.getGroupId(), actorUserId);
+			}
+			List<CallParticipantResponse> participants = callParticipantRepository.findByCallIdOrderByJoinedAtAsc(session.getId())
+					.stream().map(CallParticipantResponse::from).toList();
+			results.add(CallSessionResponse.from(session, participants));
+		}
+		return results;
+	}
+
 	private void broadcastParticipantUpdate(CallSessionResponse sessionResp, UUID userId, ParticipantStatus status) {
 		if (signalingService == null) {
 			return;
@@ -650,7 +793,7 @@ public class CallService {
 		List<UUID> targets = eligibleSignalingTargets(sessionResp.id());
 		signalingService.sendToUsers(targets, "CALL_PARTICIPANT_UPDATED", Map.of(
 				"callId", sessionResp.id().toString(),
-				"groupId", sessionResp.groupId().toString(),
+				"groupId", sessionResp.groupId() != null ? sessionResp.groupId().toString() : "",
 				"userId", userId.toString(),
 				"status", status.name()
 		));
@@ -737,7 +880,7 @@ public class CallService {
 					List<UUID> targets = eligibleSignalingTargets(callId);
 					signalingService.sendToUsers(targets, "CALL_ENDED", Map.of(
 							"callId", callId.toString(),
-							"groupId", session.getGroupId().toString(),
+							"groupId", session.getGroupId() != null ? session.getGroupId().toString() : "",
 							"reason", "MAX_DURATION_REACHED"
 					));
 				}
@@ -775,6 +918,26 @@ public class CallService {
 	private void assertGroupMember(UUID groupId, UUID userId) {
 		if (!groupMembershipClient.isGroupMember(groupId, userId)) {
 			throw new GroupAccessDeniedException("You are not a member of this group.");
+		}
+	}
+
+	private void assertCallAccess(CallSession session, UUID userId) {
+		if (session.isDirect()) {
+			if (!userId.equals(session.getCreatedByUserId()) && !userId.equals(session.getRecipientUserId())) {
+				throw new GroupAccessDeniedException("You are not a participant in this direct call.");
+			}
+			UUID other = userId.equals(session.getCreatedByUserId())
+					? session.getRecipientUserId()
+					: session.getCreatedByUserId();
+			assertFriends(userId, other);
+			return;
+		}
+		assertGroupMember(session.getGroupId(), userId);
+	}
+
+	private void assertFriends(UUID userA, UUID userB) {
+		if (friendshipClient == null || !friendshipClient.areFriends(userA, userB)) {
+			throw new GroupAccessDeniedException("Direct calls are allowed only between accepted friends.");
 		}
 	}
 }

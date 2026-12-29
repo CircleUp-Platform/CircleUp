@@ -24,6 +24,8 @@ public interface CallSessionRepository extends JpaRepository<CallSession, UUID>,
 
 	List<CallSession> findByGroupIdOrderByCreatedAtDesc(UUID groupId);
 
+	List<CallSession> findByConversationIdOrderByCreatedAtDesc(UUID conversationId);
+
 	Optional<CallSession> findFirstByGroupIdAndStatus(UUID groupId, CallStatus status);
 
 	Optional<CallSession> findFirstByGroupIdAndEventIdAndStatus(UUID groupId, UUID eventId, CallStatus status);

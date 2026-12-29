@@ -20,8 +20,14 @@ public class CallSession {
 	@Column(name = "id", nullable = false, updatable = false)
 	private UUID id;
 
-	@Column(name = "group_id", nullable = false, updatable = false)
+	@Column(name = "group_id", updatable = false)
 	private UUID groupId;
+
+	@Column(name = "recipient_user_id", updatable = false)
+	private UUID recipientUserId;
+
+	@Column(name = "conversation_id", updatable = false)
+	private UUID conversationId;
 
 	@Column(name = "event_id", updatable = false)
 	private UUID eventId;
@@ -82,6 +88,32 @@ public class CallSession {
 		this.updatedAt = now;
 	}
 
+	public static CallSession createDirect(
+			UUID id,
+			UUID createdByUserId,
+			UUID recipientUserId,
+			UUID conversationId,
+			String roomName,
+			CallType callType,
+			Instant now
+	) {
+		CallSession s = new CallSession();
+		s.id = id;
+		s.groupId = null;
+		s.groupName = null;
+		s.activeGroupId = null;
+		s.recipientUserId = recipientUserId;
+		s.conversationId = conversationId;
+		s.createdByUserId = createdByUserId;
+		s.roomName = roomName;
+		s.callType = callType;
+		s.status = CallStatus.ACTIVE;
+		s.startedAt = now;
+		s.createdAt = now;
+		s.updatedAt = now;
+		return s;
+	}
+
 	@PrePersist
 	void onPrePersist() {
 		Instant now = Instant.now();
@@ -108,6 +140,10 @@ public class CallSession {
 
 	public UUID getId() { return id; }
 	public UUID getGroupId() { return groupId; }
+	public UUID getRecipientUserId() { return recipientUserId; }
+	public UUID getConversationId() { return conversationId; }
+	public void setConversationId(UUID conversationId) { this.conversationId = conversationId; }
+	public boolean isDirect() { return groupId == null && recipientUserId != null; }
 	public UUID getEventId() { return eventId; }
 	public void setEventId(UUID eventId) { this.eventId = eventId; }
 	public String getGroupName() { return groupName; }

@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../../../app/providers/authContext';
 import { ApiClientError } from '../../../shared/api/apiError';
 import { EmptyState } from '../../../shared/components/EmptyState';
 import { StatusNotice } from '../../../shared/components/StatusNotice';
 import { callsApi } from '../../calls/api/callsApi';
+import type { AcceptedCallNavigationState } from '../../calls/components/IncomingCallListener';
+import type { CallSessionResponse } from '../../calls/types';
 import { friendsApi } from '../../friends/api/friendsApi';
 import type { FriendSummary } from '../../friends/types';
 import { groupsApi } from '../../groups/api/groupsApi';
@@ -62,14 +64,44 @@ function sortByLatest(list: ConversationResponse[]): ConversationResponse[] {
   });
 }
 
+function formatCallDuration(startedAt: string, endedAt: string | null): string {
+  if (!endedAt) return '';
+  const diffSec = Math.max(0, Math.floor((new Date(endedAt).getTime() - new Date(startedAt).getTime()) / 1000));
+  const mins = Math.floor(diffSec / 60);
+  const secs = diffSec % 60;
+  return mins > 0 ? `${mins}m ${secs}s` : `${secs}s`;
+}
+
+function getCallEntryLabel(call: CallSessionResponse, currentUserId?: string): { text: string; missed: boolean } {
+  const kind = call.callType === 'VIDEO' ? 'Video call' : 'Audio call';
+  if (call.status === 'ACTIVE') {
+    return { text: `${kind} in progress`, missed: false };
+  }
+  const myPart = call.participants.find((p) => p.userId === currentUserId);
+  const anyBusy = call.participants.some((p) => p.status === 'BUSY');
+  if (anyBusy) {
+    return { text: `${kind} · Busy`, missed: true };
+  }
+  if (myPart?.status === 'MISSED' || myPart?.status === 'NO_ANSWER') {
+    return { text: `Missed ${kind.toLowerCase()}`, missed: true };
+  }
+  if (myPart?.status === 'DECLINED') {
+    return { text: `Declined ${kind.toLowerCase()}`, missed: true };
+  }
+  const dur = formatCallDuration(call.startedAt, call.endedAt);
+  return { text: dur ? `${kind} · ${dur}` : `${kind} ended`, missed: false };
+}
+
 export function ChatPage() {
   const { user } = useAuth();
+  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const [conversations, setConversations] = useState<ConversationResponse[]>([]);
   const [groups, setGroups] = useState<GroupSummary[]>([]);
   const [friends, setFriends] = useState<FriendSummary[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [messages, setMessages] = useState<MessageResponse[]>([]);
+  const [conversationCalls, setConversationCalls] = useState<CallSessionResponse[]>([]);
   const [failedDrafts, setFailedDrafts] = useState<FailedDraft[]>([]);
   const [hasMore, setHasMore] = useState(false);
   const [page, setPage] = useState(0);
@@ -330,6 +362,7 @@ export function ChatPage() {
   const selectConversation = (conversationId: string) => {
     setPage(0);
     setMessages([]);
+    setConversationCalls([]);
     setHasMore(false);
     setTypingByUserId({});
     setEmojiOpen(false);
@@ -479,19 +512,117 @@ export function ChatPage() {
     }
   };
 
-  const handleStartCall = async (type: 'AUDIO' | 'VIDEO') => {
-    if (!selected) return;
-    if (selected.type !== 'GROUP' || !selected.groupId) {
-      setNotice('Direct 1-to-1 calls are not yet supported by Call Service (requires a groupId).');
+  useEffect(() => {
+    const convParam = searchParams.get('conversationId');
+    if (!convParam || !conversations.some((c) => c.conversationId === convParam)) return;
+    const handle = window.setTimeout(() => {
+      setSelectedId(convParam);
+      const next = new URLSearchParams(searchParams);
+      next.delete('conversationId');
+      setSearchParams(next, { replace: true });
+    }, 0);
+    return () => window.clearTimeout(handle);
+  }, [conversations, searchParams, setSearchParams]);
+
+  // Load call entries for the active conversation and refresh on SSE call events
+  useEffect(() => {
+    if (!selected) {
       return;
     }
+    let cancelled = false;
+    const loadCalls = async () => {
+      try {
+        const list =
+          selected.type === 'GROUP' && selected.groupId
+            ? await callsApi.listGroupCalls(selected.groupId)
+            : await callsApi.listConversationCalls(selected.conversationId);
+        if (!cancelled) setConversationCalls(list);
+      } catch {
+        if (!cancelled) setConversationCalls([]);
+      }
+    };
+    void loadCalls();
+    const onCallEvent = () => {
+      void loadCalls();
+    };
+    window.addEventListener('circleup:call-event', onCallEvent);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('circleup:call-event', onCallEvent);
+    };
+  }, [selected]);
+
+  const handleStartCall = async (type: 'AUDIO' | 'VIDEO') => {
+    if (!selected) return;
+    setNotice(null);
+    const returnTo = `/chat?conversationId=${encodeURIComponent(selected.conversationId)}`;
     try {
-      await callsApi.startCall({ groupId: selected.groupId, callType: type });
-      setNotice(`${type === 'VIDEO' ? 'Video' : 'Voice'} call started. Open Calls to join the LiveKit room.`);
-    } catch {
-      setNotice('Unable to start call. Confirm Call Service and LiveKit are configured.');
+      let resp;
+      if (selected.type === 'GROUP' && selected.groupId) {
+        resp = await callsApi.startCall({
+          groupId: selected.groupId,
+          callType: type,
+          conversationId: selected.conversationId,
+        });
+      } else {
+        const other = selected.participants.find((p) => p.userId !== user?.id);
+        if (!other) {
+          setNotice('Unable to determine the recipient for this direct call.');
+          return;
+        }
+        resp = await callsApi.startCall({
+          recipientUserId: other.userId,
+          conversationId: selected.conversationId,
+          callType: type,
+        });
+      }
+      if (!resp.livekitToken) {
+        setNotice('User is currently busy on another call.');
+        return;
+      }
+      const navState: AcceptedCallNavigationState = {
+        acceptedCall: resp,
+        acceptedGroupName: getConversationTitle(selected),
+        acceptedNonce: Date.now(),
+        returnTo,
+      };
+      navigate('/calls', { state: navState });
+    } catch (err) {
+      if (err instanceof ApiClientError && err.status === 403) {
+        setNotice('Calls are only allowed between accepted friends or group members.');
+      } else if (err instanceof ApiClientError && err.status === 409) {
+        setNotice('An active call already exists for this group. Use Join call below.');
+      } else {
+        setNotice('Unable to start call. Confirm Call Service and LiveKit are available.');
+      }
     }
   };
+
+  const handleJoinActiveCall = async (callId: string) => {
+    if (!selected) return;
+    setNotice(null);
+    const returnTo = `/chat?conversationId=${encodeURIComponent(selected.conversationId)}`;
+    try {
+      const resp = await callsApi.joinCall(callId);
+      const navState: AcceptedCallNavigationState = {
+        acceptedCall: resp,
+        acceptedGroupName: getConversationTitle(selected),
+        acceptedNonce: Date.now(),
+        returnTo,
+      };
+      navigate('/calls', { state: navState });
+    } catch {
+      setNotice('Unable to join the active call.');
+    }
+  };
+
+  const activeGroupCall = useMemo(
+    () =>
+      selected?.type === 'GROUP'
+        ? conversationCalls.find((c) => c.status === 'ACTIVE') ?? null
+        : null,
+    [selected, conversationCalls],
+  );
 
   const isMessageReadByOther = (m: MessageResponse): boolean => {
     if (!selected || m.senderId !== user?.id) return false;
@@ -648,6 +779,21 @@ export function ChatPage() {
                 </div>
               </header>
 
+              {activeGroupCall && (
+                <div className="cu-chat__call-banner" role="status">
+                  <span>
+                    Active {activeGroupCall.callType === 'VIDEO' ? 'video' : 'audio'} call in this group
+                  </span>
+                  <button
+                    type="button"
+                    className="cu-btn cu-btn--primary cu-btn--sm"
+                    onClick={() => void handleJoinActiveCall(activeGroupCall.id)}
+                  >
+                    Join call
+                  </button>
+                </div>
+              )}
+
               <div
                 className="cu-chat__messages"
                 ref={messagesRef}
@@ -658,34 +804,69 @@ export function ChatPage() {
                     Loading older messages...
                   </div>
                 )}
-                {messages.map((m, idx) => {
-                  const mine = m.senderId === user?.id;
-                  const dateLabel = formatDateLabel(m.createdAt);
-                  const prevDateLabel = idx > 0 ? formatDateLabel(messages[idx - 1].createdAt) : null;
-                  const showDateSep = dateLabel && dateLabel !== prevDateLabel;
-                  const read = mine && isMessageReadByOther(m);
-                  return (
-                    <div key={m.messageId} style={{ display: 'flex', flexDirection: 'column' }}>
-                      {showDateSep && <span className="cu-chat__date-sep">{dateLabel}</span>}
-                      <div className={`cu-chat__bubble${mine ? ' cu-chat__bubble--mine' : ''}`}>
-                        {!mine && selected.type === 'GROUP' && (
-                          <div className="cu-chat__meta" style={{ marginTop: 0, marginBottom: '0.15rem' }}>
-                            {formatMemberDisplayName(m.senderId, profiles)}
+                {(() => {
+                  type TimelineItem =
+                    | { kind: 'msg'; time: number; msg: MessageResponse }
+                    | { kind: 'call'; time: number; call: CallSessionResponse };
+                  const items: TimelineItem[] = [
+                    ...messages.map((msg) => ({
+                      kind: 'msg' as const,
+                      time: new Date(msg.createdAt).getTime(),
+                      msg,
+                    })),
+                    ...conversationCalls.map((call) => ({
+                      kind: 'call' as const,
+                      time: new Date(call.startedAt).getTime(),
+                      call,
+                    })),
+                  ].sort((a, b) => a.time - b.time);
+
+                  let prevDateLabel: string | null = null;
+                  return items.map((item) => {
+                    const iso = item.kind === 'msg' ? item.msg.createdAt : item.call.startedAt;
+                    const dateLabel = formatDateLabel(iso);
+                    const showDateSep = dateLabel && dateLabel !== prevDateLabel;
+                    prevDateLabel = dateLabel;
+
+                    if (item.kind === 'call') {
+                      const entry = getCallEntryLabel(item.call, user?.id);
+                      return (
+                        <div key={`call-${item.call.id}`} style={{ display: 'flex', flexDirection: 'column' }}>
+                          {showDateSep && <span className="cu-chat__date-sep">{dateLabel}</span>}
+                          <div className={`cu-chat__call-entry${entry.missed ? ' cu-chat__call-entry--missed' : ''}`}>
+                            <span>{entry.text}</span>
+                            <span>· {formatTime(item.call.startedAt)}</span>
                           </div>
-                        )}
-                        <div>{m.content}</div>
-                        <div className="cu-chat__meta">
-                          <span>{formatTime(m.createdAt)}</span>
-                          {mine && (
-                            <span aria-label={read ? 'Read' : 'Sent'}>
-                              {read ? '✓✓ Read' : '✓ Sent'}
-                            </span>
+                        </div>
+                      );
+                    }
+
+                    const m = item.msg;
+                    const mine = m.senderId === user?.id;
+                    const read = mine && isMessageReadByOther(m);
+                    return (
+                      <div key={m.messageId} style={{ display: 'flex', flexDirection: 'column' }}>
+                        {showDateSep && <span className="cu-chat__date-sep">{dateLabel}</span>}
+                        <div className={`cu-chat__bubble${mine ? ' cu-chat__bubble--mine' : ''}`}>
+                          {!mine && selected.type === 'GROUP' && (
+                            <div className="cu-chat__meta" style={{ marginTop: 0, marginBottom: '0.15rem' }}>
+                              {formatMemberDisplayName(m.senderId, profiles)}
+                            </div>
                           )}
+                          <div>{m.content}</div>
+                          <div className="cu-chat__meta">
+                            <span>{formatTime(m.createdAt)}</span>
+                            {mine && (
+                              <span aria-label={read ? 'Read' : 'Sent'}>
+                                {read ? '✓✓ Read' : '✓ Sent'}
+                              </span>
+                            )}
+                          </div>
                         </div>
                       </div>
-                    </div>
-                  );
-                })}
+                    );
+                  });
+                })()}
                 {visibleFailed.map((f) => (
                   <div key={f.id} className="cu-chat__bubble cu-chat__bubble--mine cu-chat__bubble--failed">
                     <div>{f.content}</div>

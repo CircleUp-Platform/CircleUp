@@ -56,4 +56,11 @@ export const callsApi = {
     const response = await httpClient.get<CallSessionResponse[]>(`/calls/groups/${groupId}`);
     return response.data;
   },
+
+  async listConversationCalls(conversationId: string): Promise<CallSessionResponse[]> {
+    const response = await httpClient.get<CallSessionResponse[]>(
+      `/calls/conversations/${conversationId}`,
+    );
+    return response.data;
+  },
 };

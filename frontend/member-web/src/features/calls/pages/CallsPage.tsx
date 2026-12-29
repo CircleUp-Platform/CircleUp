@@ -584,6 +584,9 @@ export function CallsPage() {
       });
 
       try {
+        if (!joinResp.livekitUrl || !joinResp.livekitToken) {
+          throw new Error('Call connection details are unavailable.');
+        }
         await room.connect(joinResp.livekitUrl, joinResp.livekitToken);
         if (
           !mountedRef.current ||
@@ -638,7 +641,7 @@ export function CallsPage() {
     consumedNonceRef.current = navState.acceptedNonce;
 
     const { acceptedCall, acceptedGroupName } = navState;
-    setSelectedGroupId(acceptedCall.call.groupId);
+    setSelectedGroupId(acceptedCall.call.groupId ?? '');
     setActiveGroupNameOverride(acceptedGroupName ?? null);
     setError(null);
     setMediaWarning(null);
@@ -646,7 +649,7 @@ export function CallsPage() {
     navigate(location.pathname, { replace: true, state: null });
 
     void connectToLiveKit(acceptedCall)
-      .then(() => loadGroupCalls(acceptedCall.call.groupId))
+      .then(() => (acceptedCall.call.groupId ? loadGroupCalls(acceptedCall.call.groupId) : undefined))
       .catch(async (err) => {
         await detachAndDisconnectRoom();
         if (mountedRef.current) {

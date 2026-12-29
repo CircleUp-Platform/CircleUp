@@ -28,7 +28,8 @@ export function IncomingCallOverlay({
   onAccept,
   onDecline,
 }: IncomingCallOverlayProps) {
-  const groupLabel = call.groupName?.trim() || 'Group Call';
+  const isDirect = !call.groupId;
+  const groupLabel = call.groupName?.trim() || (isDirect ? 'Direct Call' : 'Group Call');
   const callKind = call.callType === 'VIDEO' ? 'Video Call' : 'Audio Call';
   const callerTag = `Member · ${call.callerUserId.slice(0, 8)}`;
 

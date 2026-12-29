@@ -35,7 +35,12 @@ vi.mock('../../friends/api/friendsApi', () => ({
 }));
 
 vi.mock('../../calls/api/callsApi', () => ({
-  callsApi: { startCall: vi.fn() },
+  callsApi: {
+    startCall: vi.fn(),
+    joinCall: vi.fn(),
+    listGroupCalls: vi.fn().mockResolvedValue([]),
+    listConversationCalls: vi.fn().mockResolvedValue([]),
+  },
 }));
 
 vi.mock('../websocket/chatStompClient', () => ({
@@ -148,16 +153,39 @@ describe('ChatPage', () => {
     expect(screen.getAllByText('Hi Bob!').length).toBeGreaterThanOrEqual(2);
   });
 
-  it('shows honest notice when attempting direct 1-to-1 call without groupId', async () => {
+  it('starts a direct 1-to-1 call and shows busy notice when recipient has no token', async () => {
+    vi.mocked(callsApi.startCall).mockResolvedValue({
+      call: {
+        id: 'call-dm-1',
+        groupId: null,
+        recipientUserId: 'user-2',
+        conversationId: 'conv-1',
+        createdByUserId: 'user-1',
+        roomName: 'circleup-dm-call-dm-1',
+        callType: 'AUDIO',
+        status: 'ENDED',
+        startedAt: '2026-12-28T15:05:00Z',
+        endedAt: '2026-12-28T15:05:00Z',
+        endedByUserId: 'user-1',
+        participants: [],
+      },
+      livekitToken: null,
+      livekitUrl: null,
+      tokenExpiresAt: null,
+    });
     renderChat();
     await waitFor(() => expect(screen.getByRole('button', { name: /Bob/i })).toBeInTheDocument());
     fireEvent.click(screen.getByRole('button', { name: /Bob/i }));
     await waitFor(() => expect(screen.getByRole('button', { name: 'Start voice call' })).toBeInTheDocument());
     fireEvent.click(screen.getByRole('button', { name: 'Start voice call' }));
     await waitFor(() =>
-      expect(screen.getByText(/Direct 1-to-1 calls are not yet supported/)).toBeInTheDocument(),
+      expect(callsApi.startCall).toHaveBeenCalledWith({
+        recipientUserId: 'user-2',
+        conversationId: 'conv-1',
+        callType: 'AUDIO',
+      }),
     );
-    expect(callsApi.startCall).not.toHaveBeenCalled();
+    expect(screen.getByText(/User is currently busy on another call/)).toBeInTheDocument();
   });
 
   it('shows Add friend first for non-friends in search and handles 403 rejection', async () => {

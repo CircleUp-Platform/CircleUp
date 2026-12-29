@@ -11,6 +11,7 @@ export interface AcceptedCallNavigationState {
   acceptedCall: CallJoinResponse;
   acceptedGroupName: string | null;
   acceptedNonce: number;
+  returnTo?: string;
 }
 
 function parseSseChunk(
@@ -249,6 +250,7 @@ export function IncomingCallListener() {
         acceptedCall: joinResp,
         acceptedGroupName,
         acceptedNonce: Date.now(),
+        returnTo: `${window.location.pathname}${window.location.search}`,
       };
       navigate('/calls', { state: navState });
     } catch (err) {
