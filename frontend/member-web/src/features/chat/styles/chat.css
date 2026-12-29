@@ -1581,3 +1581,38 @@
     border-radius: 16px 16px 0 0;
   }
 }
+
+/* ---------- Google Emoji & 18px Menu Icons Alignment ---------- */
+.cu-gemoji {
+  display: inline-flex;
+  align-items: center;
+  vertical-align: -0.2em;
+  line-height: 1;
+}
+
+.cu-ctx-react-pill {
+  gap: 0.4rem;
+  padding: 0.35rem 0.55rem;
+}
+
+.cu-ctx-react-btn {
+  width: 2.35rem;
+  height: 2.35rem;
+  transition: transform 140ms ease, background 140ms ease;
+}
+
+.cu-ctx-react-btn:hover {
+  transform: scale(1.18);
+}
+
+.cu-ctx-svg {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+}
+
+.cu-chat__reaction-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+}

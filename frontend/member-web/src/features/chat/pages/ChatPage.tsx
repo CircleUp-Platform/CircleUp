@@ -20,6 +20,7 @@ import { chatApi } from '../api/chatApi';
 import { AttachMenu, type AttachKind } from '../components/AttachMenu';
 import { ChatTicks, type TickState } from '../components/ChatTicks';
 import { ForwardModal } from '../components/ForwardModal';
+import { GoogleEmoji, renderTextWithGoogleEmojis } from '../components/GoogleEmoji';
 import { MessageContextMenu } from '../components/MessageContextMenu';
 import { VoiceNotePlayer } from '../components/VoiceNotePlayer';
 import '../styles/chat.css';
@@ -151,7 +152,7 @@ function renderLinkifiedText(text: string) {
         {part}
       </a>
     ) : (
-      <span key={i}>{part}</span>
+      <span key={i}>{renderTextWithGoogleEmojis(part, 18)}</span>
     ),
   );
 }
@@ -1372,9 +1373,12 @@ export function ChatPage() {
                       <div className="cu-chat__item-row">
                         <span className="cu-chat__item-preview">
                           {c.lastMessage
-                            ? c.type === 'GROUP' && lastSender
-                              ? `${lastSender}: ${formatListPreview(c.lastMessage, voiceDurations[c.lastMessage.messageId])}`
-                              : formatListPreview(c.lastMessage, voiceDurations[c.lastMessage.messageId])
+                            ? renderTextWithGoogleEmojis(
+                                c.type === 'GROUP' && lastSender
+                                  ? `${lastSender}: ${formatListPreview(c.lastMessage, voiceDurations[c.lastMessage.messageId])}`
+                                  : formatListPreview(c.lastMessage, voiceDurations[c.lastMessage.messageId]),
+                                15,
+                              )
                             : 'No messages yet'}
                         </span>
                         {unread > 0 && (
@@ -1690,7 +1694,7 @@ export function ChatPage() {
                                           .then((u) => setMessages((prev) => prev.map((x) => (x.messageId === u.messageId ? u : x))))
                                       }
                                     >
-                                      {r.emoji} {r.count}
+                                      <GoogleEmoji emoji={r.emoji} size={16} /> <span>{r.count}</span>
                                     </button>
                                   ))}
                                 </div>
@@ -1762,7 +1766,7 @@ export function ChatPage() {
                 {replyTo && (
                   <div className="cu-chat__reply-bar">
                     <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                      Replying to <strong>{formatMemberDisplayName(replyTo.senderId, profiles)}</strong>: {replyTo.content}
+                      Replying to <strong>{formatMemberDisplayName(replyTo.senderId, profiles)}</strong>: {renderTextWithGoogleEmojis(replyTo.content, 16)}
                     </span>
                     <button type="button" className="cu-btn cu-btn--secondary cu-btn--sm" onClick={() => setReplyTo(null)}>
                       Cancel
