@@ -189,11 +189,11 @@ describe('FriendsPage (single-page layout)', () => {
     // Old ?tab=find link still opens the Add friend popup!
     renderPage('/friends?tab=find');
 
-    const searchInput = await screen.findByLabelText('Search by name or exact email');
+    const searchInput = await screen.findByLabelText('Search by name, email, or user ID');
     fireEvent.change(searchInput, { target: { value: 'eve' } });
 
     await waitFor(() => expect(screen.getByText('Eve New')).toBeInTheDocument());
-    expect(searchUsers).toHaveBeenCalledWith('eve', 20);
+    expect(searchUsers).toHaveBeenCalledWith('eve', 20, expect.any(AbortSignal));
     expect(screen.queryByText('eve@secret.example')).not.toBeInTheDocument();
     expect(screen.getByText('Requested')).toBeInTheDocument();
 

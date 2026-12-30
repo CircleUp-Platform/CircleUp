@@ -5,6 +5,7 @@ import { EmptyState } from '../../shared/components/EmptyState';
 import { PageHeader } from '../../shared/components/PageHeader';
 import { StatusNotice } from '../../shared/components/StatusNotice';
 import { invitationsApi } from '../invitations/api/invitationsApi';
+import { mediaApi } from '../media/api/mediaApi';
 import { groupsApi } from './api/groupsApi';
 import { CreateGroupForm } from './components/CreateGroupForm';
 import { EditGroupForm } from './components/EditGroupForm';
@@ -135,7 +136,7 @@ export function GroupsPage({ memberUserId, accountType }: GroupsPageProps) {
     setDetailsError('');
   }
 
-  async function handleCreate(request: CreateGroupRequest) {
+  async function handleCreate(request: CreateGroupRequest, photoBlob?: Blob | null) {
     if (creating) {
       return;
     }
@@ -145,8 +146,23 @@ export function GroupsPage({ memberUserId, accountType }: GroupsPageProps) {
     setNotice('');
 
     try {
-      const created = await groupsApi.createGroup(request);
-      setNotice(`Group "${created.name}" was created. You are its owner.`);
+      let created = await groupsApi.createGroup(request);
+      let photoFailed = false;
+      if (photoBlob) {
+        try {
+          const uploaded = await mediaApi.uploadGroupPhoto(created.groupId, photoBlob);
+          created = await groupsApi.updateGroup(created.groupId, {
+            photoUrl: uploaded.photoUrl,
+          });
+        } catch {
+          photoFailed = true;
+        }
+      }
+      setNotice(
+        photoFailed
+          ? `Group "${created.name}" was created, but the photo could not be uploaded.`
+          : `Group "${created.name}" was created. You are its owner.`,
+      );
       setShowCreateForm(false);
       setShowEditForm(false);
       setDetails(created);
@@ -161,7 +177,12 @@ export function GroupsPage({ memberUserId, accountType }: GroupsPageProps) {
     }
   }
 
-  async function handleUpdate(groupId: string, request: UpdateGroupRequest) {
+  async function handleUpdate(
+    groupId: string,
+    request: UpdateGroupRequest,
+    photoBlob?: Blob | null,
+    removePhoto?: boolean,
+  ) {
     if (updating) {
       return;
     }
@@ -171,7 +192,14 @@ export function GroupsPage({ memberUserId, accountType }: GroupsPageProps) {
     setNotice('');
 
     try {
-      const updated = await groupsApi.updateGroup(groupId, request);
+      const nextRequest: UpdateGroupRequest = { ...request };
+      if (removePhoto) {
+        nextRequest.photoUrl = '';
+      } else if (photoBlob) {
+        const uploaded = await mediaApi.uploadGroupPhoto(groupId, photoBlob);
+        nextRequest.photoUrl = uploaded.photoUrl;
+      }
+      const updated = await groupsApi.updateGroup(groupId, nextRequest);
       setDetails(updated);
       setDetailsState('ready');
       setDetailsError('');

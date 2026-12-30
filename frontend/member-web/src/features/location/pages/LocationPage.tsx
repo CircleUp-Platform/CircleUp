@@ -12,26 +12,31 @@ import { LocationGroupSelector } from '../components/LocationGroupSelector';
 import { LocationShareControls } from '../components/LocationShareControls';
 import { useLocationSharing } from '../hooks/useLocationSharing';
 
-export function LocationPage() {
+export interface LocationPageProps {
+  groupId?: string;
+  embedded?: boolean;
+}
+
+export function LocationPage({ groupId: propGroupId, embedded = false }: LocationPageProps = {}) {
   const { user } = useAuth();
   const [groups, setGroups] = useState<GroupSummary[]>([]);
-  const [selectedGroupId, setSelectedGroupId] = useState<string | null>(null);
+  const [selectedGroupId, setSelectedGroupId] = useState<string | null>(propGroupId ?? null);
   const [selectedMemberId, setSelectedMemberId] = useState<string | null>(null);
   const [focusRequestId, setFocusRequestId] = useState(0);
-  const [groupsLoading, setGroupsLoading] = useState(Boolean(user?.id));
+  const [groupsLoading, setGroupsLoading] = useState(!propGroupId && Boolean(user?.id));
   const [groupsError, setGroupsError] = useState<string | null>(null);
   const [previousUserId, setPreviousUserId] = useState(user?.id ?? null);
 
   if (previousUserId !== (user?.id ?? null)) {
     setPreviousUserId(user?.id ?? null);
     setGroups([]);
-    setSelectedGroupId(null);
-    setGroupsLoading(Boolean(user?.id));
+    setSelectedGroupId(propGroupId ?? null);
+    setGroupsLoading(!propGroupId && Boolean(user?.id));
     setGroupsError(null);
   }
 
   useEffect(() => {
-    if (!user?.id) {
+    if (propGroupId || !user?.id) {
       return;
     }
 
@@ -69,7 +74,9 @@ export function LocationPage() {
     return () => {
       cancelled = true;
     };
-  }, [user?.id]);
+  }, [propGroupId, user?.id]);
+
+  const activeGroupId = propGroupId ?? selectedGroupId;
 
   const {
     session,
@@ -81,7 +88,7 @@ export function LocationPage() {
     startSharing,
     stopSharing,
     refreshLocations,
-  } = useLocationSharing({ groupId: selectedGroupId });
+  } = useLocationSharing({ groupId: activeGroupId });
 
   const activeSelectedMemberId =
     selectedMemberId && liveLocations.some((m) => m.userId === selectedMemberId)
@@ -95,12 +102,14 @@ export function LocationPage() {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
-      <PageHeader
-        title="Location Sharing"
-        subtitle="Share your live presence with a group for a limited time."
-      />
+      {!embedded && (
+        <PageHeader
+          title="Location Sharing"
+          subtitle="Share your live presence with a group for a limited time."
+        />
+      )}
 
-      {groupsError && (
+      {!propGroupId && groupsError && (
         <StatusNotice
           tone="danger"
           title="Could not load groups"
@@ -108,12 +117,12 @@ export function LocationPage() {
         />
       )}
 
-      {groupsLoading ? (
+      {!propGroupId && groupsLoading ? (
         <StatusNotice
           title="Loading groups"
           message="Fetching your CircleUp groups..."
         />
-      ) : groups.length === 0 ? (
+      ) : !propGroupId && groups.length === 0 ? (
         <EmptyState
           icon={<MapPinIcon />}
           title="Join a group to share location"
@@ -121,22 +130,24 @@ export function LocationPage() {
         />
       ) : (
         <>
-          <LocationGroupSelector
-            groups={groups}
-            selectedGroupId={selectedGroupId}
-            onSelectGroup={(nextGroupId) => {
-              setSelectedGroupId(nextGroupId);
-              setSelectedMemberId(null);
-            }}
-            disabled={groupsLoading}
-          />
+          {!propGroupId && (
+            <LocationGroupSelector
+              groups={groups}
+              selectedGroupId={activeGroupId}
+              onSelectGroup={(nextGroupId) => {
+                setSelectedGroupId(nextGroupId);
+                setSelectedMemberId(null);
+              }}
+              disabled={groupsLoading}
+            />
+          )}
 
           <LocationShareControls
             session={session}
             isSharing={isSharing}
             isConnected={isConnected}
             isLoading={isLoading}
-            disabled={!selectedGroupId}
+            disabled={!activeGroupId}
             onStartSharing={startSharing}
             onStopSharing={stopSharing}
             onRefresh={refreshLocations}

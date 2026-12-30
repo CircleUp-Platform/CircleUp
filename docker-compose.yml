@@ -310,7 +310,7 @@ services:
       GRPC_SERVER_ENABLED: ${GRPC_SERVER_ENABLED:-false}
       GRPC_SERVER_PORT: ${GRPC_SERVER_PORT:-9093}
       GRPC_TLS_ENABLED: ${GRPC_TLS_ENABLED:-true}
-      GRPC_ALLOWED_CLIENTS: ${GRPC_ALLOWED_CLIENTS:-circleup-expense,circleup-media,circleup-call,circleup-location}
+      GRPC_ALLOWED_CLIENTS: ${GRPC_ALLOWED_CLIENTS:-circleup-expense,circleup-media,circleup-call,circleup-location,circleup-event}
       GRPC_SERVER_CERT_CHAIN_PATH: ${GRPC_SERVER_CERT_CHAIN_PATH:-/run/secrets/grpc/group-server.crt}
       GRPC_SERVER_PRIVATE_KEY_PATH: ${GRPC_SERVER_PRIVATE_KEY_PATH:-/run/secrets/grpc/group-server.key}
       GRPC_TRUST_CERT_PATH: ${GRPC_TRUST_CERT_PATH:-/run/secrets/grpc/ca.crt}
@@ -441,7 +441,7 @@ services:
       GRPC_SERVER_ENABLED: ${GRPC_SERVER_ENABLED:-false}
       GRPC_SERVER_PORT: ${USER_GRPC_SERVER_PORT:-9091}
       GRPC_TLS_ENABLED: ${GRPC_TLS_ENABLED:-true}
-      GRPC_ALLOWED_DIRECTORY_CLIENTS: ${GRPC_ALLOWED_DIRECTORY_CLIENTS:-circleup-group}
+      GRPC_ALLOWED_DIRECTORY_CLIENTS: ${GRPC_ALLOWED_DIRECTORY_CLIENTS:-circleup-group,circleup-call}
       GRPC_ALLOWED_SYNC_CLIENTS: ${GRPC_ALLOWED_SYNC_CLIENTS:-circleup-auth}
       GRPC_ALLOWED_FRIENDSHIP_CLIENTS: ${GRPC_ALLOWED_FRIENDSHIP_CLIENTS:-circleup-group,circleup-chat,circleup-call}
       GRPC_SERVER_CERT_CHAIN_PATH: ${GRPC_SERVER_CERT_CHAIN_PATH:-/run/secrets/grpc/user-server.crt}

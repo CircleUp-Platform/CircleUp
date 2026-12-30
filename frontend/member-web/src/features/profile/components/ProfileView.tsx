@@ -176,12 +176,10 @@ export function ProfileView({ profile, onEdit, onChangePassword }: ProfileViewPr
 
           <div style={{ gridColumn: '1 / -1' }}>
             <dt className="cu-muted" style={{ fontSize: '0.8rem', fontWeight: 600, marginBottom: '0.25rem' }}>
-              Profile image
+              Profile photo
             </dt>
-            <dd className="cu-muted" style={{ margin: 0, wordBreak: 'break-word' }}>
-              {profile.profileImage && profile.profileImage.length > 0
-                ? profile.profileImage
-                : 'None set.'}
+            <dd className="cu-muted" style={{ margin: 0 }}>
+              {canPreviewImage ? 'Photo set' : profile.profileImage ? 'Photo unavailable' : 'None set.'}
             </dd>
           </div>
         </dl>

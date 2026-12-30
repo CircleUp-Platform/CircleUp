@@ -28,19 +28,25 @@ const ForgotPasswordPage = lazy(() =>
 const ResetPasswordPage = lazy(() =>
   import('../features/auth/pages/ResetPasswordPage').then((m) => ({ default: m.ResetPasswordPage })),
 );
-const DashboardPlaceholderPage = lazy(() =>
-  import('./pages/DashboardPlaceholderPage').then((m) => ({ default: m.DashboardPlaceholderPage })),
-);
 const ProtectedWorkspacePlaceholderPage = lazy(() =>
   import('./pages/ProtectedWorkspacePlaceholderPage').then((m) => ({
     default: m.ProtectedWorkspacePlaceholderPage,
   })),
 );
-const GroupsPage = lazy(() =>
-  import('../features/groups/GroupsPage').then((m) => ({ default: m.GroupsPage })),
-);
 const FriendsPage = lazy(() =>
   import('../features/friends/pages/FriendsPage').then((m) => ({ default: m.FriendsPage })),
+);
+const HomePage = lazy(() =>
+  import('../features/home/HomePage').then((m) => ({ default: m.HomePage })),
+);
+const CirclesPage = lazy(() =>
+  import('../features/circles/CirclesPage').then((m) => ({ default: m.CirclesPage })),
+);
+const CircleDetailPage = lazy(() =>
+  import('../features/circles/CircleDetailPage').then((m) => ({ default: m.CircleDetailPage })),
+);
+const SettingsPage = lazy(() =>
+  import('../features/settings/SettingsPage').then((m) => ({ default: m.SettingsPage })),
 );
 const ExpensesPage = lazy(() =>
   import('../features/expenses').then((m) => ({ default: m.ExpensesPage })),
@@ -59,9 +65,6 @@ const MediaAlbumsPage = lazy(() =>
 );
 const AlbumDetailPage = lazy(() =>
   import('../features/media/pages/AlbumDetailPage').then((m) => ({ default: m.AlbumDetailPage })),
-);
-const CallsPage = lazy(() =>
-  import('../features/calls/pages/CallsPage').then((m) => ({ default: m.CallsPage })),
 );
 const ChatPage = lazy(() =>
   import('../features/chat/pages/ChatPage').then((m) => ({ default: m.ChatPage })),
@@ -130,20 +133,6 @@ function isNonEmptyString(value: unknown): value is string {
   return typeof value === 'string' && value.trim().length > 0;
 }
 
-function GroupsRoute() {
-  const { user } = useAuth();
-  if (!user?.id) {
-    return (
-      <StatusNotice
-        tone="warning"
-        title="Authentication required"
-        message="Unable to load groups without an authenticated user identifier."
-      />
-    );
-  }
-  return <GroupsPage memberUserId={user.id} accountType={user.accountType} />;
-}
-
 function InvitationsRoute() {
   const { user } = useAuth();
   const { state } = useLocation();
@@ -210,10 +199,14 @@ export function AppRoutes() {
           <Route path="/unauthorized" element={<UnauthorizedPage />} />
 
           <Route element={<ProtectedRoute />}>
-            <Route path="/dashboard" element={<DashboardPlaceholderPage />} />
+            <Route path="/home" element={<HomePage />} />
+            <Route path="/dashboard" element={<Navigate to="/home" replace />} />
             <Route path="/workspace" element={<ProtectedWorkspacePlaceholderPage />} />
+            <Route path="/circles" element={<CirclesPage />} />
+            <Route path="/circles/:groupId" element={<CircleDetailPage />} />
+            <Route path="/settings" element={<SettingsPage />} />
             <Route path="/friends" element={<FriendsPage />} />
-            <Route path="/groups" element={<GroupsRoute />} />
+            <Route path="/groups" element={<Navigate to="/circles" replace />} />
             <Route path="/groups/:groupId/expenses" element={<ExpensesPage />} />
             <Route path="/expenses" element={<ExpensesPage />} />
             <Route path="/groups/:groupId/events" element={<EventsPage />} />
@@ -222,7 +215,7 @@ export function AppRoutes() {
             <Route path="/profile" element={<ProfileRoute />} />
             <Route path="/media" element={<MediaAlbumsPage />} />
             <Route path="/media/albums/:albumId" element={<AlbumDetailPage />} />
-            <Route path="/calls" element={<CallsPage />} />
+            <Route path="/calls" element={<Navigate to="/chat?tab=calls" replace />} />
             <Route path="/chat" element={<ChatPage />} />
             <Route path="/location" element={<LocationPage />} />
             <Route path="/notifications" element={<NotificationsPage />} />

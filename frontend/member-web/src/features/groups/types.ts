@@ -11,7 +11,7 @@
  * - POST   /api/groups/{groupId}/leave                 -> 204
  */
 export type GroupStatus = 'ACTIVE' | 'ARCHIVED';
-export type GroupRole = 'OWNER' | 'MEMBER';
+export type GroupRole = 'OWNER' | 'ADMIN' | 'MEMBER';
 export type GroupType = 'MAJOR_ONLY' | 'MINOR_ONLY' | 'COMMON';
 
 export const MAX_GROUP_MEMBERS = 8;
@@ -26,6 +26,7 @@ export interface GroupSummary {
   groupId: string;
   name: string;
   description: string | null;
+  photoUrl?: string | null;
   createdByUserId: string;
   createdAt: string | null;
   groupType?: GroupType;
@@ -38,6 +39,7 @@ export interface GroupDetails {
   groupId: string;
   name: string;
   description: string | null;
+  photoUrl?: string | null;
   createdByUserId: string;
   createdAt: string | null;
   members: GroupMember[];
@@ -50,6 +52,7 @@ export interface GroupDetails {
 export interface CreateGroupRequest {
   name: string;
   description?: string;
+  photoUrl?: string | null;
   createdByUserId?: string;
   groupType?: GroupType;
 }
@@ -67,6 +70,7 @@ export interface AdminRoleTransferResponse {
 export interface UpdateGroupRequest {
   name?: string;
   description?: string;
+  photoUrl?: string | null;
 }
 
 export interface UpdateMemberRoleRequest {

@@ -59,3 +59,30 @@ export interface IncomingCallResponse {
   startedAt: string;
   ringExpiresAt: string | null;
 }
+
+export type CallDirection = 'INCOMING' | 'OUTGOING' | 'MISSED';
+
+export interface CallHistoryItem {
+  callId: string;
+  groupId: string | null;
+  conversationId: string | null;
+  createdByUserId: string;
+  callType: CallType;
+  status: CallStatus;
+  direction: CallDirection;
+  startedAt: string;
+  endedAt: string | null;
+  durationSeconds: number;
+  counterpartUserId: string | null;
+  counterpartName: string;
+  counterpartAvatarUrl: string | null;
+}
+
+export interface CallHistoryPage {
+  items: CallHistoryItem[];
+  page: number;
+  size: number;
+  totalElements: number;
+  hasNext: boolean;
+  missedCount: number;
+}

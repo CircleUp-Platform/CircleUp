@@ -5,6 +5,7 @@ import type { ContextType } from 'react';
 import { AuthContext } from '../../../app/providers/authContext';
 import { callsApi } from '../api/callsApi';
 import { IncomingCallListener } from '../components/IncomingCallListener';
+import { ActiveCallProvider } from '../context/ActiveCallContext';
 import type { IncomingCallResponse } from '../types';
 
 const CALLER_ID = '11111111-1111-4111-8111-111111111111';
@@ -41,7 +42,9 @@ function renderWithUser(userId: string) {
   return render(
     <AuthContext.Provider value={authValue}>
       <MemoryRouter>
-        <IncomingCallListener />
+        <ActiveCallProvider>
+          <IncomingCallListener />
+        </ActiveCallProvider>
       </MemoryRouter>
     </AuthContext.Provider>,
   );

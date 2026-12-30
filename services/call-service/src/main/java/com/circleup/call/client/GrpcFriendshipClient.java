@@ -3,7 +3,11 @@ package com.circleup.call.client;
 import java.io.File;
 import java.time.Duration;
 import java.util.Arrays;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
@@ -17,9 +21,12 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Component;
 
+import com.circleup.grpc.user.v1.BatchUsersRequest;
+import com.circleup.grpc.user.v1.BatchUsersResponse;
 import com.circleup.grpc.user.v1.FriendshipCheckRequest;
 import com.circleup.grpc.user.v1.FriendshipCheckResponse;
 import com.circleup.grpc.user.v1.UserServiceGrpc;
+import com.circleup.grpc.user.v1.UserSummary;
 
 import io.grpc.ManagedChannel;
 import io.grpc.StatusRuntimeException;
@@ -108,6 +115,72 @@ public class GrpcFriendshipClient implements FriendshipClient {
 		} catch (RuntimeException ex) {
 			log.warn("Call Service friendship check failed ({})", ex.getClass().getSimpleName());
 			throw new FriendshipVerificationUnavailableException("Unable to verify friendship status at this time.", ex);
+		}
+	}
+
+	@Override
+	public Optional<UserDisplayProfile> findUserProfile(UUID userId) {
+		if (userId == null) {
+			return Optional.empty();
+		}
+		try {
+			BatchUsersResponse res = stub
+					.withDeadlineAfter(deadline.toMillis(), TimeUnit.MILLISECONDS)
+					.getUsersByIds(BatchUsersRequest.newBuilder()
+							.addUserIds(userId.toString())
+							.build());
+			for (UserSummary summary : res.getUsersList()) {
+				String name = summary.getFullName();
+				String img = summary.getProfileImage();
+				return Optional.of(new UserDisplayProfile(
+						userId,
+						name != null && !name.isBlank() ? name.trim() : null,
+						img != null && !img.isBlank() ? img.trim() : null
+				));
+			}
+			return Optional.empty();
+		} catch (RuntimeException ex) {
+			// Best-effort for display metadata only; never blocks calls or weakens security checks.
+			log.debug("Call Service profile lookup skipped for user ({})", ex.getClass().getSimpleName());
+			return Optional.empty();
+		}
+	}
+
+	@Override
+	public Map<UUID, UserDisplayProfile> findUserProfiles(Collection<UUID> userIds) {
+		if (userIds == null || userIds.isEmpty()) {
+			return Map.of();
+		}
+		try {
+			BatchUsersRequest.Builder req = BatchUsersRequest.newBuilder();
+			for (UUID id : userIds) {
+				if (id != null) req.addUserIds(id.toString());
+			}
+			if (req.getUserIdsCount() == 0) {
+				return Map.of();
+			}
+			BatchUsersResponse res = stub
+					.withDeadlineAfter(deadline.toMillis(), TimeUnit.MILLISECONDS)
+					.getUsersByIds(req.build());
+			Map<UUID, UserDisplayProfile> map = new HashMap<>();
+			for (UserSummary summary : res.getUsersList()) {
+				try {
+					UUID uid = UUID.fromString(summary.getUserId());
+					String name = summary.getFullName();
+					String img = summary.getProfileImage();
+					map.put(uid, new UserDisplayProfile(
+							uid,
+							name != null && !name.isBlank() ? name.trim() : null,
+							img != null && !img.isBlank() ? img.trim() : null
+					));
+				} catch (IllegalArgumentException ignored) {
+					// skip malformed id
+				}
+			}
+			return map;
+		} catch (RuntimeException ex) {
+			log.debug("Call Service batch profile lookup skipped ({})", ex.getClass().getSimpleName());
+			return Map.of();
 		}
 	}
 

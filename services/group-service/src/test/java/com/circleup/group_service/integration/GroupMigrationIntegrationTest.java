@@ -54,13 +54,19 @@ class GroupMigrationIntegrationTest {
         assertThat(accepted.status()).isEqualTo("ACCEPTED");
 
         assertThat(groupService.listMembers(created.groupId(), member)).hasSize(2);
-        assertThatThrownBy(() -> groupService.leaveGroup(created.groupId(), owner))
+        // When the last owner leaves while another member remains, ownership transfers automatically.
+        groupService.leaveGroup(created.groupId(), owner);
+        var remaining = groupService.listMembers(created.groupId(), member);
+        assertThat(remaining).hasSize(1);
+        assertThat(remaining.get(0).userId()).isEqualTo(member);
+        assertThat(remaining.get(0).role()).isEqualTo("OWNER");
+        assertThatThrownBy(() -> groupService.leaveGroup(created.groupId(), member))
                 .isInstanceOf(LastOwnerException.class);
 
-        GroupResponseDTO archived = groupService.archiveGroup(created.groupId(), owner);
+        GroupResponseDTO archived = groupService.archiveGroup(created.groupId(), member);
         assertThat(archived.status()).isEqualTo("ARCHIVED");
         assertThatThrownBy(() -> invitationService.createInvitation(
-                created.groupId(), new InvitationCreateRequestDTO(UUID.randomUUID().toString()), owner))
+                created.groupId(), new InvitationCreateRequestDTO(UUID.randomUUID().toString()), member))
                 .isInstanceOf(GroupArchivedException.class);
     }
 }

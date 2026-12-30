@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import type { AccountType } from '../../../shared/types/auth';
 import type { CreateGroupRequest, GroupType } from '../types';
+import { GroupPhotoPicker } from './GroupPhoto';
 
 /** Mirrors Group Service validation limits (name 255, description 2000). */
 const NAME_MAX_LENGTH = 255;
@@ -31,7 +32,7 @@ interface CreateGroupFormProps {
   createdByUserId: string;
   accountType?: AccountType | null;
   creating: boolean;
-  onCreate: (request: CreateGroupRequest) => void;
+  onCreate: (request: CreateGroupRequest, photoBlob?: Blob | null) => void;
   onCancel: () => void;
 }
 
@@ -56,6 +57,7 @@ export function CreateGroupForm({
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [groupType, setGroupType] = useState<GroupType>('COMMON');
+  const [photoBlob, setPhotoBlob] = useState<Blob | null>(null);
   const [errors, setErrors] = useState<CreateGroupFormErrors>({});
 
   const effectiveGroupType: GroupType = allowedTypes.some((option) => option.value === groupType)
@@ -83,12 +85,15 @@ export function CreateGroupForm({
       return;
     }
 
-    onCreate({
-      name: name.trim(),
-      description: description.trim().length > 0 ? description.trim() : undefined,
-      createdByUserId,
-      groupType: effectiveGroupType,
-    });
+    onCreate(
+      {
+        name: name.trim(),
+        description: description.trim().length > 0 ? description.trim() : undefined,
+        createdByUserId,
+        groupType: effectiveGroupType,
+      },
+      photoBlob,
+    );
   }
 
   return (
@@ -100,6 +105,15 @@ export function CreateGroupForm({
         </p>
       </div>
       <form className="cu-form" onSubmit={handleSubmit} noValidate>
+        <div className="cu-field">
+          <span className="cu-label">Group photo (optional)</span>
+          <GroupPhotoPicker
+            groupName={name}
+            disabled={creating}
+            onChange={(blob) => setPhotoBlob(blob)}
+          />
+        </div>
+
         <div className="cu-field">
           <div className="cu-field-label-row">
             <label className="cu-label" htmlFor="group-name">

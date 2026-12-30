@@ -27,6 +27,7 @@ import com.circleup.group_service.dto.GroupResponseDTO;
 import com.circleup.group_service.dto.GroupSummaryDTO;
 import com.circleup.group_service.dto.GroupUpdateRequestDTO;
 import com.circleup.group_service.dto.MemberRoleUpdateRequestDTO;
+import com.circleup.group_service.dto.TransferOwnershipRequestDTO;
 import com.circleup.group_service.security.AuthenticatedUserSupport;
 import com.circleup.group_service.service.GroupService;
 import com.circleup.group_service.service.MinorToMajorTransitionService;
@@ -142,5 +143,14 @@ public class GroupController {
         var transfer = transitionService.completeAdminTransfer(
                 groupId, callerId, request.targetUserId().trim());
         return ResponseEntity.ok(AdminRoleTransferResponseDTO.from(transfer));
+    }
+
+    @PostMapping("/{groupId}/transfer-ownership")
+    public GroupResponseDTO transferOwnership(
+            @PathVariable String groupId,
+            @Valid @RequestBody TransferOwnershipRequestDTO request,
+            Authentication authentication) {
+        String callerId = AuthenticatedUserSupport.requireUserIdString(authentication);
+        return groupService.transferOwnership(groupId, request.newOwnerUserId(), callerId);
     }
 }

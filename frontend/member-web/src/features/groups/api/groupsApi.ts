@@ -89,4 +89,13 @@ export const groupsApi = {
     invalidateGroupsCache();
     return response.data;
   },
+
+  async transferOwnership(groupId: string, newOwnerUserId: string): Promise<GroupDetails> {
+    const response = await httpClient.post<GroupDetails>(
+      `/groups/${groupId}/transfer-ownership`,
+      { newOwnerUserId },
+    );
+    invalidateGroupsCache();
+    return response.data;
+  },
 };

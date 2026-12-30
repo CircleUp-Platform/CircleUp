@@ -202,7 +202,6 @@ describe('Member Web auth flows', () => {
         dateOfBirth: '1998-05-12',
       });
     });
-
     expect(tokenStorage.getAccessToken()).toBeNull();
     expect(await screen.findByRole('heading', { name: 'Verify your email' })).toBeInTheDocument();
 

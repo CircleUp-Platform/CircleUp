@@ -5,6 +5,8 @@ import com.circleup.call.client.GroupMembershipClient;
 import com.circleup.call.client.NotificationEventPublisher;
 import com.circleup.call.client.NotificationEventPublisher.NotificationPayload;
 import com.circleup.call.client.PlatformRuleClient;
+import com.circleup.call.dto.CallHistoryItemResponse;
+import com.circleup.call.dto.CallHistoryPageResponse;
 import com.circleup.call.dto.CallJoinResponse;
 import com.circleup.call.dto.CallParticipantResponse;
 import com.circleup.call.dto.CallSessionResponse;
@@ -225,7 +227,7 @@ public class CallService {
 		liveKitClient.createRoom(roomName);
 		final Instant[] ringBounds = new Instant[2];
 		try {
-			LiveKitClient.LiveKitAccessToken token = liveKitClient.generateParticipantToken(roomName, actorUserId);
+			LiveKitClient.LiveKitAccessToken token = generateNamedParticipantToken(roomName, actorUserId);
 			CallSessionResponse sessionResp = executeInTx(() -> {
 				Instant now = Instant.now();
 				Instant ringExpiresAt = now.plus(ringTimeout);
@@ -333,7 +335,7 @@ public class CallService {
 		liveKitClient.createRoom(roomName);
 		final Instant[] ringBounds = new Instant[2];
 		try {
-			LiveKitClient.LiveKitAccessToken token = liveKitClient.generateParticipantToken(roomName, actorUserId);
+			LiveKitClient.LiveKitAccessToken token = generateNamedParticipantToken(roomName, actorUserId);
 			CallSessionResponse sessionResp = executeInTx(() -> {
 				Instant now = Instant.now();
 				Instant ringExpiresAt = now.plus(ringTimeout);
@@ -441,7 +443,7 @@ public class CallService {
 			return CallSessionResponse.from(session, participants);
 		});
 
-		LiveKitClient.LiveKitAccessToken token = liveKitClient.generateParticipantToken(sessionResp.roomName(), actorUserId);
+		LiveKitClient.LiveKitAccessToken token = generateNamedParticipantToken(sessionResp.roomName(), actorUserId);
 		if (transitioned[0]) {
 			broadcastParticipantUpdate(sessionResp, actorUserId, ParticipantStatus.JOINED);
 		}
@@ -563,52 +565,104 @@ public class CallService {
 		});
 
 		// Token signing strictly AFTER authorization & DB state validation succeed
-		LiveKitClient.LiveKitAccessToken token = liveKitClient.generateParticipantToken(sessionResp.roomName(), actorUserId);
+		LiveKitClient.LiveKitAccessToken token = generateNamedParticipantToken(sessionResp.roomName(), actorUserId);
 		if (transitioned[0]) {
 			broadcastParticipantUpdate(sessionResp, actorUserId, ParticipantStatus.JOINED);
 		}
 		return new CallJoinResponse(sessionResp, token.token(), token.serverUrl(), token.expiresAt());
 	}
 
-	@Transactional
 	public CallParticipantResponse leaveCall(UUID actorUserId, UUID callId) {
-		CallSession session = requireCallForUpdate(callId);
-		assertCallAccess(session, actorUserId);
+		CallSession initial = requireCall(callId);
+		assertCallAccess(initial, actorUserId);
 
-		if (session.getStatus() == CallStatus.ENDED) {
+		if (initial.getStatus() == CallStatus.ENDED) {
 			throw new ResourceConflictException("Cannot leave a call that has already ended.");
 		}
 
-		CallParticipant participant = callParticipantRepository.findByCallIdAndUserId(callId, actorUserId)
-				.orElseThrow(() -> new ResourceNotFoundException("You are not a participant in this call."));
-
-		if (participant.getStatus() == ParticipantStatus.JOINED) {
-			int updated = callParticipantRepository.leaveIfJoined(callId, actorUserId, Instant.now());
-			if (updated > 0) {
-				participant = callParticipantRepository.findByCallIdAndUserId(callId, actorUserId).orElse(participant);
+		// One-to-one call: either person hanging up ends it for both.
+		// Group call: the creator hanging up ends it for everyone.
+		boolean shouldEndForEveryone = initial.getGroupId() == null
+				|| initial.getCreatedByUserId().equals(actorUserId);
+		if (shouldEndForEveryone) {
+			endCallInternal(initial, actorUserId, initial.getGroupId() == null ? "DIRECT_ENDED" : "CREATOR_LEFT");
+			CallParticipant updated = callParticipantRepository.findByCallIdAndUserId(callId, actorUserId).orElse(null);
+			if (updated != null) {
+				return CallParticipantResponse.from(updated);
 			}
+			throw new ResourceNotFoundException("You are not a participant in this call.");
 		}
-		return CallParticipantResponse.from(participant);
+
+		final boolean[] autoEndedEmpty = {false};
+		final List<UUID> notifyUserIds = new ArrayList<>();
+		CallParticipantResponse result = executeInTx(() -> {
+			Instant now = Instant.now();
+			CallSession session = requireCallForUpdate(callId);
+			if (session.getStatus() == CallStatus.ENDED) {
+				throw new ResourceConflictException("Cannot leave a call that has already ended.");
+			}
+			CallParticipant participant = callParticipantRepository.findByCallIdAndUserId(callId, actorUserId)
+					.orElseThrow(() -> new ResourceNotFoundException("You are not a participant in this call."));
+
+			if (participant.getStatus() == ParticipantStatus.JOINED) {
+				int updated = callParticipantRepository.leaveIfJoined(callId, actorUserId, now);
+				if (updated > 0) {
+					participant = callParticipantRepository.findByCallIdAndUserId(callId, actorUserId).orElse(participant);
+				}
+			}
+
+			// If nobody is left JOINED or RINGING, auto-end the call cleanly
+			long joinedLeft = callParticipantRepository.countByCallIdAndStatus(callId, ParticipantStatus.JOINED);
+			long ringingLeft = callParticipantRepository.countByCallIdAndStatus(callId, ParticipantStatus.RINGING);
+			if (joinedLeft == 0 && ringingLeft == 0) {
+				int ended = callSessionRepository.endIfActive(callId, actorUserId, now);
+				if (ended > 0) {
+					autoEndedEmpty[0] = true;
+					notifyUserIds.add(session.getCreatedByUserId());
+					notifyUserIds.add(actorUserId);
+				}
+			}
+			return CallParticipantResponse.from(participant);
+		});
+
+		if (autoEndedEmpty[0]) {
+			if (signalingService != null && !notifyUserIds.isEmpty()) {
+				signalingService.sendToUsers(notifyUserIds.stream().distinct().toList(), "CALL_ENDED", Map.of(
+						"callId", callId.toString(),
+						"groupId", initial.getGroupId() != null ? initial.getGroupId().toString() : "",
+						"reason", "EMPTY_CALL"
+				));
+			}
+			cleanupRoomQuietly(initial.getRoomName(), callId);
+		}
+		return result;
 	}
 
 	public CallSessionResponse endCall(UUID actorUserId, UUID callId) {
 		CallSession initial = requireCall(callId);
 		assertCallAccess(initial, actorUserId);
 
-		if (!initial.getCreatedByUserId().equals(actorUserId)) {
+		// In group calls only the creator can end for everyone; in 1-to-1 either party can.
+		if (initial.getGroupId() != null && !initial.getCreatedByUserId().equals(actorUserId)) {
 			throw new GroupAccessDeniedException("Only the call creator can end this call.");
 		}
 		if (initial.getStatus() == CallStatus.ENDED) {
 			throw new ResourceConflictException("This call has already ended.");
 		}
+		return endCallInternal(initial, actorUserId, "ENDED_BY_USER");
+	}
 
+	private CallSessionResponse endCallInternal(CallSession initial, UUID actorUserId, String reason) {
+		UUID callId = initial.getId();
 		List<UUID> notifyEndedUserIds = new ArrayList<>();
 		CallSessionResponse response = executeInTx(() -> {
 			Instant now = Instant.now();
 			CallSession current = requireCallForUpdate(callId);
 			int ended = callSessionRepository.endIfActive(callId, actorUserId, now);
 			if (ended == 0 || current.getStatus() == CallStatus.ENDED) {
-				throw new ResourceConflictException("This call has already ended.");
+				List<CallParticipantResponse> ps = callParticipantRepository.findByCallIdOrderByJoinedAtAsc(callId)
+						.stream().map(CallParticipantResponse::from).toList();
+				return CallSessionResponse.from(current, ps);
 			}
 
 			// Snapshot eligible JOINED & RINGING users BEFORE bulk conditional updates
@@ -634,13 +688,140 @@ public class CallService {
 		if (signalingService != null && !notifyEndedUserIds.isEmpty()) {
 			signalingService.sendToUsers(notifyEndedUserIds.stream().distinct().toList(), "CALL_ENDED", Map.of(
 					"callId", callId.toString(),
-					"groupId", initial.getGroupId() != null ? initial.getGroupId().toString() : ""
+					"groupId", initial.getGroupId() != null ? initial.getGroupId().toString() : "",
+					"reason", reason != null ? reason : "ENDED"
 			));
 		}
 
 		// Best-effort LiveKit room cleanup OUTSIDE DB transaction
 		cleanupRoomQuietly(response.roomName(), callId);
 		return response;
+	}
+
+	/**
+	 * Sweeps ACTIVE calls that have been left empty or without their creator for over 60 seconds,
+	 * closing their LiveKit rooms and notifying any remaining ringing/joined participants.
+	 */
+	public int sweepStaleActiveCalls() {
+		Instant now = Instant.now();
+		Instant cutoff = now.minus(java.time.Duration.ofSeconds(60));
+		List<CallSession> activeCalls = callSessionRepository.findAllByStatus(CallStatus.ACTIVE);
+		int cleaned = 0;
+
+		for (CallSession session : activeCalls) {
+			UUID callId = session.getId();
+			if (session.getStartedAt() != null && session.getStartedAt().isAfter(cutoff)) {
+				continue;
+			}
+			long joined = callParticipantRepository.countByCallIdAndStatus(callId, ParticipantStatus.JOINED);
+			long ringing = callParticipantRepository.countByCallIdAndStatus(callId, ParticipantStatus.RINGING);
+			boolean isEmpty = joined == 0 && ringing == 0;
+			boolean creatorAbsent = false;
+			if (!isEmpty) {
+				var creatorOpt = callParticipantRepository.findByCallIdAndUserId(callId, session.getCreatedByUserId());
+				if (creatorOpt.isEmpty()) {
+					creatorAbsent = true;
+				} else {
+					CallParticipant creator = creatorOpt.get();
+					if (creator.getStatus() != ParticipantStatus.JOINED) {
+						Instant leftRef = creator.getLeftAt() != null ? creator.getLeftAt() : creator.getUpdatedAt();
+						creatorAbsent = leftRef == null || !leftRef.isAfter(cutoff);
+					}
+				}
+			}
+
+			if (isEmpty || creatorAbsent) {
+				endCallInternal(session, session.getCreatedByUserId(), isEmpty ? "STALE_EMPTY" : "CREATOR_ABSENT_TIMEOUT");
+				cleaned++;
+			}
+		}
+		return cleaned;
+	}
+
+	/**
+	 * Single paginated call history request for the merged Chats+Calls sidebar,
+	 * including batch-resolved counterpart display names and avatars.
+	 */
+	public CallHistoryPageResponse getCallHistory(UUID actorUserId, int page, int size) {
+		int safePage = Math.max(0, page);
+		int safeSize = Math.min(50, Math.max(1, size));
+
+		List<CallParticipant> myParticipations = callParticipantRepository.findByUserIdOrderByCreatedAtDesc(actorUserId);
+		long missedCount = callParticipantRepository.countByUserIdAndStatus(actorUserId, ParticipantStatus.MISSED);
+		long total = myParticipations.size();
+		int from = Math.min(myParticipations.size(), safePage * safeSize);
+		int to = Math.min(myParticipations.size(), from + safeSize);
+		List<CallParticipant> slice = myParticipations.subList(from, to);
+
+		if (slice.isEmpty()) {
+			return new CallHistoryPageResponse(List.of(), safePage, safeSize, total, false, missedCount);
+		}
+
+		List<UUID> callIds = slice.stream().map(CallParticipant::getCallId).distinct().toList();
+		java.util.Map<UUID, CallSession> sessionsById = new java.util.HashMap<>();
+		for (CallSession s : callSessionRepository.findAllById(callIds)) {
+			sessionsById.put(s.getId(), s);
+		}
+
+		java.util.Set<UUID> counterpartIds = new java.util.HashSet<>();
+		for (CallParticipant p : slice) {
+			CallSession s = sessionsById.get(p.getCallId());
+			if (s == null) continue;
+			UUID cp = s.getCreatedByUserId().equals(actorUserId) ? s.getRecipientUserId() : s.getCreatedByUserId();
+			if (cp != null && !cp.equals(actorUserId)) {
+				counterpartIds.add(cp);
+			}
+		}
+
+		java.util.Map<UUID, com.circleup.call.client.FriendshipClient.UserDisplayProfile> profiles =
+				friendshipClient != null ? friendshipClient.findUserProfiles(counterpartIds) : java.util.Map.of();
+
+		List<CallHistoryItemResponse> items = new ArrayList<>();
+		for (CallParticipant p : slice) {
+			CallSession s = sessionsById.get(p.getCallId());
+			if (s == null) continue;
+
+			String direction;
+			if (s.getCreatedByUserId().equals(actorUserId)) {
+				direction = "OUTGOING";
+			} else if (p.getStatus() == ParticipantStatus.MISSED) {
+				direction = "MISSED";
+			} else {
+				direction = "INCOMING";
+			}
+
+			Instant started = s.getStartedAt();
+			Instant ended = s.getEndedAt();
+			long durationSeconds = (started != null && ended != null)
+					? Math.max(0L, java.time.Duration.between(started, ended).getSeconds())
+					: 0L;
+
+			UUID counterpartId = s.getCreatedByUserId().equals(actorUserId) ? s.getRecipientUserId() : s.getCreatedByUserId();
+			var profile = counterpartId != null ? profiles.get(counterpartId) : null;
+			String counterpartName = profile != null && profile.fullName() != null
+					? profile.fullName()
+					: (s.getGroupId() != null ? "Group call" : "CircleUp user");
+			String counterpartAvatar = profile != null ? profile.profileImage() : null;
+
+			items.add(new CallHistoryItemResponse(
+					s.getId(),
+					s.getGroupId(),
+					s.getConversationId(),
+					s.getCreatedByUserId(),
+					s.getCallType(),
+					s.getStatus(),
+					direction,
+					started,
+					ended,
+					durationSeconds,
+					counterpartId,
+					counterpartName,
+					counterpartAvatar
+			));
+		}
+
+		boolean hasNext = to < myParticipations.size();
+		return new CallHistoryPageResponse(items, safePage, safeSize, total, hasNext, missedCount);
 	}
 
 	/**
@@ -887,6 +1068,20 @@ public class CallService {
 			}
 		}
 		return endedCount;
+	}
+
+	private LiveKitClient.LiveKitAccessToken generateNamedParticipantToken(String roomName, UUID userId) {
+		if (friendshipClient != null) {
+			var profile = friendshipClient.findUserProfile(userId);
+			if (profile != null && profile.isPresent()) {
+				String fullName = profile.get().fullName();
+				String avatarUrl = profile.get().profileImage();
+				if ((fullName != null && !fullName.isBlank()) || (avatarUrl != null && !avatarUrl.isBlank())) {
+					return liveKitClient.generateParticipantToken(roomName, userId, fullName, avatarUrl);
+				}
+			}
+		}
+		return liveKitClient.generateParticipantToken(roomName, userId);
 	}
 
 	private void cleanupRoomQuietly(String roomName, UUID callId) {

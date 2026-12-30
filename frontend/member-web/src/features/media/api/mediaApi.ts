@@ -243,4 +243,21 @@ export const mediaApi = {
 
     return mediaApi.completeUpload({ mediaId: uploadInit.mediaId });
   },
+
+  async uploadGroupPhoto(
+    groupId: string,
+    file: File | Blob,
+    filename = 'group-photo.png',
+  ): Promise<{ photoUrl: string; contentType: string; sizeBytes: number }> {
+    const formData = new FormData();
+    formData.append('file', file, filename);
+    const { data } = await httpClient.post<{
+      photoUrl: string;
+      contentType: string;
+      sizeBytes: number;
+    }>(`/media/groups/${encodeURIComponent(groupId)}/photo`, formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    });
+    return data;
+  },
 };

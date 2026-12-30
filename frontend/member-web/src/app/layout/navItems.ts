@@ -2,6 +2,7 @@ export type NavIconKey =
   | 'home'
   | 'profile'
   | 'groups'
+  | 'circles'
   | 'invitations'
   | 'expenses'
   | 'events'
@@ -10,7 +11,8 @@ export type NavIconKey =
   | 'location'
   | 'notifications'
   | 'calls'
-  | 'reports';
+  | 'reports'
+  | 'settings';
 
 export interface RegisteredNavItem {
   label: string;
@@ -28,28 +30,21 @@ export interface UpcomingNavGroup {
   items: UpcomingNavItem[];
 }
 
+// Primary slim icon rail: Home, Chats, Circles, Friends
 export const REGISTERED_NAV_ITEMS: RegisteredNavItem[] = [
-  { label: 'Home', to: '/dashboard', icon: 'home' },
-  { label: 'Friends', to: '/friends', icon: 'groups' },
-  { label: 'Groups', to: '/groups', icon: 'groups' },
-  { label: 'Invitations', to: '/invitations', icon: 'invitations' },
-  { label: 'Media', to: '/media', icon: 'media' },
-  { label: 'Expenses', to: '/expenses', icon: 'expenses' },
-  { label: 'Events', to: '/events', icon: 'events' },
-  { label: 'Chat', to: '/chat', icon: 'chat' },
-  { label: 'Calls', to: '/calls', icon: 'calls' },
-  { label: 'Location', to: '/location', icon: 'location' },
-  { label: 'Notifications', to: '/notifications', icon: 'notifications' },
-  { label: 'Reports', to: '/reports', icon: 'reports' },
-  { label: 'Profile', to: '/profile', icon: 'profile' },
+  { label: 'Home', to: '/home', icon: 'home' },
+  { label: 'Chats', to: '/chat', icon: 'chat' },
+  { label: 'Circles', to: '/circles', icon: 'groups' },
+  { label: 'Friends', to: '/friends', icon: 'profile' },
 ];
 
+// Mobile bottom tab bar: Home, Chats, Circles, Friends, You
 export const MOBILE_NAV_ITEMS: RegisteredNavItem[] = [
-  { label: 'Home', to: '/dashboard', icon: 'home' },
-  { label: 'Groups', to: '/groups', icon: 'groups' },
-  { label: 'Invites', to: '/invitations', icon: 'invitations' },
-  { label: 'Media', to: '/media', icon: 'media' },
-  { label: 'Expenses', to: '/expenses', icon: 'expenses' },
+  { label: 'Home', to: '/home', icon: 'home' },
+  { label: 'Chats', to: '/chat', icon: 'chat' },
+  { label: 'Circles', to: '/circles', icon: 'groups' },
+  { label: 'Friends', to: '/friends', icon: 'profile' },
+  { label: 'You', to: '/settings', icon: 'settings' },
 ];
 
 export const UPCOMING_NAV_GROUPS: UpcomingNavGroup[] = [];

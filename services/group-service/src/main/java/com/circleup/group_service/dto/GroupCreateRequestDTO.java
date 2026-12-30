@@ -20,13 +20,24 @@ public record GroupCreateRequestDTO(
         @Size(max = 255, message = "createdByUserId must be at most 255 characters")
         String createdByUserId,
 
-        GroupType groupType
+        GroupType groupType,
+
+        @Size(max = 512, message = "photoUrl must be at most 512 characters")
+        String photoUrl
 ) {
     public GroupCreateRequestDTO(String name, String description) {
-        this(name, description, null, GroupType.COMMON);
+        this(name, description, null, GroupType.COMMON, null);
     }
 
     public GroupCreateRequestDTO(String name, String description, String createdByUserId) {
-        this(name, description, createdByUserId, GroupType.COMMON);
+        this(name, description, createdByUserId, GroupType.COMMON, null);
+    }
+
+    public GroupCreateRequestDTO(String name, String description, String createdByUserId, GroupType groupType) {
+        this(name, description, createdByUserId, groupType, null);
+    }
+
+    public GroupCreateRequestDTO(String name, String description, String createdByUserId, String photoUrl) {
+        this(name, description, createdByUserId, GroupType.COMMON, photoUrl);
     }
 }
