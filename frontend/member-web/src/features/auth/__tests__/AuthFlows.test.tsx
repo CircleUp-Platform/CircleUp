@@ -188,12 +188,11 @@ describe('Member Web auth flows', () => {
       });
     });
     expect(tokenStorage.getAccessToken()).toBe('jwt-reg');
-    await waitFor(
-      () => {
-        expect(screen.getByRole('heading', { name: /welcome back/i })).toBeInTheDocument();
-      },
-      { timeout: 5000 },
-    );
+    await waitFor(() => {
+      expect(
+        screen.getByRole('heading', { name: /good (morning|afternoon|evening)/i }),
+      ).toBeInTheDocument();
+    });
   });
 
   it('redirects ROLE_ADMIN login on Member Web to Admin Portal instead of Member Dashboard', async () => {

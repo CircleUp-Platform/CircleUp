@@ -70,6 +70,41 @@ function Invoke-Api {
     }
 }
 
+function Get-SafeResponseDiagnostic([object]$Response) {
+    if ($null -eq $Response) { return "response=<null>" }
+    $status = $Response.Status
+    if ($null -eq $Response.Json) { return "status=$status json=<null>" }
+    $keys = @($Response.Json.PSObject.Properties.Name) -join ","
+    $code = $null
+    if ($Response.Json.PSObject.Properties["code"]) {
+        $code = [string]$Response.Json.code
+    }
+    if ($code) {
+        return "status=$status code=$code keys=[$keys]"
+    }
+    return "status=$status keys=[$keys]"
+}
+
+function Get-RequiredPresignedUrl {
+    param(
+        [string]$Name,
+        [object]$Response,
+        [int]$ExpectedStatus,
+        [string]$PropertyName
+    )
+    if ($null -eq $Response -or $Response.Status -ne $ExpectedStatus) {
+        return [pscustomobject]@{ Ok = $false; Url = $null; Detail = (Get-SafeResponseDiagnostic $Response) }
+    }
+    if ($null -eq $Response.Json -or -not $Response.Json.PSObject.Properties[$PropertyName]) {
+        return [pscustomobject]@{ Ok = $false; Url = $null; Detail = (Get-SafeResponseDiagnostic $Response) }
+    }
+    $urlValue = [string]$Response.Json.$PropertyName
+    if ([string]::IsNullOrWhiteSpace($urlValue)) {
+        return [pscustomobject]@{ Ok = $false; Url = $null; Detail = ("$PropertyName is empty; " + (Get-SafeResponseDiagnostic $Response)) }
+    }
+    return [pscustomobject]@{ Ok = $true; Url = $urlValue; Detail = "" }
+}
+
 $script:Passed = 0
 $script:Failed = 0
 function Assert-Status([string]$Name, [int]$Actual, [int]$Expected) {
@@ -255,11 +290,16 @@ try {
         caption = "E2E PNG"
     } -Token $ownerToken
     Assert-Status "Initiate presigned upload URL" $uInit.Status 201
-    $mediaId = $uInit.Json.mediaId
-    $putUrl = $uInit.Json.uploadUrl
+    $mediaId = if ($uInit.Json) { $uInit.Json.mediaId } else { $null }
+    $putCheck = Get-RequiredPresignedUrl -Name "Upload URL response" -Response $uInit -ExpectedStatus 201 -PropertyName "uploadUrl"
+    Assert-True "Upload URL response has valid uploadUrl" $putCheck.Ok $putCheck.Detail
 
-    $putResp = Invoke-WebRequest -Method PUT -Uri $putUrl -Body $pngBytes -ContentType "image/png" -UseBasicParsing -TimeoutSec 10
-    Assert-Status "PUT PNG to MinIO presigned URL" ([int]$putResp.StatusCode) 200
+    if ($putCheck.Ok) {
+        $putResp = Invoke-WebRequest -Method PUT -Uri $putCheck.Url -Body $pngBytes -ContentType "image/png" -UseBasicParsing -TimeoutSec 10
+        Assert-Status "PUT PNG to MinIO presigned URL" ([int]$putResp.StatusCode) 200
+    } else {
+        Assert-True "PUT PNG to MinIO presigned URL" $false "Skipped PUT because uploadUrl was missing or invalid"
+    }
 
     $uComp = Invoke-Api POST "/api/media/complete" @{ mediaId = $mediaId } -Token $ownerToken
     Assert-Status "Complete media upload" $uComp.Status 200
@@ -269,8 +309,14 @@ try {
     $dl = Invoke-Api GET "/api/media/$mediaId/download-url" -Token $inviteeToken
     Assert-Status "Generate download URL (member)" $dl.Status 200
     Assert-Status "Generate download URL (outsider forbidden)" (Invoke-Api GET "/api/media/$mediaId/download-url" -Token $outsiderToken).Status 403
-    $getResp = Invoke-WebRequest -Method GET -Uri $dl.Json.downloadUrl -UseBasicParsing -TimeoutSec 10
-    Assert-Status "GET PNG from MinIO presigned URL" ([int]$getResp.StatusCode) 200
+    $dlCheck = Get-RequiredPresignedUrl -Name "Download URL response" -Response $dl -ExpectedStatus 200 -PropertyName "downloadUrl"
+    Assert-True "Download URL response has valid downloadUrl" $dlCheck.Ok $dlCheck.Detail
+    if ($dlCheck.Ok) {
+        $getResp = Invoke-WebRequest -Method GET -Uri $dlCheck.Url -UseBasicParsing -TimeoutSec 10
+        Assert-Status "GET PNG from MinIO presigned URL" ([int]$getResp.StatusCode) 200
+    } else {
+        Assert-True "GET PNG from MinIO presigned URL" $false "Skipped GET because downloadUrl was missing or invalid"
+    }
 
     Write-Output "=== 6B. Location Service REST + WebSocket/STOMP ==="
     function Send-StompFrame([System.Net.WebSockets.ClientWebSocket]$Ws, [string]$Frame, [int]$TimeoutMs = 5000) {

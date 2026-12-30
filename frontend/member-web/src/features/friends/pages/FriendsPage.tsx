@@ -317,7 +317,7 @@ export function FriendsPage() {
     try {
       const conv = await chatApi.createOrGetDirect(userId);
       const started = await callsApi.startCall({ conversationId: conv.conversationId, callType });
-      navigate('/calls', { state: { activeCall: started, returnToChatId: conv.conversationId } });
+      navigate('/chat?tab=calls', { state: { activeCall: started, returnToChatId: conv.conversationId } });
     } catch (err) {
       setError(formatFriendlyError(err, 'Could not start the call right now.'));
     } finally {
@@ -996,7 +996,8 @@ export function FriendsPage() {
           </section>
         </div>
 
-        {/* 5. Right column (below on mobile): People you may know as 56px rows */}
+        {/* 5. Right column (below on mobile): People you may know (hidden when empty) */}
+        {(loadingSuggestions || peopleYouMayKnow.length > 0) && (
         <aside className="cu-friends__side-col" aria-label="People you may know">
           <h2 className="cu-friends__section-title">People you may know</h2>
           {loadingSuggestions ? (
@@ -1004,8 +1005,6 @@ export function FriendsPage() {
               <div className="cu-friends__skeleton-row" aria-hidden="true" />
               <div className="cu-friends__skeleton-row" aria-hidden="true" />
             </div>
-          ) : peopleYouMayKnow.length === 0 ? (
-            <p className="cu-friends__inline-empty">No suggestions right now.</p>
           ) : (
             <div className="cu-friends__rows">
               {peopleYouMayKnow.map((person) => {
@@ -1050,6 +1049,7 @@ export function FriendsPage() {
             </div>
           )}
         </aside>
+        )}
       </div>
 
       {/* 3-second auto-dismissing toast */}

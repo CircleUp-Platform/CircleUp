@@ -1,15 +1,18 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../../../app/providers/authContext';
 import { ApiClientError } from '../../../shared/api/apiError';
 import { EmptyState } from '../../../shared/components/EmptyState';
+import { ArrowLeftIcon } from '../../../shared/components/Icons';
 import { StatusNotice } from '../../../shared/components/StatusNotice';
 import { callsApi } from '../../calls/api/callsApi';
-import type { AcceptedCallNavigationState } from '../../calls/components/IncomingCallListener';
-import type { CallSessionResponse } from '../../calls/types';
+import { useActiveCall } from '../../calls/context/ActiveCallContext';
+import type { CallHistoryItem, CallSessionResponse } from '../../calls/types';
+import { CallsHistoryPanel } from '../components/CallsHistoryPanel';
 import { friendsApi } from '../../friends/api/friendsApi';
 import type { FriendSummary } from '../../friends/types';
 import { groupsApi } from '../../groups/api/groupsApi';
+import { GroupPhoto } from '../../groups/components/GroupPhoto';
 import type { GroupSummary } from '../../groups/types';
 import {
   formatMemberDisplayName,
@@ -354,7 +357,6 @@ function PrivateAttachmentView({
 
 export function ChatPage() {
   const { user } = useAuth();
-  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const [conversations, setConversations] = useState<ConversationResponse[]>([]);
   const [groups, setGroups] = useState<GroupSummary[]>([]);
@@ -388,6 +390,11 @@ export function ChatPage() {
   const [forwardMsgIds, setForwardMsgIds] = useState<string[] | null>(null);
   const [viewer, setViewer] = useState<{ msg: MessageResponse; url: string } | null>(null);
   const [listTab, setListTab] = useState<'all' | 'direct' | 'groups'>('all');
+  const [mainTab, setMainTab] = useState<'chats' | 'calls'>(() =>
+    searchParams.get('tab') === 'calls' ? 'calls' : 'chats',
+  );
+  const [missedCallsCount, setMissedCallsCount] = useState(0);
+  const { joinWithResponse } = useActiveCall();
   const [memberProfileId, setMemberProfileId] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [loadingMessages, setLoadingMessages] = useState(false);
@@ -466,19 +473,105 @@ export function ChatPage() {
 
   const groupNameById = useMemo(() => {
     const map = new Map<string, string>();
-    groups.forEach((g) => map.set(g.groupId, g.name));
+    groups.forEach((g) => {
+      if (g.groupId && g.name) {
+        map.set(g.groupId.toLowerCase(), g.name);
+      }
+    });
     return map;
   }, [groups]);
+
+  // Lazily fetch names for any GROUP conversation whose groupId isn't in `groups` yet
+  useEffect(() => {
+    const missingIds = Array.from(
+      new Set(
+        conversations
+          .filter((c) => c.type === 'GROUP' && c.groupId && !groupNameById.has(c.groupId.toLowerCase()))
+          .map((c) => c.groupId as string),
+      ),
+    );
+    if (missingIds.length === 0) return;
+    let cancelled = false;
+    void Promise.allSettled(missingIds.map((id) => groupsApi.getGroupById(id))).then((results) => {
+      if (cancelled) return;
+      const fetched: GroupSummary[] = [];
+      for (const r of results) {
+        if (r.status === 'fulfilled' && r.value?.groupId) {
+          fetched.push({
+            groupId: r.value.groupId,
+            name: r.value.name,
+            description: r.value.description,
+            createdByUserId: r.value.createdByUserId,
+            createdAt: r.value.createdAt,
+          });
+        }
+      }
+      if (fetched.length > 0) {
+        setGroups((prev) => {
+          const seen = new Set(prev.map((g) => g.groupId.toLowerCase()));
+          const additions = fetched.filter((g) => !seen.has(g.groupId.toLowerCase()));
+          return additions.length > 0 ? [...prev, ...additions] : prev;
+        });
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [conversations, groupNameById]);
 
   const getConversationTitle = useCallback(
     (c: ConversationResponse) => {
       if (c.type === 'GROUP' && c.groupId) {
-        return groupNameById.get(c.groupId) ?? 'Group Conversation';
+        return groupNameById.get(c.groupId.toLowerCase()) ?? 'Group chat';
       }
       const other = c.participants.find((p) => p.userId !== user?.id);
       return other ? formatMemberDisplayName(other.userId, profiles) : 'Direct Message';
     },
     [groupNameById, profiles, user?.id],
+  );
+
+  const groupPhotoById = useMemo(() => {
+    const map = new Map<string, string>();
+    groups.forEach((g) => {
+      if (g.photoUrl) {
+        map.set(g.groupId.toLowerCase(), g.photoUrl);
+      }
+    });
+    return map;
+  }, [groups]);
+
+  const getConversationAvatar = useCallback(
+    (c: ConversationResponse, size = 40) => {
+      const title = getConversationTitle(c);
+      if (c.type === 'GROUP' && c.groupId) {
+        return (
+          <GroupPhoto
+            photoUrl={groupPhotoById.get(c.groupId.toLowerCase()) ?? null}
+            name={title}
+            size={size}
+          />
+        );
+      }
+      const other = c.participants.find((p) => p.userId !== user?.id);
+      const profile = other ? profiles[other.userId] : undefined;
+      const avatarUrl = profile?.profileImage?.trim();
+      if (avatarUrl) {
+        return (
+          <img
+            src={avatarUrl}
+            alt={title}
+            className="cu-chat__avatar"
+            style={{ width: size, height: size, objectFit: 'cover' }}
+          />
+        );
+      }
+      return (
+        <span className="cu-chat__avatar" style={{ width: size, height: size }}>
+          {getInitial(title)}
+        </span>
+      );
+    },
+    [getConversationTitle, groupPhotoById, profiles, user?.id],
   );
 
   const isDirectOtherOnline = useCallback(
@@ -1179,13 +1272,7 @@ export function ChatPage() {
         setNotice('User is currently busy on another call.');
         return;
       }
-      const navState: AcceptedCallNavigationState = {
-        acceptedCall: resp,
-        acceptedGroupName: getConversationTitle(selected),
-        acceptedNonce: Date.now(),
-        returnTo,
-      };
-      navigate('/calls', { state: navState });
+      void joinWithResponse(resp, { video: type === 'VIDEO', returnTo, title: getConversationTitle(selected) });
     } catch (err) {
       if (err instanceof ApiClientError && err.status === 403) {
         setNotice('Calls are only allowed between accepted friends or group members.');
@@ -1203,13 +1290,7 @@ export function ChatPage() {
     const returnTo = `/chat?conversationId=${encodeURIComponent(selected.conversationId)}`;
     try {
       const resp = await callsApi.joinCall(callId);
-      const navState: AcceptedCallNavigationState = {
-        acceptedCall: resp,
-        acceptedGroupName: getConversationTitle(selected),
-        acceptedNonce: Date.now(),
-        returnTo,
-      };
-      navigate('/calls', { state: navState });
+      void joinWithResponse(resp, { video: resp.call.callType === 'VIDEO', returnTo, title: getConversationTitle(selected) });
     } catch {
       setNotice('Unable to join the active call.');
     }
@@ -1301,41 +1382,105 @@ export function ChatPage() {
       >
         <aside className="cu-chat__sidebar">
           <div className="cu-chat__sidebar-header">
-            <div className="cu-chat__sidebar-top">
-              <h1 className="cu-chat__sidebar-title">Chats</h1>
-              <button type="button" className="cu-btn cu-btn--primary cu-btn--sm" onClick={() => setNewChatOpen(true)}>
-                New chat
+            <div className="cu-chat__main-tabs" role="tablist" aria-label="Chats and Calls">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mainTab === 'chats'}
+                className={`cu-chat__main-tab${mainTab === 'chats' ? ' cu-chat__main-tab--active' : ''}`}
+                onClick={() => {
+                  setMainTab('chats');
+                  if (searchParams.get('tab')) {
+                    const next = new URLSearchParams(searchParams);
+                    next.delete('tab');
+                    setSearchParams(next, { replace: true });
+                  }
+                }}
+              >
+                Chats
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mainTab === 'calls'}
+                className={`cu-chat__main-tab${mainTab === 'calls' ? ' cu-chat__main-tab--active' : ''}`}
+                onClick={() => {
+                  setMainTab('calls');
+                  const next = new URLSearchParams(searchParams);
+                  next.set('tab', 'calls');
+                  setSearchParams(next, { replace: true });
+                }}
+              >
+                <span>Calls</span>
+                {missedCallsCount > 0 && (
+                  <span className="cu-chat__missed-badge" aria-label={`${missedCallsCount} missed calls`}>
+                    {missedCallsCount > 99 ? '99+' : missedCallsCount}
+                  </span>
+                )}
               </button>
             </div>
-            <input
-              type="search"
-              className="cu-input"
-              aria-label="Filter conversations"
-              placeholder="Search conversations..."
-              value={filterQuery}
-              onChange={(e) => setFilterQuery(e.target.value)}
-            />
-            <div className="cu-chat__tabs" role="tablist" aria-label="Conversation filters">
-              {(['all', 'direct', 'groups'] as const).map((tab) => {
-                const label = tab === 'all' ? 'All' : tab === 'direct' ? 'Direct' : 'Groups';
-                const count = tabUnreadCounts[tab];
-                return (
-                  <button
-                    key={tab}
-                    type="button"
-                    role="tab"
-                    aria-selected={listTab === tab}
-                    className={`cu-chat__tab${listTab === tab ? ' cu-chat__tab--active' : ''}`}
-                    onClick={() => setListTab(tab)}
-                  >
-                    <span>{label}</span>
-                    {count > 0 && <span className="cu-chat__unread">{count > 99 ? '99+' : count}</span>}
+
+            {mainTab === 'chats' && (
+              <>
+                <div className="cu-chat__sidebar-top">
+                  <h1 className="cu-chat__sidebar-title">Chats</h1>
+                  <button type="button" className="cu-btn cu-btn--primary cu-btn--sm" onClick={() => setNewChatOpen(true)}>
+                    New chat
                   </button>
-                );
-              })}
-            </div>
+                </div>
+                <input
+                  type="search"
+                  className="cu-input"
+                  aria-label="Filter conversations"
+                  placeholder="Search conversations..."
+                  value={filterQuery}
+                  onChange={(e) => setFilterQuery(e.target.value)}
+                />
+                <div className="cu-chat__tabs" role="tablist" aria-label="Conversation filters">
+                  {(['all', 'direct', 'groups'] as const).map((tab) => {
+                    const label = tab === 'all' ? 'All' : tab === 'direct' ? 'Direct' : 'Groups';
+                    const count = tabUnreadCounts[tab];
+                    return (
+                      <button
+                        key={tab}
+                        type="button"
+                        role="tab"
+                        aria-selected={listTab === tab}
+                        className={`cu-chat__tab${listTab === tab ? ' cu-chat__tab--active' : ''}`}
+                        onClick={() => setListTab(tab)}
+                      >
+                        <span>{label}</span>
+                        {count > 0 && <span className="cu-chat__unread">{count > 99 ? '99+' : count}</span>}
+                      </button>
+                    );
+                  })}
+                </div>
+              </>
+            )}
           </div>
 
+          {mainTab === 'calls' ? (
+            <CallsHistoryPanel
+              currentUserId={user?.id ?? ''}
+              onMissedCountChange={setMissedCallsCount}
+              onSelectConversation={(item: CallHistoryItem) => {
+                if (item.conversationId) {
+                  setSelectedId(item.conversationId);
+                  setMainTab('chats');
+                } else if (item.groupId) {
+                  void chatApi.createOrGetGroup(item.groupId).then((conv) => {
+                    setSelectedId(conv.conversationId);
+                    setMainTab('chats');
+                  }).catch(() => {});
+                } else if (item.counterpartUserId) {
+                  void chatApi.createOrGetDirect(item.counterpartUserId).then((conv) => {
+                    setSelectedId(conv.conversationId);
+                    setMainTab('chats');
+                  }).catch(() => {});
+                }
+              }}
+            />
+          ) : (
           <div className="cu-chat__list" role="list">
             {loading ? (
               <div style={{ padding: '0.85rem', display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
@@ -1366,7 +1511,7 @@ export function ChatPage() {
                     onClick={() => selectConversation(c.conversationId)}
                   >
                     <span className="cu-chat__avatar-wrap" aria-hidden="true">
-                      <span className="cu-chat__avatar">{getInitial(title)}</span>
+                      {getConversationAvatar(c, 40)}
                       {online && <span className="cu-chat__presence-dot" />}
                     </span>
                     <div className="cu-chat__item-body">
@@ -1403,6 +1548,7 @@ export function ChatPage() {
               })
             )}
           </div>
+          )}
         </aside>
 
         <div
@@ -1434,14 +1580,15 @@ export function ChatPage() {
                 <div className="cu-chat__header-left">
                   <button
                     type="button"
-                    className="cu-btn cu-btn--secondary cu-btn--sm cu-chat__back"
+                    className="cu-chat__icon-btn cu-chat__back"
                     onClick={() => setSelectedId(null)}
                     aria-label="Back to conversations"
+                    title="Back to conversations"
                   >
-                    Back
+                    <ArrowLeftIcon size={18} />
                   </button>
                   <span className="cu-chat__avatar-wrap" aria-hidden="true">
-                    <span className="cu-chat__avatar">{getInitial(getConversationTitle(selected))}</span>
+                    {getConversationAvatar(selected, 40)}
                     {isDirectOtherOnline(selected) && <span className="cu-chat__presence-dot" />}
                   </span>
                   <div style={{ minWidth: 0 }}>
@@ -2017,7 +2164,16 @@ export function ChatPage() {
                       }}
                     >
                       <span className="cu-chat__avatar-wrap" aria-hidden="true">
-                        <span className="cu-chat__avatar cu-chat__avatar--sm">{getInitial(name)}</span>
+                        {profiles[p.userId]?.profileImage ? (
+                          <img
+                            src={profiles[p.userId]?.profileImage ?? ''}
+                            alt={name}
+                            className="cu-chat__avatar cu-chat__avatar--sm"
+                            style={{ objectFit: 'cover' }}
+                          />
+                        ) : (
+                          <span className="cu-chat__avatar cu-chat__avatar--sm">{getInitial(name)}</span>
+                        )}
                         {online && <span className="cu-chat__presence-dot" />}
                       </span>
                       <span>{name}{p.userId === user?.id ? ' (You)' : ''}</span>
@@ -2231,14 +2387,7 @@ export function ChatPage() {
                     setMemberProfileId(null);
                     void callsApi.startCall({ recipientUserId: id, callType: 'AUDIO' }).then((resp) => {
                       if (resp.livekitToken) {
-                        navigate('/calls', {
-                          state: {
-                            acceptedCall: resp,
-                            acceptedGroupName: formatMemberDisplayName(id, profiles),
-                            acceptedNonce: Date.now(),
-                            returnTo: `/chat${selectedId ? `?conversationId=${encodeURIComponent(selectedId)}` : ''}`,
-                          } satisfies AcceptedCallNavigationState,
-                        });
+                        void joinWithResponse(resp, { video: false });
                       } else {
                         setNotice('User is currently busy on another call.');
                       }
@@ -2255,14 +2404,7 @@ export function ChatPage() {
                     setMemberProfileId(null);
                     void callsApi.startCall({ recipientUserId: id, callType: 'VIDEO' }).then((resp) => {
                       if (resp.livekitToken) {
-                        navigate('/calls', {
-                          state: {
-                            acceptedCall: resp,
-                            acceptedGroupName: formatMemberDisplayName(id, profiles),
-                            acceptedNonce: Date.now(),
-                            returnTo: `/chat${selectedId ? `?conversationId=${encodeURIComponent(selectedId)}` : ''}`,
-                          } satisfies AcceptedCallNavigationState,
-                        });
+                        void joinWithResponse(resp, { video: true });
                       } else {
                         setNotice('User is currently busy on another call.');
                       }

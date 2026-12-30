@@ -290,7 +290,7 @@ describe('MediaAlbumsPage', () => {
       expect(screen.getByText('College Trip')).toBeInTheDocument();
     });
 
-    fireEvent.click(screen.getByRole('tab', { name: 'All Group Media' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'All photos' }));
     await waitFor(() => {
       expect(screen.getByText('beach.png')).toBeInTheDocument();
     });

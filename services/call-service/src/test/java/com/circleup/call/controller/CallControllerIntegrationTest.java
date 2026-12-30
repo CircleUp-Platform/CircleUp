@@ -133,23 +133,20 @@ class CallControllerIntegrationTest {
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$[0].id").value(callId));
 
-		// Leave call -> 200
+		// Creator leaving a group call ends it for everyone -> status LEFT, call ENDED, rejoin rejected 409
 		mockMvc.perform(post("/api/calls/" + callId + "/leave")
 						.header("Authorization", "Bearer " + ownerJwt))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.status").value("LEFT"));
 
-		// Rejoin -> 200
-		mockMvc.perform(post("/api/calls/" + callId + "/join")
-						.header("Authorization", "Bearer " + ownerJwt))
-				.andExpect(status().isOk())
-				.andExpect(jsonPath("$.livekitToken").value("lk-jwt"));
-
-		// End call -> 200
-		mockMvc.perform(post("/api/calls/" + callId + "/end")
+		mockMvc.perform(get("/api/calls/" + callId)
 						.header("Authorization", "Bearer " + ownerJwt))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.status").value("ENDED"));
+
+		mockMvc.perform(post("/api/calls/" + callId + "/join")
+						.header("Authorization", "Bearer " + ownerJwt))
+				.andExpect(status().isConflict());
 	}
 
 	@Test

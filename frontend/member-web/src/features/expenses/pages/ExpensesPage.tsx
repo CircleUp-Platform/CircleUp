@@ -38,12 +38,15 @@ export interface ExpensesPageProps {
   members?: readonly ExpenseMemberOption[];
   /** Optional current user ID override; defaults to authenticated user ID when signed in. */
   currentUserId?: string;
+  /** When embedded inside a Circle tab, hides the redundant page heading. */
+  embedded?: boolean;
 }
 
 export function ExpensesPage({
   groupId: propGroupId,
   members: propMembers,
   currentUserId: propCurrentUserId,
+  embedded = false,
 }: ExpensesPageProps) {
   const { groupId: paramGroupId } = useParams<{ groupId?: string }>();
   const [searchParams] = useSearchParams();
@@ -644,23 +647,35 @@ export function ExpensesPage({
 
   return (
     <div className="cu-expenses-page">
-      <header className="cu-expenses-header">
-        <div>
-          <h1 className="cu-expenses-title">
-            {resolvedGroupDetails ? `${resolvedGroupDetails.name} — Expenses` : 'Group Expenses'}
-          </h1>
-          <p className="cu-muted cu-expenses-subtitle">
-            Track shared expenses, inspect who owes whom, simplify debts, and record settlements.
-          </p>
+      {!embedded ? (
+        <header className="cu-expenses-header">
+          <div>
+            <h1 className="cu-expenses-title">
+              {resolvedGroupDetails ? `${resolvedGroupDetails.name} — Expenses` : 'Group Expenses'}
+            </h1>
+            <p className="cu-muted cu-expenses-subtitle">
+              Track shared expenses, inspect who owes whom, simplify debts, and record settlements.
+            </p>
+          </div>
+          <button
+            type="button"
+            className="cu-btn cu-btn--primary"
+            onClick={handleOpenCreate}
+          >
+            Add Expense
+          </button>
+        </header>
+      ) : (
+        <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+          <button
+            type="button"
+            className="cu-btn cu-btn--primary cu-btn--sm"
+            onClick={handleOpenCreate}
+          >
+            Add Expense
+          </button>
         </div>
-        <button
-          type="button"
-          className="cu-btn cu-btn--primary"
-          onClick={handleOpenCreate}
-        >
-          Add Expense
-        </button>
-      </header>
+      )}
 
       {!resolvedContextGroupId && (
         <section className="cu-card" aria-label="Group selection">

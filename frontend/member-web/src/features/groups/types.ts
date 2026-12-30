@@ -11,7 +11,7 @@
  * - POST   /api/groups/{groupId}/leave                 -> 204
  */
 export type GroupStatus = 'ACTIVE' | 'ARCHIVED';
-export type GroupRole = 'OWNER' | 'MEMBER';
+export type GroupRole = 'OWNER' | 'ADMIN' | 'MEMBER';
 
 export interface GroupMember {
   userId: string;
@@ -23,6 +23,7 @@ export interface GroupSummary {
   groupId: string;
   name: string;
   description: string | null;
+  photoUrl?: string | null;
   createdByUserId: string;
   createdAt: string | null;
   status?: GroupStatus;
@@ -34,6 +35,7 @@ export interface GroupDetails {
   groupId: string;
   name: string;
   description: string | null;
+  photoUrl?: string | null;
   createdByUserId: string;
   createdAt: string | null;
   members: GroupMember[];
@@ -45,12 +47,14 @@ export interface GroupDetails {
 export interface CreateGroupRequest {
   name: string;
   description?: string;
+  photoUrl?: string | null;
   createdByUserId?: string;
 }
 
 export interface UpdateGroupRequest {
   name?: string;
   description?: string;
+  photoUrl?: string | null;
 }
 
 export interface UpdateMemberRoleRequest {

@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AuthProvider } from '../../../app/providers/AuthProvider';
+import { ActiveCallProvider } from '../../calls/context/ActiveCallContext';
 import { ApiClientError } from '../../../shared/api/apiError';
 import { callsApi } from '../../calls/api/callsApi';
 import { friendsApi } from '../../friends/api/friendsApi';
@@ -123,7 +124,9 @@ describe('ChatPage', () => {
             user: { id: 'user-1', email: 'alice@example.com', roles: ['ROLE_USER'] },
           }}
         >
-          <ChatPage />
+          <ActiveCallProvider>
+            <ChatPage />
+          </ActiveCallProvider>
         </AuthProvider>
       </MemoryRouter>,
     );

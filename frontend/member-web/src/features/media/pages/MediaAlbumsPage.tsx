@@ -19,6 +19,7 @@ import {
 
 interface MediaAlbumsPageProps {
   initialGroupId?: string;
+  embedded?: boolean;
 }
 
 function presentAlbumsError(error: unknown, fallback: string): {
@@ -65,7 +66,7 @@ function presentAlbumsError(error: unknown, fallback: string): {
   };
 }
 
-export function MediaAlbumsPage({ initialGroupId }: MediaAlbumsPageProps) {
+export function MediaAlbumsPage({ initialGroupId, embedded = false }: MediaAlbumsPageProps) {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const auth = useContext(AuthContext);
@@ -325,22 +326,35 @@ export function MediaAlbumsPage({ initialGroupId }: MediaAlbumsPageProps) {
 
   return (
     <div className="cu-stack">
-      <PageHeader
-        title="Media Albums"
-        subtitle="Browse shared group albums, create new collections, and upload photos."
-        actions={
-          activeGroupId ? (
-            <button
-              type="button"
-              className="cu-btn cu-btn--primary cu-btn--sm"
-              onClick={() => setShowCreateForm((prev) => !prev)}
-            >
-              {showCreateForm ? 'Cancel' : 'New Album'}
-            </button>
-          ) : undefined
-        }
-      />
+      {!embedded ? (
+        <PageHeader
+          title="Media Albums"
+          subtitle="Browse shared group albums, create new collections, and upload photos."
+          actions={
+            activeGroupId ? (
+              <button
+                type="button"
+                className="cu-btn cu-btn--primary cu-btn--sm"
+                onClick={() => setShowCreateForm((prev) => !prev)}
+              >
+                {showCreateForm ? 'Cancel' : 'New Album'}
+              </button>
+            ) : undefined
+          }
+        />
+      ) : activeGroupId ? (
+        <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+          <button
+            type="button"
+            className="cu-btn cu-btn--primary cu-btn--sm"
+            onClick={() => setShowCreateForm((prev) => !prev)}
+          >
+            {showCreateForm ? 'Cancel' : 'New Album'}
+          </button>
+        </div>
+      ) : null}
 
+      {!embedded && (
       <section className="cu-card" aria-label="Group selection">
         {groupsError && (
           <StatusNotice title="Could not load groups" message={groupsError} tone="warning" />
@@ -386,6 +400,7 @@ export function MediaAlbumsPage({ initialGroupId }: MediaAlbumsPageProps) {
           </select>
         </div>
       </section>
+      )}
 
       {actionError && (
         <StatusNotice
@@ -494,7 +509,7 @@ export function MediaAlbumsPage({ initialGroupId }: MediaAlbumsPageProps) {
               void fetchGroupMedia(activeGroupId, 0);
             }}
           >
-            All Group Media
+            All photos
           </button>
         </div>
       )}

@@ -1,5 +1,6 @@
 package com.circleup.call.controller;
 
+import com.circleup.call.dto.CallHistoryPageResponse;
 import com.circleup.call.dto.CallJoinResponse;
 import com.circleup.call.dto.CallParticipantResponse;
 import com.circleup.call.dto.CallSessionResponse;
@@ -53,6 +54,16 @@ public class CallController {
 			throw new IllegalStateException("Call signaling service is unavailable.");
 		}
 		return signalingService.subscribe(actorId);
+	}
+
+	@GetMapping("/history")
+	public ResponseEntity<CallHistoryPageResponse> getCallHistory(
+			@org.springframework.web.bind.annotation.RequestParam(name = "page", defaultValue = "0") int page,
+			@org.springframework.web.bind.annotation.RequestParam(name = "size", defaultValue = "20") int size,
+			Authentication authentication
+	) {
+		UUID actorId = UUID.fromString(authentication.getName());
+		return ResponseEntity.ok(callService.getCallHistory(actorId, page, size));
 	}
 
 	@GetMapping("/incoming")

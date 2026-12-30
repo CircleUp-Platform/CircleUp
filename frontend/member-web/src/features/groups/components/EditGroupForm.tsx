@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import type { GroupDetails, UpdateGroupRequest } from '../types';
+import { GroupPhotoPicker } from './GroupPhoto';
 
 /** Mirrors Group Service validation limits (name 255, description 2000). */
 const NAME_MAX_LENGTH = 255;
@@ -8,7 +9,12 @@ const DESCRIPTION_MAX_LENGTH = 2000;
 interface EditGroupFormProps {
   group: GroupDetails;
   updating: boolean;
-  onUpdate: (groupId: string, request: UpdateGroupRequest) => void;
+  onUpdate: (
+    groupId: string,
+    request: UpdateGroupRequest,
+    photoBlob?: Blob | null,
+    removePhoto?: boolean,
+  ) => void;
   onCancel: () => void;
 }
 
@@ -29,6 +35,8 @@ export function EditGroupForm({
 }: EditGroupFormProps) {
   const [name, setName] = useState(group.name);
   const [description, setDescription] = useState(group.description ?? '');
+  const [photoBlob, setPhotoBlob] = useState<Blob | null>(null);
+  const [removePhoto, setRemovePhoto] = useState(false);
   const [errors, setErrors] = useState<EditGroupFormErrors>({});
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -52,10 +60,15 @@ export function EditGroupForm({
       return;
     }
 
-    onUpdate(group.groupId, {
-      name: name.trim(),
-      description: description.trim(),
-    });
+    onUpdate(
+      group.groupId,
+      {
+        name: name.trim(),
+        description: description.trim(),
+      },
+      photoBlob,
+      removePhoto,
+    );
   }
 
   return (
@@ -67,6 +80,19 @@ export function EditGroupForm({
         </p>
       </div>
       <form className="cu-form" onSubmit={handleSubmit} noValidate>
+        <div className="cu-field">
+          <span className="cu-label">Group photo</span>
+          <GroupPhotoPicker
+            currentPhotoUrl={group.photoUrl}
+            groupName={name}
+            disabled={updating}
+            onChange={(blob, removed) => {
+              setPhotoBlob(blob);
+              setRemovePhoto(removed);
+            }}
+          />
+        </div>
+
         <div className="cu-field">
           <div className="cu-field-label-row">
             <label className="cu-label" htmlFor="edit-group-name">

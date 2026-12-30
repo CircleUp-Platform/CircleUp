@@ -1134,3 +1134,750 @@
     animation: none !important;
   }
 }
+
+/* =========================================================================
+   Redesigned Active Call Stage, Floating Mini Window, Return Bar & Plan Panel
+   ========================================================================= */
+
+.cu-call-return-bar {
+  position: fixed;
+  top: 0.65rem;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 980;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.35rem 0.45rem 0.35rem 0.9rem;
+  border-radius: 999px;
+  background: #0f766e;
+  color: #ffffff;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28);
+  font-size: 0.84rem;
+  font-weight: 600;
+}
+
+.cu-call-return-bar__main {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  padding: 0.15rem 0.2rem;
+}
+
+.cu-call-return-bar__pulse {
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 999px;
+  background: #4ade80;
+  box-shadow: 0 0 0 3px rgba(74, 222, 128, 0.28);
+}
+
+.cu-call-return-bar__timer {
+  font-variant-numeric: tabular-nums;
+  opacity: 0.92;
+}
+
+.cu-call-return-bar__actions {
+  display: inline-flex;
+  gap: 0.25rem;
+}
+
+.cu-call-return-bar__btn {
+  width: 1.9rem;
+  height: 1.9rem;
+  border-radius: 999px;
+  border: none;
+  background: rgba(255, 255, 255, 0.18);
+  color: #ffffff;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+.cu-call-return-bar__btn--hangup {
+  background: #e5484d;
+}
+
+/* Draggable Floating Mini Window */
+.cu-call-pip {
+  position: fixed;
+  right: 1rem;
+  bottom: 4.75rem;
+  z-index: 975;
+  width: 220px;
+  border-radius: 0.9rem;
+  overflow: hidden;
+  background: #062624;
+  color: #f8fafc;
+  border: 1px solid rgba(20, 184, 166, 0.28);
+  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.42);
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+}
+
+.cu-call-pip__media {
+  position: relative;
+  height: 120px;
+  background: #0a3a36;
+  overflow: hidden;
+}
+
+.cu-call-pip__media video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.cu-call-pip__fallback {
+  width: 100%;
+  height: 100%;
+  display: grid;
+  place-items: center;
+  font-size: 1.5rem;
+  font-weight: 700;
+  color: #e2e8f0;
+  background: linear-gradient(135deg, #134e4a, #0f172a);
+}
+
+.cu-call-pip__fallback img {
+  width: 56px;
+  height: 56px;
+  border-radius: 999px;
+  object-fit: cover;
+}
+
+.cu-call-pip__timer {
+  position: absolute;
+  top: 0.4rem;
+  left: 0.45rem;
+  padding: 0.12rem 0.45rem;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.72);
+  font-size: 0.7rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.cu-call-pip__bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem;
+  padding: 0.4rem 0.55rem;
+}
+
+.cu-call-pip__name {
+  font-size: 0.76rem;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cu-call-pip__controls {
+  display: inline-flex;
+  gap: 0.25rem;
+}
+
+.cu-call-pip__btn {
+  width: 1.8rem;
+  height: 1.8rem;
+  border-radius: 999px;
+  border: none;
+  background: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+.cu-call-pip__btn--hangup {
+  background: #e5484d;
+}
+
+/* Full-screen Call Stage — Deep Teal Theme */
+.cu-stage {
+  position: fixed;
+  inset: 0;
+  z-index: 960;
+  background: radial-gradient(circle at 30% 20%, #0b3b37 0%, #062624 58%, #041918 100%);
+  color: #f8fafc;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.cu-stage__top {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.9rem 1.15rem;
+  background: linear-gradient(180deg, rgba(4, 25, 24, 0.88), transparent);
+  transition: opacity 220ms ease, transform 220ms ease;
+}
+
+.cu-stage__chrome--hidden {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.cu-stage__meta {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.cu-stage__round-sm {
+  width: 2.3rem;
+  height: 2.3rem;
+  border-radius: 999px;
+  border: none;
+  background: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+.cu-stage__title {
+  display: block;
+  font-size: 0.98rem;
+}
+
+.cu-stage__sub {
+  font-size: 0.78rem;
+  color: rgba(248, 250, 252, 0.78);
+  font-variant-numeric: tabular-nums;
+}
+
+.cu-stage__plan-btn {
+  padding: 0.48rem 0.95rem;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  background: rgba(13, 148, 136, 0.88);
+  color: #ffffff;
+  font-weight: 600;
+  font-size: 0.84rem;
+  cursor: pointer;
+}
+
+.cu-stage__canvas {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  padding: 0.65rem;
+}
+
+.cu-stage__two-person {
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+
+.cu-stage__grid {
+  width: 100%;
+  height: 100%;
+  display: grid;
+  gap: 0.55rem;
+  align-content: center;
+}
+
+.cu-stage__screenshare-layout {
+  width: 100%;
+  height: 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 200px;
+  gap: 0.6rem;
+}
+
+.cu-stage__screen-main {
+  position: relative;
+  border-radius: 0.85rem;
+  overflow: hidden;
+  background: #020617;
+}
+
+.cu-stage__screen-label {
+  position: absolute;
+  top: 0.75rem;
+  left: 0.75rem;
+  padding: 0.25rem 0.65rem;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.78);
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+
+.cu-stage__filmstrip {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  overflow-y: auto;
+}
+
+.cu-stage-tile {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-height: 120px;
+  border-radius: 0.85rem;
+  overflow: hidden;
+  background: #0a3532;
+  border: 2px solid transparent;
+  transition: border-color 150ms ease, box-shadow 150ms ease;
+}
+
+.cu-stage-tile--full {
+  height: 100%;
+}
+
+.cu-stage-tile--speaking {
+  border-color: #14b8a6;
+  box-shadow: 0 0 0 3px rgba(20, 184, 166, 0.35);
+}
+
+.cu-stage-tile--pinned {
+  border-color: #f59e0b;
+}
+
+.cu-stage-self-pip {
+  position: absolute;
+  right: 1rem;
+  bottom: 6.2rem;
+  width: 144px;
+  height: 196px;
+  min-height: 0;
+  z-index: 15;
+  border-radius: 0.85rem;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.45);
+  border: 2px solid rgba(255, 255, 255, 0.28);
+  cursor: grab;
+  touch-action: none;
+}
+
+.cu-stage-video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.cu-stage-video--contain {
+  object-fit: contain;
+}
+
+.cu-stage-video--mirror {
+  transform: scaleX(-1);
+}
+
+.cu-stage-avatar-view {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.65rem;
+  background: radial-gradient(circle at center, #0e4a45, #05201e);
+}
+
+.cu-stage-avatar {
+  width: 108px;
+  height: 108px;
+  border-radius: 999px;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  font-size: 2.2rem;
+  font-weight: 700;
+  background: linear-gradient(135deg, #0d9488, #d97706);
+  color: #ffffff;
+}
+
+.cu-stage-avatar--sm {
+  width: 56px;
+  height: 56px;
+  font-size: 1.2rem;
+}
+
+.cu-stage-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.cu-stage-avatar-name {
+  font-size: 1rem;
+  font-weight: 600;
+  color: #f8fafc;
+}
+
+.cu-stage-blur-pill {
+  position: absolute;
+  top: 0.5rem;
+  right: 0.5rem;
+  padding: 0.12rem 0.45rem;
+  border-radius: 999px;
+  background: rgba(13, 148, 136, 0.85);
+  font-size: 0.68rem;
+  font-weight: 600;
+}
+
+.cu-stage-tile-badges {
+  position: absolute;
+  left: 0.55rem;
+  bottom: 0.55rem;
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.cu-stage-name-chip {
+  padding: 0.18rem 0.55rem;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.72);
+  font-size: 0.76rem;
+  font-weight: 600;
+}
+
+.cu-stage-icon-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.4rem;
+  height: 1.4rem;
+  padding: 0 0.3rem;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.78);
+  font-size: 0.72rem;
+}
+
+.cu-stage-icon-chip--muted {
+  color: #f87171;
+}
+
+.cu-stage-icon-chip--weak {
+  color: #fbbf24;
+}
+
+.cu-stage__waiting {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: rgba(248, 250, 252, 0.78);
+  font-size: 1rem;
+  pointer-events: none;
+}
+
+/* Floating round controls */
+.cu-stage__controls {
+  position: absolute;
+  bottom: 1.25rem;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 25;
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.55rem 0.85rem;
+  border-radius: 999px;
+  background: rgba(4, 29, 27, 0.86);
+  backdrop-filter: blur(12px);
+  border: 1px solid rgba(45, 212, 191, 0.18);
+  transition: opacity 220ms ease;
+}
+
+.cu-ctrl-btn {
+  width: 50px;
+  height: 50px;
+  border-radius: 999px;
+  border: none;
+  background: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: transform 120ms ease, background 140ms ease;
+}
+
+.cu-ctrl-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.24);
+  transform: translateY(-1px);
+}
+
+.cu-ctrl-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+/* White circle with dark icon when mic or camera is OFF */
+.cu-ctrl-btn--off {
+  background: #ffffff;
+  color: #062624;
+}
+
+.cu-ctrl-btn--off:hover:not(:disabled) {
+  background: #e2e8f0;
+  color: #062624;
+}
+
+.cu-ctrl-btn--active {
+  background: #0d9488;
+  color: #ffffff;
+}
+
+.cu-ctrl-btn--hangup {
+  width: 56px;
+  height: 56px;
+  background: #e5484d;
+  color: #ffffff;
+}
+
+.cu-ctrl-btn--hangup:hover {
+  background: #dc2626 !important;
+}
+
+/* Popovers */
+.cu-stage__popover {
+  position: absolute;
+  bottom: 5.75rem;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 30;
+  border-radius: 0.9rem;
+  background: rgba(15, 23, 42, 0.94);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.45);
+}
+
+.cu-stage__popover--reactions {
+  display: flex;
+  gap: 0.35rem;
+  padding: 0.45rem 0.65rem;
+}
+
+.cu-stage__popover--reactions button {
+  font-size: 1.5rem;
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  padding: 0.25rem 0.35rem;
+  border-radius: 0.5rem;
+}
+
+.cu-stage__popover--reactions button:hover {
+  background: rgba(255, 255, 255, 0.14);
+  transform: scale(1.15);
+}
+
+.cu-stage__popover--more {
+  display: flex;
+  flex-direction: column;
+  min-width: 210px;
+  padding: 0.35rem;
+}
+
+.cu-stage__popover--more button {
+  border: none;
+  background: transparent;
+  color: #f8fafc;
+  font-size: 0.88rem;
+  text-align: left;
+  padding: 0.55rem 0.75rem;
+  border-radius: 0.55rem;
+  cursor: pointer;
+}
+
+.cu-stage__popover--more button:hover {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.cu-stage__popover-danger {
+  color: #fca5a5 !important;
+}
+
+/* Floating Emoji Reactions */
+@keyframes cu-reaction-rise {
+  0% { opacity: 0; transform: translateY(0) scale(0.7); }
+  15% { opacity: 1; transform: translateY(-24px) scale(1.1); }
+  100% { opacity: 0; transform: translateY(-240px) scale(1); }
+}
+
+.cu-stage__reactions {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 22;
+}
+
+.cu-stage__reaction-float {
+  position: absolute;
+  bottom: 6.5rem;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  animation: cu-reaction-rise 3.1s ease-out forwards;
+}
+
+.cu-stage__reaction-emoji {
+  font-size: 2.2rem;
+}
+
+.cu-stage__reaction-sender {
+  font-size: 0.68rem;
+  padding: 0.1rem 0.4rem;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.75);
+}
+
+/* Plan Together Side Panel / Mobile Bottom Sheet */
+.cu-plan-panel {
+  position: absolute;
+  top: 4.5rem;
+  right: 0.85rem;
+  bottom: 5.5rem;
+  width: 310px;
+  z-index: 28;
+  display: flex;
+  flex-direction: column;
+  border-radius: 0.95rem;
+  background: var(--cu-color-surface, #ffffff);
+  color: var(--cu-color-text, #111827);
+  border: 1px solid var(--cu-color-border, #e5e7eb);
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.4);
+  overflow: hidden;
+}
+
+.cu-plan-panel__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.75rem 0.95rem;
+  border-bottom: 1px solid var(--cu-color-border, #e5e7eb);
+}
+
+.cu-plan-panel__header h3 {
+  margin: 0;
+  font-size: 0.95rem;
+}
+
+.cu-plan-panel__close {
+  border: none;
+  background: transparent;
+  color: var(--cu-color-text-muted, #6b7280);
+  font-size: 1.4rem;
+  cursor: pointer;
+  line-height: 1;
+}
+
+.cu-plan-panel__tabs {
+  display: flex;
+  gap: 0.25rem;
+  padding: 0.45rem 0.65rem;
+  border-bottom: 1px solid var(--cu-color-border, #e5e7eb);
+}
+
+.cu-plan-panel__tab {
+  flex: 1;
+  border: none;
+  background: transparent;
+  color: var(--cu-color-text-muted, #6b7280);
+  font-size: 0.8rem;
+  font-weight: 600;
+  padding: 0.4rem 0.5rem;
+  border-radius: 0.5rem;
+  cursor: pointer;
+}
+
+.cu-plan-panel__tab--active {
+  background: rgba(13, 148, 136, 0.14);
+  color: #0d9488;
+}
+
+.cu-plan-panel__body {
+  padding: 0.85rem;
+  overflow-y: auto;
+  flex: 1;
+}
+
+.cu-plan-panel__form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+.cu-plan-panel__form input {
+  padding: 0.5rem 0.65rem;
+  border-radius: 0.55rem;
+  border: 1px solid var(--cu-color-border, #d1d5db);
+  background: var(--cu-color-surface, #ffffff);
+  color: var(--cu-color-text, #111827);
+  font-size: 0.86rem;
+}
+
+.cu-plan-panel__note {
+  margin: 0;
+  font-size: 0.8rem;
+  color: var(--cu-color-text-muted, #6b7280);
+}
+
+.cu-plan-panel__error {
+  margin: 0 0 0.5rem;
+  font-size: 0.8rem;
+  color: #dc2626;
+}
+
+.cu-plan-panel__success {
+  margin: 0 0 0.5rem;
+  font-size: 0.8rem;
+  color: #0d9488;
+  font-weight: 600;
+}
+
+@media (max-width: 720px) {
+  .cu-stage__controls {
+    gap: 0.35rem;
+    padding: 0.45rem 0.55rem;
+    max-width: calc(100% - 1rem);
+    overflow-x: auto;
+  }
+  .cu-ctrl-btn {
+    width: 44px;
+    height: 44px;
+    flex-shrink: 0;
+  }
+  .cu-ctrl-btn--hangup {
+    width: 48px;
+    height: 48px;
+  }
+  .cu-stage__screenshare-layout {
+    grid-template-columns: 1fr;
+    grid-template-rows: minmax(0, 1fr) 110px;
+  }
+  .cu-stage__filmstrip {
+    flex-direction: row;
+  }
+  .cu-plan-panel {
+    top: auto;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    width: 100%;
+    max-height: 62vh;
+    border-radius: 1rem 1rem 0 0;
+  }
+}

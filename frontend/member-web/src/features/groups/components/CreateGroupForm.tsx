@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import type { CreateGroupRequest } from '../types';
+import { GroupPhotoPicker } from './GroupPhoto';
 
 /** Mirrors Group Service validation limits (name 255, description 2000). */
 const NAME_MAX_LENGTH = 255;
@@ -8,7 +9,7 @@ const DESCRIPTION_MAX_LENGTH = 2000;
 interface CreateGroupFormProps {
   createdByUserId: string;
   creating: boolean;
-  onCreate: (request: CreateGroupRequest) => void;
+  onCreate: (request: CreateGroupRequest, photoBlob?: Blob | null) => void;
   onCancel: () => void;
 }
 
@@ -30,6 +31,7 @@ export function CreateGroupForm({
 }: CreateGroupFormProps) {
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
+  const [photoBlob, setPhotoBlob] = useState<Blob | null>(null);
   const [errors, setErrors] = useState<CreateGroupFormErrors>({});
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -53,11 +55,14 @@ export function CreateGroupForm({
       return;
     }
 
-    onCreate({
-      name: name.trim(),
-      description: description.trim().length > 0 ? description.trim() : undefined,
-      createdByUserId,
-    });
+    onCreate(
+      {
+        name: name.trim(),
+        description: description.trim().length > 0 ? description.trim() : undefined,
+        createdByUserId,
+      },
+      photoBlob,
+    );
   }
 
   return (
@@ -69,6 +74,15 @@ export function CreateGroupForm({
         </p>
       </div>
       <form className="cu-form" onSubmit={handleSubmit} noValidate>
+        <div className="cu-field">
+          <span className="cu-label">Group photo (optional)</span>
+          <GroupPhotoPicker
+            groupName={name}
+            disabled={creating}
+            onChange={(blob) => setPhotoBlob(blob)}
+          />
+        </div>
+
         <div className="cu-field">
           <div className="cu-field-label-row">
             <label className="cu-label" htmlFor="group-name">

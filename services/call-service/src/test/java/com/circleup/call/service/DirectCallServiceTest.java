@@ -4,6 +4,7 @@ import com.circleup.call.client.FriendshipClient;
 import com.circleup.call.client.FriendshipVerificationUnavailableException;
 import com.circleup.call.client.GroupMembershipClient;
 import com.circleup.call.client.NotificationEventPublisher;
+import com.circleup.call.dto.CallHistoryPageResponse;
 import com.circleup.call.dto.CallJoinResponse;
 import com.circleup.call.dto.CallSessionResponse;
 import com.circleup.call.dto.StartCallRequest;
@@ -26,8 +27,10 @@ import java.util.Optional;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -175,5 +178,70 @@ class DirectCallServiceTest {
 		List<CallSessionResponse> list = callService.listConversationCalls(aliceId, conversationId);
 		assertEquals(1, list.size());
 		assertEquals(callId, list.get(0).id());
+	}
+
+	@Test
+	void getCallHistoryReturnsPaginatedCallsWithCounterpartDetails() {
+		Instant now = Instant.now();
+		UUID outgoingId = UUID.randomUUID();
+		UUID missedId = UUID.randomUUID();
+		UUID groupCallId = UUID.randomUUID();
+		UUID missingSessionId = UUID.randomUUID();
+
+		CallSession outgoing = CallSession.createDirect(
+				outgoingId, aliceId, bobId, conversationId, "direct-out", CallType.AUDIO, now.minusSeconds(90));
+		outgoing.end(aliceId, now);
+		CallSession missed = CallSession.createDirect(
+				missedId, strangerId, aliceId, conversationId, "direct-in", CallType.VIDEO, now.minusSeconds(60));
+		CallSession groupCall = new CallSession(
+				groupCallId, UUID.randomUUID(), "Circle", strangerId, "group-call", CallType.VIDEO, now);
+		CallParticipant missedParticipation = new CallParticipant(UUID.randomUUID(), missedId, aliceId, now);
+		missedParticipation.markMissed(now);
+		when(callParticipantRepository.findByUserIdOrderByCreatedAtDesc(aliceId)).thenReturn(List.of(
+				new CallParticipant(UUID.randomUUID(), outgoingId, aliceId, now),
+				missedParticipation,
+				new CallParticipant(UUID.randomUUID(), groupCallId, aliceId, now),
+				new CallParticipant(UUID.randomUUID(), missingSessionId, aliceId, now),
+				new CallParticipant(UUID.randomUUID(), UUID.randomUUID(), aliceId, now)
+		));
+		when(callParticipantRepository.countByUserIdAndStatus(aliceId, ParticipantStatus.MISSED)).thenReturn(1L);
+		when(callSessionRepository.findAllById(any())).thenReturn(List.of(outgoing, missed, groupCall));
+		when(friendshipClient.findUserProfiles(any())).thenReturn(java.util.Map.of(
+				bobId, new FriendshipClient.UserDisplayProfile(bobId, "Bob", "bob.png")
+		));
+
+		CallHistoryPageResponse history = callService.getCallHistory(aliceId, 0, 4);
+
+		assertEquals(0, history.page());
+		assertEquals(4, history.size());
+		assertEquals(5, history.totalElements());
+		assertEquals(1L, history.missedCount());
+		assertTrue(history.hasNext());
+		assertEquals(3, history.items().size());
+		assertEquals("OUTGOING", history.items().get(0).direction());
+		assertEquals(90L, history.items().get(0).durationSeconds());
+		assertEquals("Bob", history.items().get(0).counterpartName());
+		assertEquals("bob.png", history.items().get(0).counterpartAvatarUrl());
+		assertEquals("MISSED", history.items().get(1).direction());
+		assertEquals("CircleUp user", history.items().get(1).counterpartName());
+		assertEquals("INCOMING", history.items().get(2).direction());
+		assertEquals("Group call", history.items().get(2).counterpartName());
+	}
+
+	@Test
+	void getCallHistoryClampsPaginationAndReturnsEmptyPage() {
+		when(callParticipantRepository.findByUserIdOrderByCreatedAtDesc(aliceId)).thenReturn(List.of());
+		when(callParticipantRepository.countByUserIdAndStatus(aliceId, ParticipantStatus.MISSED)).thenReturn(0L);
+
+		CallHistoryPageResponse history = callService.getCallHistory(aliceId, -1, 100);
+
+		assertEquals(0, history.page());
+		assertEquals(50, history.size());
+		assertEquals(0, history.totalElements());
+		assertEquals(0, history.items().size());
+		assertEquals(0L, history.missedCount());
+		assertFalse(history.hasNext());
+		verify(callSessionRepository, never()).findAllById(any());
+		verify(friendshipClient, never()).findUserProfiles(any());
 	}
 }

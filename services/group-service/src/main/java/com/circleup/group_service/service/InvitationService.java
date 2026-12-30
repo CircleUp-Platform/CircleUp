@@ -550,7 +550,8 @@ public class InvitationService {
 
     private boolean isOwner(String groupId, String userId) {
         return membershipRepository.findByGroupIdAndUserId(groupId, userId)
-                .map(m -> GroupService.ROLE_OWNER.equals(m.getRole()))
+                .map(m -> GroupService.ROLE_OWNER.equals(m.getRole())
+                        || GroupService.ROLE_ADMIN.equals(m.getRole()))
                 .orElse(false);
     }
 

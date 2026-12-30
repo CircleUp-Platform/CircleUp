@@ -2,7 +2,6 @@ import { render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
 import { AuthProvider } from '../providers/AuthProvider';
-import { REGISTERED_NAV_ITEMS, UPCOMING_NAV_GROUPS } from '../layout/navItems';
 import { AppRoutes } from '../routes';
 
 describe('Member Web AppRoutes', () => {
@@ -34,9 +33,9 @@ describe('Member Web AppRoutes', () => {
     );
 
     expect(
-      await screen.findByRole('heading', { name: /welcome back/i }, { timeout: 5000 }),
+      await screen.findByRole('heading', { name: /good (morning|afternoon|evening)/i }, { timeout: 5000 }),
     ).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: 'My Groups' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Your circles' })).toBeInTheDocument();
     expect(screen.queryByText(/Agent 2/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/Sprint 3/i)).not.toBeInTheDocument();
   });
@@ -81,7 +80,6 @@ describe('Member Web AppRoutes', () => {
     expect(
       await screen.findByRole('heading', { name: 'Media Albums' }, { timeout: 5000 }),
     ).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Media' })).toHaveAttribute('href', '/media');
   });
 
   it('mounts Profile, Groups, and Invitations routes using authenticated user.id without placeholder notices', () => {
@@ -142,11 +140,11 @@ describe('Member Web AppRoutes', () => {
     );
 
     expect(
-      await screen.findByRole('link', { name: 'Expenses' }, { timeout: 5000 }),
-    ).toHaveAttribute('href', '/expenses');
+      await screen.findByRole('heading', { name: 'Group Expenses' }, { timeout: 5000 }),
+    ).toBeInTheDocument();
   });
 
-  it('protects /location for unauthenticated visitors, allows ROLE_USER, and promotes Location nav item', async () => {
+  it('protects /location for unauthenticated visitors and allows ROLE_USER', async () => {
     const { unmount } = render(
       <MemoryRouter initialEntries={['/location']}>
         <AuthProvider>
@@ -174,10 +172,5 @@ describe('Member Web AppRoutes', () => {
     expect(
       await screen.findByRole('heading', { name: 'Location Sharing' }, { timeout: 5000 }),
     ).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Location' })).toHaveAttribute('href', '/location');
-    expect(REGISTERED_NAV_ITEMS.some((item) => item.to === '/location' && item.label === 'Location')).toBe(true);
-    expect(
-      UPCOMING_NAV_GROUPS.flatMap((group) => group.items).some((item) => item.label === 'Location'),
-    ).toBe(false);
   });
 });

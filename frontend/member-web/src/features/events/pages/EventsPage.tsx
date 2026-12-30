@@ -33,12 +33,15 @@ export interface EventsPageProps {
   members?: readonly EventMemberOption[];
   /** Optional current user ID override; defaults to authenticated user ID when signed in. */
   currentUserId?: string;
+  /** When embedded inside a Circle tab, hides the redundant page heading. */
+  embedded?: boolean;
 }
 
 export function EventsPage({
   groupId: propGroupId,
   members: propMembers,
   currentUserId: propCurrentUserId,
+  embedded = false,
 }: EventsPageProps) {
   const { groupId: paramGroupId } = useParams<{ groupId?: string }>();
   const [searchParams] = useSearchParams();
@@ -129,11 +132,15 @@ export function EventsPage({
       .listGroupsForMember(targetMemberId)
       .then((groups) => {
         if (!cancelled) {
+          const list = Array.isArray(groups) ? groups : [];
           setGroupsState({
             memberUserId: targetMemberId,
-            items: groups,
+            items: list,
             unavailable: false,
           });
+          if (list.length > 0 && !submittedGroupId) {
+            setSubmittedGroupId(list[0].groupId);
+          }
         }
       })
       .catch(() => {
@@ -474,25 +481,37 @@ export function EventsPage({
 
   return (
     <div className="cu-events-page">
-      <header className="cu-events-header">
-        <div>
-          <h1 className="cu-events-title">
-            {resolvedGroupDetails
-              ? `${resolvedGroupDetails.name} — Events`
-              : 'Group Events'}
-          </h1>
-          <p className="cu-muted cu-events-subtitle">
-            Schedule group events, collect RSVPs, and track attendee capacity.
-          </p>
+      {!embedded ? (
+        <header className="cu-events-header">
+          <div>
+            <h1 className="cu-events-title">
+              {resolvedGroupDetails
+                ? `${resolvedGroupDetails.name} — Events`
+                : 'Group Events'}
+            </h1>
+            <p className="cu-muted cu-events-subtitle">
+              Schedule group events, collect RSVPs, and track attendee capacity.
+            </p>
+          </div>
+          <button
+            type="button"
+            className="cu-btn cu-btn--primary"
+            onClick={handleOpenCreate}
+          >
+            Create Event
+          </button>
+        </header>
+      ) : (
+        <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+          <button
+            type="button"
+            className="cu-btn cu-btn--primary cu-btn--sm"
+            onClick={handleOpenCreate}
+          >
+            Create Event
+          </button>
         </div>
-        <button
-          type="button"
-          className="cu-btn cu-btn--primary"
-          onClick={handleOpenCreate}
-        >
-          Create Event
-        </button>
-      </header>
+      )}
 
       {!resolvedContextGroupId && (
         <section className="cu-card" aria-label="Group selection">

@@ -68,6 +68,7 @@ export function AddFriendModal({
   onClose: () => void;
 }) {
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const requestSeqRef = useRef(0);
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<UserSearchResult[]>([]);
   const [searching, setSearching] = useState(false);
@@ -121,42 +122,52 @@ export function AddFriendModal({
     [onStatusesLoaded],
   );
 
-  // Debounced search-as-you-type (3+ chars name or exact email)
+  // Debounced search-as-you-type (300ms, AbortController + sequence guard to avoid flicker/stale results)
   useEffect(() => {
     const q = query.trim();
     if (q.length < 3) return;
-    let cancelled = false;
+
+    const seq = ++requestSeqRef.current;
+    const controller = new AbortController();
     const timer = window.setTimeout(() => {
       setSearching(true);
       void (async () => {
         try {
-          const found = await searchUsers(q, 20);
-          if (cancelled) return;
+          const found = await searchUsers(q, 20, controller.signal);
+          if (controller.signal.aborted || seq !== requestSeqRef.current) return;
           setResults(found);
           setAttempted(true);
-          await fetchStatuses(found.map((u) => u.userId));
+          setSearching(false);
+          // Fetch friendship statuses without blocking or flashing the result cards.
+          void fetchStatuses(found.map((u) => u.userId));
         } catch (err) {
-          if (cancelled) return;
+          if (controller.signal.aborted || seq !== requestSeqRef.current) return;
+          if (err && typeof err === 'object' && 'name' in err && (err.name === 'CanceledError' || err.name === 'AbortError')) {
+            return;
+          }
           setResults([]);
           setAttempted(true);
           setSearchError(formatSearchError(err));
-        } finally {
-          if (!cancelled) setSearching(false);
+          setSearching(false);
         }
       })();
     }, 300);
+
     return () => {
-      cancelled = true;
+      controller.abort();
       window.clearTimeout(timer);
     };
   }, [query, fetchStatuses]);
 
   const handleQueryChange = (nextQuery: string) => {
     setQuery(nextQuery);
-    setResults([]);
-    setSearching(false);
-    setAttempted(false);
     setSearchError(null);
+    if (nextQuery.trim().length === 0) {
+      requestSeqRef.current += 1;
+      setResults([]);
+      setSearching(false);
+      setAttempted(false);
+    }
   };
 
   async function handleGenerateInvite() {
@@ -229,33 +240,39 @@ export function AddFriendModal({
               <input
                 ref={inputRef}
                 type="search"
-                aria-label="Search by name or exact email"
-                placeholder="Search by name or exact email..."
+                aria-label="Search by name, email, or user ID"
+                placeholder="Search by name, email, or user ID..."
                 value={query}
                 onChange={(e) => handleQueryChange(e.target.value)}
               />
             </div>
             <p className="cu-friends__privacy-note">
-              Min 3 characters for name, or exact email. Non-friends' emails are never shown.
+              Search by name, email (partial allowed), or user ID (min 3 characters). Non-friends&apos; emails are never shown.
             </p>
 
             {(searchError || queryValidationError) && (
               <p className="cu-fmodal__error">{searchError || queryValidationError}</p>
             )}
 
-            {searching && (
+            {searching && results.length === 0 && (
               <div className="cu-fadd__results">
                 <div className="cu-friends__skeleton-row" aria-hidden="true" />
                 <div className="cu-friends__skeleton-row" aria-hidden="true" />
               </div>
             )}
 
+            {searching && results.length > 0 && (
+              <p className="cu-friends__privacy-note" role="status" aria-live="polite" style={{ margin: 0 }}>
+                Updating results...
+              </p>
+            )}
+
             {!searching && attempted && results.length === 0 && !searchError && !queryValidationError && (
               <p className="cu-friends__inline-empty">No results found.</p>
             )}
 
-            {!searching && results.length > 0 && (
-              <div className="cu-fadd__results">
+            {results.length > 0 && (
+              <div className="cu-fadd__results" style={searching ? { opacity: 0.72, transition: 'opacity 150ms ease' } : undefined}>
                 {results.map((u) => {
                   const displayName = u.fullName || 'CircleUp Member';
                   const rel = statusesByUserId[u.userId];

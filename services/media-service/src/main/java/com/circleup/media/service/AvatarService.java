@@ -25,6 +25,7 @@ public class AvatarService {
 
 	public static final int AVATAR_SIZE = 512;
 	private static final String AVATAR_PREFIX = "avatars/";
+	private static final String GROUP_PHOTO_PREFIX = "group-photos/";
 	private static final String OUTPUT_CONTENT_TYPE = "image/png";
 	private static final Pattern SAFE_FILENAME = Pattern.compile(
 			"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\\.png$"
@@ -81,6 +82,53 @@ public class AvatarService {
 			return Optional.empty();
 		}
 		return storageClient.getObjectBytes(AVATAR_PREFIX + filename);
+	}
+
+	public GroupPhotoUploadResult uploadGroupPhoto(UUID groupId, byte[] rawBytes) {
+		if (groupId == null) {
+			throw new IllegalArgumentException("Group ID is required.");
+		}
+		byte[] processedPng = validateAndProcessImage(rawBytes, "Group photo");
+		String filename = UUID.randomUUID() + ".png";
+		String objectKey = GROUP_PHOTO_PREFIX + groupId + "/" + filename;
+
+		storageClient.putObject(objectKey, processedPng, OUTPUT_CONTENT_TYPE);
+		return new GroupPhotoUploadResult(
+				"/api/media/groups/" + groupId + "/photo/" + filename,
+				OUTPUT_CONTENT_TYPE,
+				processedPng.length
+		);
+	}
+
+	public Optional<byte[]> getGroupPhotoBytes(UUID groupId, String filename) {
+		if (groupId == null || filename == null || !SAFE_FILENAME.matcher(filename).matches()) {
+			return Optional.empty();
+		}
+		return storageClient.getObjectBytes(GROUP_PHOTO_PREFIX + groupId + "/" + filename);
+	}
+
+	private byte[] validateAndProcessImage(byte[] rawBytes, String label) {
+		if (rawBytes == null || rawBytes.length == 0) {
+			throw new IllegalArgumentException("Please select an image file to upload.");
+		}
+		if (rawBytes.length > maxSizeBytes) {
+			long maxMb = Math.max(1L, Math.round(maxSizeBytes / (1024.0 * 1024.0)));
+			throw new AvatarPayloadTooLargeException(
+					label + " must be " + maxMb + " MB or smaller."
+			);
+		}
+		if (!hasAllowedMagicBytes(rawBytes)) {
+			throw new IllegalArgumentException(
+					"Only JPG, PNG, and WebP image files are allowed."
+			);
+		}
+		BufferedImage decoded = decodeImage(rawBytes);
+		if (decoded == null) {
+			throw new IllegalArgumentException(
+					"Unable to process this image. Please upload a valid JPG, PNG, or WebP file."
+			);
+		}
+		return resizeCenterCropToPng(decoded);
 	}
 
 	private BufferedImage decodeImage(byte[] rawBytes) {
@@ -161,6 +209,9 @@ public class AvatarService {
 	}
 
 	public record AvatarUploadResult(String avatarUrl, String contentType, long sizeBytes) {
+	}
+
+	public record GroupPhotoUploadResult(String photoUrl, String contentType, long sizeBytes) {
 	}
 
 	public static class AvatarPayloadTooLargeException extends RuntimeException {

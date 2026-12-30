@@ -5,6 +5,8 @@ import {
   BellIcon,
   BrandMarkIcon,
   CalendarIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
   CloseIcon,
   HomeIcon,
   ImageIcon,
@@ -12,14 +14,21 @@ import {
   MailIcon,
   MapPinIcon,
   MenuIcon,
-  MessageSquareIcon,
+  NavChatsIcon,
+  NavCirclesIcon,
+  NavFriendsIcon,
+  NavHomeIcon,
   PhoneIcon,
+  SettingsIcon,
   UserIcon,
-  UsersIcon,
   WalletIcon,
 } from '../../shared/components/Icons';
-import { ThemeSwitcher } from '../../shared/components/ThemeSwitcher';
+import { NotificationBellButton } from '../../features/notifications/components/NotificationBellPanel';
+import { FloatingCallShell } from '../../features/calls/components/FloatingCallShell';
 import { IncomingCallListener } from '../../features/calls/components/IncomingCallListener';
+import { ActiveCallProvider } from '../../features/calls/context/ActiveCallContext';
+import { chatApi } from '../../features/chat/api/chatApi';
+import { fetchCurrentUserProfile } from '../../features/profile/api/profileApi';
 import { useAuth } from '../providers/authContext';
 import {
   MOBILE_NAV_ITEMS,
@@ -28,14 +37,28 @@ import {
   type NavIconKey,
 } from './navItems';
 
-function renderNavIcon(icon: NavIconKey, size = 17) {
+const SIDEBAR_COLLAPSED_KEY = 'circleup:sidebar-collapsed';
+
+function readInitialCollapsed(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    const saved = window.localStorage.getItem(SIDEBAR_COLLAPSED_KEY);
+    if (saved === 'true') return true;
+    if (saved === 'false') return false;
+  } catch {
+    // ignore storage errors
+  }
+  return window.innerWidth <= 1024;
+}
+
+function renderNavIcon(icon: NavIconKey, size = 17, filled = false) {
   switch (icon) {
     case 'home':
-      return <HomeIcon size={size} />;
+      return <NavHomeIcon size={size} filled={filled} />;
     case 'profile':
-      return <UserIcon size={size} />;
+      return <NavFriendsIcon size={size} filled={filled} />;
     case 'groups':
-      return <UsersIcon size={size} />;
+      return <NavCirclesIcon size={size} filled={filled} />;
     case 'invitations':
       return <MailIcon size={size} />;
     case 'expenses':
@@ -43,7 +66,7 @@ function renderNavIcon(icon: NavIconKey, size = 17) {
     case 'events':
       return <CalendarIcon size={size} />;
     case 'chat':
-      return <MessageSquareIcon size={size} />;
+      return <NavChatsIcon size={size} filled={filled} />;
     case 'media':
       return <ImageIcon size={size} />;
     case 'location':
@@ -54,6 +77,10 @@ function renderNavIcon(icon: NavIconKey, size = 17) {
       return <PhoneIcon size={size} />;
     case 'reports':
       return <ActivityIcon size={size} />;
+    case 'settings':
+      return <SettingsIcon size={size} />;
+    default:
+      return <HomeIcon size={size} />;
   }
 }
 
@@ -67,17 +94,24 @@ function getPageTitle(pathname: string): string {
   if (pathname === '/events' || /^\/groups\/[^/]+\/events\/?$/.test(pathname)) {
     return 'Events';
   }
+  if (pathname.startsWith('/circles/')) {
+    return 'Circle';
+  }
   switch (pathname) {
     case '/':
+    case '/home':
     case '/dashboard':
     case '/workspace':
       return 'Home';
     case '/profile':
       return 'Profile';
+    case '/settings':
+      return 'Settings';
     case '/friends':
       return 'Friends';
+    case '/circles':
     case '/groups':
-      return 'Groups';
+      return 'Circles';
     case '/invitations':
       return 'Invitations';
     case '/media':
@@ -85,9 +119,11 @@ function getPageTitle(pathname: string): string {
     case '/events':
       return 'Events';
     case '/chat':
-      return 'Chat';
+      return 'Chats';
     case '/calls':
       return 'Calls';
+    case '/location':
+      return 'Location';
     case '/notifications':
       return 'Notifications';
     case '/reports':
@@ -109,10 +145,72 @@ export function AppLayout() {
   const navigate = useNavigate();
   const location = useLocation();
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [collapsed, setCollapsed] = useState<boolean>(readInitialCollapsed);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
+  const [profileName, setProfileName] = useState<string>('');
+  const [profileImage, setProfileImage] = useState<string>('');
+  const [chatUnread, setChatUnread] = useState<number>(0);
   const userMenuRef = useRef<HTMLDivElement | null>(null);
 
   const pageTitle = getPageTitle(location.pathname);
+
+  useEffect(() => {
+    if (!isAuthenticated || !user?.id) return;
+    let cancelled = false;
+    chatApi
+      .listConversations()
+      .then((list) => {
+        if (cancelled) return;
+        const total = list.reduce((sum, c) => sum + (Number(c.unreadCount) || 0), 0);
+        setChatUnread(total);
+      })
+      .catch(() => {
+        // non-fatal
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isAuthenticated, user?.id, location.pathname]);
+
+  useEffect(() => {
+    if (!isAuthenticated || !user?.id) return;
+    let cancelled = false;
+    fetchCurrentUserProfile()
+      .then((p) => {
+        if (cancelled) return;
+        setProfileName(p.fullName?.trim() || '');
+        setProfileImage(p.profileImage?.trim() || '');
+      })
+      .catch(() => {
+        // non-fatal: fall back to email initial
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isAuthenticated, user?.id]);
+
+  useEffect(() => {
+    const mq = window.matchMedia('(max-width: 1024px)');
+    const onResize = (e: MediaQueryListEvent) => {
+      if (e.matches) {
+        setCollapsed(true);
+      }
+    };
+    mq.addEventListener('change', onResize);
+    return () => mq.removeEventListener('change', onResize);
+  }, []);
+
+  function toggleCollapsed() {
+    setCollapsed((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(SIDEBAR_COLLAPSED_KEY, String(next));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  }
 
   useEffect(() => {
     if (!userMenuOpen) return;
@@ -121,8 +219,17 @@ export function AppLayout() {
         setUserMenuOpen(false);
       }
     }
+    function handleKey(event: KeyboardEvent) {
+      if (event.key === 'Escape') {
+        setUserMenuOpen(false);
+      }
+    }
     document.addEventListener('mousedown', handleOutsideClick);
-    return () => document.removeEventListener('mousedown', handleOutsideClick);
+    document.addEventListener('keydown', handleKey);
+    return () => {
+      document.removeEventListener('mousedown', handleOutsideClick);
+      document.removeEventListener('keydown', handleKey);
+    };
   }, [userMenuOpen]);
 
   function handleSignOut() {
@@ -137,8 +244,24 @@ export function AppLayout() {
     setDrawerOpen(false);
   }
 
+  const displayInitial = profileName
+    ? profileName.charAt(0).toUpperCase()
+    : user
+      ? getUserInitial(user.email)
+      : 'M';
+
+  const shellClassName = collapsed ? 'cu-shell cu-shell--collapsed' : 'cu-shell';
+  const sidebarClassName = [
+    'cu-sidebar',
+    drawerOpen ? 'cu-sidebar--open' : '',
+    collapsed ? 'cu-sidebar--collapsed' : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+
   return (
-    <div className="cu-shell">
+    <ActiveCallProvider>
+    <div className={shellClassName}>
       <div
         className={drawerOpen ? 'cu-sidebar-backdrop cu-sidebar-backdrop--open' : 'cu-sidebar-backdrop'}
         onClick={closeDrawer}
@@ -146,15 +269,30 @@ export function AppLayout() {
       />
 
       <aside
-        className={drawerOpen ? 'cu-sidebar cu-sidebar--open' : 'cu-sidebar'}
+        className={sidebarClassName}
         aria-label="Primary navigation"
       >
+        <button
+          type="button"
+          className="cu-sidebar-edge-toggle"
+          onClick={toggleCollapsed}
+          aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+          title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+        >
+          {collapsed ? <ChevronRightIcon size={14} /> : <ChevronLeftIcon size={14} />}
+        </button>
+
         <div className="cu-sidebar-header">
-          <Link to="/dashboard" className="cu-brand cu-brand--inverse" onClick={closeDrawer}>
+          <Link
+            to="/dashboard"
+            className="cu-brand cu-brand--inverse cu-sidebar-brand"
+            onClick={closeDrawer}
+            title={collapsed ? 'CircleUp' : undefined}
+          >
             <span className="cu-brand-mark">
-              <BrandMarkIcon size={17} />
+              <BrandMarkIcon size={18} />
             </span>
-            <span>CircleUp</span>
+            <span className="cu-sidebar-brand-text">CircleUp</span>
           </Link>
           <button
             type="button"
@@ -166,29 +304,49 @@ export function AppLayout() {
           </button>
         </div>
 
-        <nav className="cu-nav">
+        <nav className="cu-nav cu-sidebar-nav">
           <div className="cu-nav-group">
-            {REGISTERED_NAV_ITEMS.map((item) => (
-              <NavLink
-                key={item.to}
-                to={item.to}
-                end={item.to === '/dashboard'}
-                onClick={closeDrawer}
-                className={({ isActive }) =>
-                  isActive || (item.to === '/dashboard' && location.pathname === '/workspace')
-                    ? 'cu-nav-link cu-nav-link--active'
-                    : 'cu-nav-link'
-                }
-              >
-                {renderNavIcon(item.icon)}
-                <span>{item.label}</span>
-              </NavLink>
-            ))}
+            {REGISTERED_NAV_ITEMS.map((item) => {
+              const showBadge = item.icon === 'chat' && chatUnread > 0;
+              return (
+                <NavLink
+                  key={item.to}
+                  to={item.to}
+                  end={item.to === '/dashboard'}
+                  onClick={closeDrawer}
+                  title={collapsed ? item.label : undefined}
+                  aria-label={showBadge ? `${item.label}, ${chatUnread} unread` : item.label}
+                  className={({ isActive }) =>
+                    isActive || (item.to === '/dashboard' && location.pathname === '/workspace')
+                      ? 'cu-nav-link cu-sidebar-nav-item cu-nav-link--active'
+                      : 'cu-nav-link cu-sidebar-nav-item'
+                  }
+                >
+                  {({ isActive }) => (
+                    <>
+                      <span className="cu-sidebar-icon-slot">
+                        {renderNavIcon(
+                          item.icon,
+                          24,
+                          isActive || (item.to === '/dashboard' && location.pathname === '/workspace'),
+                        )}
+                        {showBadge && (
+                          <span className="cu-sidebar-unread-badge" aria-hidden="true">
+                            {chatUnread > 99 ? '99+' : chatUnread}
+                          </span>
+                        )}
+                      </span>
+                      <span className="cu-sidebar-item-label">{item.label}</span>
+                    </>
+                  )}
+                </NavLink>
+              );
+            })}
           </div>
 
           {UPCOMING_NAV_GROUPS.map((group) => (
             <div key={group.section} className="cu-nav-group">
-              <div className="cu-nav-section">{group.section}</div>
+              <div className="cu-nav-section cu-sidebar-label">{group.section}</div>
               {group.items.map((item) => (
                 <span
                   key={item.label}
@@ -197,8 +355,8 @@ export function AppLayout() {
                   aria-disabled="true"
                 >
                   <span className="cu-nav-item-left">
-                    {renderNavIcon(item.icon)}
-                    <span>{item.label}</span>
+                    {renderNavIcon(item.icon, 22)}
+                    <span className="cu-sidebar-label">{item.label}</span>
                   </span>
                 </span>
               ))}
@@ -207,18 +365,79 @@ export function AppLayout() {
         </nav>
 
         {isAuthenticated && user && (
-          <div className="cu-sidebar-footer">
-            <Link to="/profile" className="cu-user-pill cu-user-pill--link" onClick={closeDrawer}>
-              <span className="cu-user-avatar" aria-hidden="true">
-                {getUserInitial(user.email)}
+          <div className="cu-sidebar-footer" ref={userMenuRef}>
+            <button
+              type="button"
+              className="cu-sidebar-profile-trigger"
+              aria-haspopup="menu"
+              aria-expanded={userMenuOpen}
+              aria-label="Account menu"
+              title={profileName || user.email}
+              onClick={() => setUserMenuOpen((open) => !open)}
+            >
+              <span className="cu-sidebar-avatar-circle">
+                {profileImage ? (
+                  <img
+                    src={profileImage}
+                    alt={profileName || user.email}
+                    className="cu-user-avatar cu-user-avatar--img"
+                  />
+                ) : (
+                  <span className="cu-user-avatar" aria-hidden="true">
+                    {displayInitial}
+                  </span>
+                )}
               </span>
-              <div className="cu-user-meta">
-                <span className="cu-user-email" title={user.email}>
-                  {user.email}
+              <span className="cu-sidebar-profile-meta">
+                <span className="cu-sidebar-profile-name">
+                  {profileName || user.email}
                 </span>
-                <span className="cu-user-role">Member profile</span>
+                <span className="cu-sidebar-profile-sub">View profile</span>
+              </span>
+            </button>
+            {userMenuOpen ? (
+              <div className="cu-sidebar-user-popover" role="menu">
+                <div className="cu-user-menu-header">
+                  {profileName && (
+                    <span className="cu-user-menu-name">{profileName}</span>
+                  )}
+                  <span className="cu-user-menu-email">{user.email}</span>
+                </div>
+                <Link
+                  to="/profile"
+                  role="menuitem"
+                  className="cu-user-menu-item"
+                  onClick={() => {
+                    setUserMenuOpen(false);
+                    closeDrawer();
+                  }}
+                >
+                  <UserIcon size={16} />
+                  <span>Profile</span>
+                </Link>
+                <Link
+                  to="/settings"
+                  role="menuitem"
+                  className="cu-user-menu-item"
+                  onClick={() => {
+                    setUserMenuOpen(false);
+                    closeDrawer();
+                  }}
+                >
+                  <SettingsIcon size={16} />
+                  <span>Settings</span>
+                </Link>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="cu-user-menu-item cu-user-menu-item--danger"
+                  onClick={handleSignOut}
+                >
+                  <LogOutIcon size={16} />
+                  <span>Sign Out</span>
+                </button>
               </div>
-            </Link>
+            ) : null}
           </div>
         )}
       </aside>
@@ -245,48 +464,8 @@ export function AppLayout() {
           </div>
 
           <div className="cu-topbar-actions">
-            <ThemeSwitcher />
             {isAuthenticated && user ? (
-              <div className="cu-user-menu" ref={userMenuRef}>
-                <button
-                  type="button"
-                  className="cu-user-menu-trigger"
-                  aria-haspopup="menu"
-                  aria-expanded={userMenuOpen}
-                  aria-label="Account menu"
-                  onClick={() => setUserMenuOpen((open) => !open)}
-                >
-                  <span className="cu-user-avatar cu-user-avatar--sm" aria-hidden="true">
-                    {getUserInitial(user.email)}
-                  </span>
-                  <span className="cu-topbar-user-email">{user.email}</span>
-                </button>
-                {userMenuOpen ? (
-                  <div className="cu-user-menu-popover" role="menu">
-                    <div className="cu-user-menu-header">
-                      <span className="cu-user-menu-email">{user.email}</span>
-                    </div>
-                    <Link
-                      to="/profile"
-                      role="menuitem"
-                      className="cu-user-menu-item"
-                      onClick={() => setUserMenuOpen(false)}
-                    >
-                      <UserIcon size={16} />
-                      <span>Profile</span>
-                    </Link>
-                    <button
-                      type="button"
-                      role="menuitem"
-                      className="cu-user-menu-item cu-user-menu-item--danger"
-                      onClick={handleSignOut}
-                    >
-                      <LogOutIcon size={16} />
-                      <span>Sign Out</span>
-                    </button>
-                  </div>
-                ) : null}
-              </div>
+              <NotificationBellButton userId={user.id} />
             ) : (
               <>
                 <Link to="/login" className="cu-btn cu-btn--ghost cu-btn--sm">
@@ -331,7 +510,9 @@ export function AppLayout() {
           </nav>
         )}
         {isAuthenticated && <IncomingCallListener />}
+        {isAuthenticated && <FloatingCallShell />}
       </div>
     </div>
+    </ActiveCallProvider>
   );
 }
