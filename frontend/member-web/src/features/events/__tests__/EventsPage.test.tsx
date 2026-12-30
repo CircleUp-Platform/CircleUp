@@ -165,14 +165,11 @@ describe('EventsPage', () => {
     ]);
     const listSpy = vi
       .spyOn(eventApi, 'listByGroup')
-      .mockResolvedValueOnce([SAMPLE_SUMMARY])
-      .mockResolvedValueOnce([]);
+      .mockImplementation(async (gid) => (gid === GROUP_ID ? [SAMPLE_SUMMARY] : []));
 
     renderEventsPage({ authenticatedUserId: USER_1, passMembers: false });
 
     const select = await screen.findByLabelText('Select Group');
-    fireEvent.change(select, { target: { value: GROUP_ID } });
-
     await waitFor(() => {
       expect(listSpy).toHaveBeenCalledWith(GROUP_ID);
     });
@@ -200,7 +197,7 @@ describe('EventsPage', () => {
         createdAt: null,
       },
     ]);
-    vi.spyOn(eventApi, 'listByGroup').mockRejectedValueOnce(
+    vi.spyOn(eventApi, 'listByGroup').mockRejectedValue(
       new ApiClientError({
         status: 403,
         message: 'User is not a member of this group.',
@@ -209,9 +206,7 @@ describe('EventsPage', () => {
 
     renderEventsPage({ authenticatedUserId: USER_1, passMembers: false });
 
-    const select = await screen.findByLabelText('Select Group');
-    fireEvent.change(select, { target: { value: GROUP_ID } });
-
+    await screen.findByLabelText('Select Group');
     expect(
       await screen.findByText('User is not a member of this group.'),
     ).toBeInTheDocument();

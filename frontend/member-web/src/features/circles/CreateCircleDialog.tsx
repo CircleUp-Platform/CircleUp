@@ -51,11 +51,6 @@ export function CreateCircleDialog({ open, onClose, onCreated }: CreateCircleDia
   useEffect(() => {
     if (!open) return;
     let cancelled = false;
-    setFriendsLoading(true);
-    setError(null);
-    setPartialWarnings([]);
-    setCreatedGroupId(null);
-
     friendsApi
       .listFriends(0, 50)
       .then(async (list) => {

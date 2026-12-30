@@ -43,10 +43,6 @@ export function AddMemberDialog({ open, group, onClose, onInvited }: AddMemberDi
 
   useEffect(() => {
     if (!open) return;
-    setSelectedIds(new Set());
-    setError(null);
-    setNotice(null);
-
     let cancelled = false;
     friendsApi
       .listFriends(0, 50)
@@ -89,11 +85,7 @@ export function AddMemberDialog({ open, group, onClose, onInvited }: AddMemberDi
   useEffect(() => {
     if (!open || tab !== 'email') return;
     const q = emailQuery.trim();
-    if (q.length < 3) {
-      setEmailResults([]);
-      setEmailSearching(false);
-      return;
-    }
+    if (q.length < 3) return;
     const seq = ++emailSeqRef.current;
     const controller = new AbortController();
     const timer = window.setTimeout(() => {

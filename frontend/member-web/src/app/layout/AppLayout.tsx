@@ -155,10 +155,7 @@ export function AppLayout() {
   const pageTitle = getPageTitle(location.pathname);
 
   useEffect(() => {
-    if (!isAuthenticated || !user?.id) {
-      setChatUnread(0);
-      return;
-    }
+    if (!isAuthenticated || !user?.id) return;
     let cancelled = false;
     chatApi
       .listConversations()
@@ -176,11 +173,7 @@ export function AppLayout() {
   }, [isAuthenticated, user?.id, location.pathname]);
 
   useEffect(() => {
-    if (!isAuthenticated || !user?.id) {
-      setProfileName('');
-      setProfileImage('');
-      return;
-    }
+    if (!isAuthenticated || !user?.id) return;
     let cancelled = false;
     fetchCurrentUserProfile()
       .then((p) => {

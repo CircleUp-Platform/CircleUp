@@ -42,6 +42,7 @@ export function CallsPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [activeGroupNameOverride, setActiveGroupNameOverride] = useState<string | null>(null);
+  const [renderNow] = useState(() => Date.now());
   const consumedNonceRef = useRef<number | null>(null);
   const consumedDirectIdRef = useRef<string | null>(null);
 
@@ -82,7 +83,10 @@ export function CallsPage() {
 
   useEffect(() => {
     if (!selectedGroupId) return;
-    void loadGroupCalls(selectedGroupId);
+    const t = window.setTimeout(() => {
+      void loadGroupCalls(selectedGroupId);
+    }, 0);
+    return () => window.clearTimeout(t);
   }, [selectedGroupId, loadGroupCalls]);
 
   // Accept incoming call navigation state
@@ -90,26 +94,29 @@ export function CallsPage() {
     const navState = location.state as (AcceptedCallNavigationState & DirectCallNavState) | null;
     if (!navState) return;
 
-    if (navState.acceptedCall && typeof navState.acceptedNonce === 'number') {
-      if (consumedNonceRef.current === navState.acceptedNonce) return;
-      consumedNonceRef.current = navState.acceptedNonce;
-      if (navState.acceptedGroupName) setActiveGroupNameOverride(navState.acceptedGroupName);
-      if (navState.acceptedCall.call.groupId) setSelectedGroupId(navState.acceptedCall.call.groupId);
-      void joinWithResponse(navState.acceptedCall, {
-        video: navState.acceptWithoutVideo ? false : navState.acceptedCall.call.callType === 'VIDEO',
-        returnTo: navState.returnTo ?? null,
-      });
-      return;
-    }
+    const t = window.setTimeout(() => {
+      if (navState.acceptedCall && typeof navState.acceptedNonce === 'number') {
+        if (consumedNonceRef.current === navState.acceptedNonce) return;
+        consumedNonceRef.current = navState.acceptedNonce;
+        if (navState.acceptedGroupName) setActiveGroupNameOverride(navState.acceptedGroupName);
+        if (navState.acceptedCall.call.groupId) setSelectedGroupId(navState.acceptedCall.call.groupId);
+        void joinWithResponse(navState.acceptedCall, {
+          video: navState.acceptWithoutVideo ? false : navState.acceptedCall.call.callType === 'VIDEO',
+          returnTo: navState.returnTo ?? null,
+        });
+        return;
+      }
 
-    if (navState.activeCall && navState.activeCall.call?.id) {
-      if (consumedDirectIdRef.current === navState.activeCall.call.id) return;
-      consumedDirectIdRef.current = navState.activeCall.call.id;
-      void joinWithResponse(navState.activeCall, {
-        video: navState.activeCall.call.callType === 'VIDEO',
-        returnTo: navState.returnToChatId ? `/chat` : null,
-      });
-    }
+      if (navState.activeCall && navState.activeCall.call?.id) {
+        if (consumedDirectIdRef.current === navState.activeCall.call.id) return;
+        consumedDirectIdRef.current = navState.activeCall.call.id;
+        void joinWithResponse(navState.activeCall, {
+          video: navState.activeCall.call.callType === 'VIDEO',
+          returnTo: navState.returnToChatId ? `/chat` : null,
+        });
+      }
+    }, 0);
+    return () => window.clearTimeout(t);
   }, [location.state, joinWithResponse]);
 
   async function handleStartCall(callType: CallType) {
@@ -232,7 +239,7 @@ export function CallsPage() {
             const myParticipant = c.participants?.find((p) => p.userId === user?.id);
             const iDeclined = myParticipant?.status === 'DECLINED';
             const startedMs = new Date(c.startedAt).getTime();
-            const endedMs = c.endedAt ? new Date(c.endedAt).getTime() : Date.now();
+            const endedMs = c.endedAt ? new Date(c.endedAt).getTime() : renderNow;
             const durSec = Math.max(0, Math.floor((endedMs - startedMs) / 1000));
             return (
               <article

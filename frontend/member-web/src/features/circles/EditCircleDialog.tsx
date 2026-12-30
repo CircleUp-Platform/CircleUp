@@ -44,13 +44,6 @@ export function EditCircleDialog({
 
   useEffect(() => {
     if (!open) return;
-    setName(group.name);
-    setDescription(group.description ?? '');
-    setPhotoBlob(null);
-    setRemovePhoto(false);
-    setError(null);
-    setNotice(null);
-
     let cancelled = false;
     const memberIds = new Set(group.members.map((m) => m.userId));
     friendsApi

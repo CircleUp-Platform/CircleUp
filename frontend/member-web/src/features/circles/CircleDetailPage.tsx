@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useAuth } from '../../app/providers/authContext';
 import { StatusNotice } from '../../shared/components/StatusNotice';
@@ -49,19 +49,6 @@ export function CircleDetailPage() {
   useEffect(() => {
     if (!groupId || !user?.id) return;
     let cancelled = false;
-    // Clear previous circle state immediately so stale data never flashes on switch.
-    setGroup(null);
-    setMemberInfoMap(new Map());
-    setConversationId(null);
-    setLatestMessages([]);
-    setNextEvent(null);
-    setMyBalance(0);
-    setWhoOwesWhom([]);
-    setPhotoThumbs([]);
-    setTotalPhotoCount(0);
-    setLoading(true);
-    setHydrating(true);
-    setError(null);
     groupsApi
       .getGroupById(groupId)
       .then(async (g) => {
@@ -135,11 +122,11 @@ export function CircleDetailPage() {
     };
   }, [groupId, user?.id]);
 
-  const myRole = useMemo(() => {
-    if (!group || !user?.id) return 'MEMBER';
-    return group.members.find((m) => m.userId === user.id)?.role ?? 'MEMBER';
-  }, [group, user?.id]);
-
+  const activeGroup = group && group.groupId === groupId ? group : null;
+  const myRole =
+    activeGroup && user?.id
+      ? (activeGroup.members.find((m) => m.userId === user.id)?.role ?? 'MEMBER')
+      : 'MEMBER';
   const canEdit = myRole === 'OWNER' || myRole === 'ADMIN';
 
   async function handleLeaveCircle() {

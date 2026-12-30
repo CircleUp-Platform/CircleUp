@@ -186,7 +186,9 @@ describe('Member Web auth flows', () => {
     });
     expect(tokenStorage.getAccessToken()).toBe('jwt-reg');
     await waitFor(() => {
-      expect(screen.getByRole('heading', { name: /welcome back/i })).toBeInTheDocument();
+      expect(
+        screen.getByRole('heading', { name: /good (morning|afternoon|evening)/i }),
+      ).toBeInTheDocument();
     });
   });
 

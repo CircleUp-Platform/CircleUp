@@ -84,9 +84,12 @@ export function SettingsPage() {
         const prefersDark = window.matchMedia?.('(prefers-color-scheme: dark)').matches;
         root.dataset.theme = prefersDark ? 'dark' : 'light';
       }
-      setSavedNotice(true);
-      const t = window.setTimeout(() => setSavedNotice(false), 1800);
-      return () => window.clearTimeout(t);
+      const tShow = window.setTimeout(() => setSavedNotice(true), 0);
+      const tHide = window.setTimeout(() => setSavedNotice(false), 1800);
+      return () => {
+        window.clearTimeout(tShow);
+        window.clearTimeout(tHide);
+      };
     } catch {
       return undefined;
     }

@@ -174,11 +174,16 @@ export function ActiveCallStage({
   }, [showMore, showPlan, showReactions]);
 
   useEffect(() => {
-    revealControls();
+    if (hideTimerRef.current !== null) window.clearTimeout(hideTimerRef.current);
+    hideTimerRef.current = window.setTimeout(() => {
+      if (!showReactions && !showMore && !showPlan) {
+        setControlsVisible(false);
+      }
+    }, 4000);
     return () => {
       if (hideTimerRef.current !== null) window.clearTimeout(hideTimerRef.current);
     };
-  }, [revealControls]);
+  }, [showMore, showPlan, showReactions]);
 
   // Browser Back shrinks the call to floating mini window instead of disconnecting
   useEffect(() => {

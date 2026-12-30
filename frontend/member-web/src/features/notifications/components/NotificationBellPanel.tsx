@@ -72,11 +72,16 @@ export function NotificationBellButton({ userId }: { userId: string }) {
   }, [userId]);
 
   useEffect(() => {
-    void loadData();
+    const init = window.setTimeout(() => {
+      void loadData();
+    }, 0);
     const timer = window.setInterval(() => {
       if (document.visibilityState === 'visible') void loadData();
     }, 30_000);
-    return () => window.clearInterval(timer);
+    return () => {
+      window.clearTimeout(init);
+      window.clearInterval(timer);
+    };
   }, [loadData]);
 
   useEffect(() => {

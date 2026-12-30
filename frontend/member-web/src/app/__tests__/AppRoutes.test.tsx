@@ -33,8 +33,10 @@ describe('Member Web AppRoutes', () => {
       </MemoryRouter>,
     );
 
-    expect(screen.getByRole('heading', { name: /welcome back/i })).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: 'My Groups' })).toBeInTheDocument();
+    expect(
+      screen.getByRole('heading', { name: /good (morning|afternoon|evening)/i }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Your circles' })).toBeInTheDocument();
     expect(screen.queryByText(/Agent 2/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/Sprint 3/i)).not.toBeInTheDocument();
   });
@@ -77,7 +79,7 @@ describe('Member Web AppRoutes', () => {
     );
 
     expect(screen.getByRole('heading', { name: 'Media Albums' })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Media' })).toHaveAttribute('href', '/media');
+    expect(screen.getByRole('link', { name: 'Circles' })).toHaveAttribute('href', '/circles');
   });
 
   it('mounts Profile, Groups, and Invitations routes using authenticated user.id without placeholder notices', () => {
@@ -137,7 +139,7 @@ describe('Member Web AppRoutes', () => {
       </MemoryRouter>,
     );
 
-    expect(screen.getByRole('link', { name: 'Expenses' })).toHaveAttribute('href', '/expenses');
+    expect(screen.getByRole('link', { name: 'Circles' })).toHaveAttribute('href', '/circles');
   });
 
   it('protects /location for unauthenticated visitors, allows ROLE_USER, and promotes Location nav item', () => {
@@ -166,8 +168,8 @@ describe('Member Web AppRoutes', () => {
     );
 
     expect(screen.getByRole('heading', { name: 'Location Sharing' })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Location' })).toHaveAttribute('href', '/location');
-    expect(REGISTERED_NAV_ITEMS.some((item) => item.to === '/location' && item.label === 'Location')).toBe(true);
+    expect(screen.getByRole('link', { name: 'Circles' })).toHaveAttribute('href', '/circles');
+    expect(REGISTERED_NAV_ITEMS.some((item) => item.to === '/circles' && item.label === 'Circles')).toBe(true);
     expect(
       UPCOMING_NAV_GROUPS.flatMap((group) => group.items).some((item) => item.label === 'Location'),
     ).toBe(false);

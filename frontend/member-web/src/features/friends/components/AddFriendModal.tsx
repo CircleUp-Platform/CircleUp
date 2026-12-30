@@ -74,6 +74,10 @@ export function AddFriendModal({
   const [searching, setSearching] = useState(false);
   const [attempted, setAttempted] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
+  const queryValidationError =
+    query.trim().length > 0 && query.trim().length < 3
+      ? 'Enter at least 3 characters for name search, or type an exact email.'
+      : null;
 
   const [inviteLinks, setInviteLinks] = useState<FriendInviteLink[]>([]);
   const [activeInviteUrl, setActiveInviteUrl] = useState<string | null>(null);
@@ -121,26 +125,10 @@ export function AddFriendModal({
   // Debounced search-as-you-type (300ms, AbortController + sequence guard to avoid flicker/stale results)
   useEffect(() => {
     const q = query.trim();
-    if (q.length === 0) {
-      requestSeqRef.current += 1;
-      setResults([]);
-      setAttempted(false);
-      setSearchError(null);
-      setSearching(false);
-      return;
-    }
-    if (q.length < 3) {
-      requestSeqRef.current += 1;
-      setAttempted(false);
-      setSearching(false);
-      setSearchError('Enter at least 3 characters to search by name, email, or user ID.');
-      return;
-    }
+    if (q.length < 3) return;
 
-    setSearchError(null);
     const seq = ++requestSeqRef.current;
     const controller = new AbortController();
-
     const timer = window.setTimeout(() => {
       setSearching(true);
       void (async () => {
@@ -170,6 +158,17 @@ export function AddFriendModal({
       window.clearTimeout(timer);
     };
   }, [query, fetchStatuses]);
+
+  const handleQueryChange = (nextQuery: string) => {
+    setQuery(nextQuery);
+    setSearchError(null);
+    if (nextQuery.trim().length === 0) {
+      requestSeqRef.current += 1;
+      setResults([]);
+      setSearching(false);
+      setAttempted(false);
+    }
+  };
 
   async function handleGenerateInvite() {
     setInviteBusy('create');
@@ -244,14 +243,16 @@ export function AddFriendModal({
                 aria-label="Search by name, email, or user ID"
                 placeholder="Search by name, email, or user ID..."
                 value={query}
-                onChange={(e) => setQuery(e.target.value)}
+                onChange={(e) => handleQueryChange(e.target.value)}
               />
             </div>
             <p className="cu-friends__privacy-note">
               Search by name, email (partial allowed), or user ID (min 3 characters). Non-friends&apos; emails are never shown.
             </p>
 
-            {searchError && <p className="cu-fmodal__error">{searchError}</p>}
+            {(searchError || queryValidationError) && (
+              <p className="cu-fmodal__error">{searchError || queryValidationError}</p>
+            )}
 
             {searching && results.length === 0 && (
               <div className="cu-fadd__results">
@@ -266,7 +267,7 @@ export function AddFriendModal({
               </p>
             )}
 
-            {!searching && attempted && results.length === 0 && !searchError && (
+            {!searching && attempted && results.length === 0 && !searchError && !queryValidationError && (
               <p className="cu-friends__inline-empty">No results found.</p>
             )}
 

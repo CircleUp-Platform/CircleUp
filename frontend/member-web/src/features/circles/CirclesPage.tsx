@@ -36,7 +36,6 @@ export function CirclesPage() {
   useEffect(() => {
     if (!user?.id) return;
     let cancelled = false;
-    setLoading(true);
     groupsApi
       .listGroupsForMember(user.id, showArchived)
       .then(async (list) => {
@@ -110,7 +109,10 @@ export function CirclesPage() {
               <input
                 type="checkbox"
                 checked={showArchived}
-                onChange={(e) => setShowArchived(e.target.checked)}
+                onChange={(e) => {
+                  setLoading(true);
+                  setShowArchived(e.target.checked);
+                }}
               />
               Show archived
             </label>

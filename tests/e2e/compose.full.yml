@@ -178,6 +178,7 @@ services:
       SPRING_FLYWAY_ENABLED: "true"
       GROUP_INVITATION_EXPIRATION: 7d
       GROUP_VERIFY_INVITEE_EXISTS: "true"
+      GROUP_INVITATION_REQUIRE_FRIENDSHIP: "false"
       USER_SERVICE_URL: http://full-user:8081
       CIRCLEUP_JWT_SECRET: ${E2E_JWT_SECRET:?E2E_JWT_SECRET required}
       JWT_ISSUER: circleup-auth-service

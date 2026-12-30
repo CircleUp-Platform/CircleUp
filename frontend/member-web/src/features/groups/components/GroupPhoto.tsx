@@ -62,19 +62,13 @@ export function GroupPhoto({ photoUrl, name, size = 40, className, style }: Grou
   const [src, setSrc] = useState<string | null>(() =>
     photoUrl ? (blobUrlCache.get(photoUrl) ?? null) : null,
   );
-  const [errored, setErrored] = useState(false);
+  const [erroredUrl, setErroredUrl] = useState<string | null>(null);
+  const errored = Boolean(photoUrl && erroredUrl === photoUrl);
 
   useEffect(() => {
-    setErrored(false);
-    if (!photoUrl) {
-      setSrc(null);
-      return;
-    }
+    if (!photoUrl) return;
     const cached = blobUrlCache.get(photoUrl);
-    if (cached) {
-      setSrc(cached);
-      return;
-    }
+    if (cached) return;
     let cancelled = false;
     void fetchAuthenticatedPhotoUrl(photoUrl).then((resolved) => {
       if (!cancelled) {
@@ -85,6 +79,8 @@ export function GroupPhoto({ photoUrl, name, size = 40, className, style }: Grou
       cancelled = true;
     };
   }, [photoUrl]);
+
+  const resolvedSrc = photoUrl ? (blobUrlCache.get(photoUrl) ?? src) : null;
 
   const baseStyle: CSSProperties = {
     width: size,
@@ -102,14 +98,14 @@ export function GroupPhoto({ photoUrl, name, size = 40, className, style }: Grou
     ...style,
   };
 
-  if (src && !errored) {
+  if (resolvedSrc && !errored) {
     return (
       <img
-        src={src}
+        src={resolvedSrc}
         alt={name || 'Group photo'}
         className={className}
         style={{ ...baseStyle, objectFit: 'cover' }}
-        onError={() => setErrored(true)}
+        onError={() => setErroredUrl(photoUrl ?? null)}
       />
     );
   }

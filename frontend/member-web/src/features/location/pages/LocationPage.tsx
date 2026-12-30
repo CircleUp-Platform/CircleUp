@@ -34,12 +34,7 @@ export function LocationPage({ groupId: propGroupId, embedded = false }: Locatio
   }
 
   useEffect(() => {
-    if (propGroupId) {
-      setSelectedGroupId(propGroupId);
-      setGroupsLoading(false);
-      return;
-    }
-    if (!user?.id) {
+    if (propGroupId || !user?.id) {
       return;
     }
 

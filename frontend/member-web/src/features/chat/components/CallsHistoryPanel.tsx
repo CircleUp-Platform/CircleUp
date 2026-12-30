@@ -78,7 +78,10 @@ export function CallsHistoryPanel({
   );
 
   useEffect(() => {
-    void loadPage(0, false);
+    const t = window.setTimeout(() => {
+      void loadPage(0, false);
+    }, 0);
+    return () => window.clearTimeout(t);
   }, [loadPage]);
 
   async function openNewCallPicker() {

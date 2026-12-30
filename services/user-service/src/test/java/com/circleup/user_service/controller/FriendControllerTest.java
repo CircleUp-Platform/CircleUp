@@ -8,6 +8,7 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -25,6 +26,10 @@ import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
+import com.circleup.user_service.dto.AcceptInviteResponseDTO;
+import com.circleup.user_service.dto.BlockedUserDTO;
+import com.circleup.user_service.dto.FavoriteToggleResponseDTO;
+import com.circleup.user_service.dto.FriendInviteLinkDTO;
 import com.circleup.user_service.dto.FriendRequestResponseDTO;
 import com.circleup.user_service.dto.FriendSummaryDTO;
 import com.circleup.user_service.dto.FriendshipCheckResponseDTO;
@@ -188,5 +193,58 @@ class FriendControllerTest {
         // Ensure UUID lookup remains unambiguous on /api/users/friends
         verify(friendService).unfriend(CALLER, OTHER);
         UUID.fromString(OTHER);
+    }
+
+    @Test
+    void blockInviteAndFavoriteEndpointsUseJwtSubject() throws Exception {
+        when(friendService.listBlockedUsers(CALLER))
+                .thenReturn(List.of(new BlockedUserDTO(OTHER, "Bob", null, NOW)));
+        when(friendService.createInviteLink(CALLER, 24))
+                .thenReturn(new FriendInviteLinkDTO(REQ_ID, "invite-token", NOW, false, NOW));
+        when(friendService.listInviteLinks(CALLER))
+                .thenReturn(List.of(new FriendInviteLinkDTO(REQ_ID, null, NOW, false, NOW)));
+        when(friendService.acceptInviteLink(CALLER, "invite-token"))
+                .thenReturn(new AcceptInviteResponseDTO(OTHER, "Bob", "REQUEST_SENT", REQ_ID));
+        when(friendService.setFavorite(CALLER, OTHER, true))
+                .thenReturn(new FavoriteToggleResponseDTO(OTHER, true));
+
+        mockMvc.perform(get("/api/users/friends/blocks")
+                        .with(jwt().jwt(j -> j.subject(CALLER))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].userId").value(OTHER));
+
+        mockMvc.perform(post("/api/users/friends/blocks/{userId}", OTHER)
+                        .with(jwt().jwt(j -> j.subject(CALLER))))
+                .andExpect(status().isNoContent());
+
+        mockMvc.perform(delete("/api/users/friends/blocks/{userId}", OTHER)
+                        .with(jwt().jwt(j -> j.subject(CALLER))))
+                .andExpect(status().isNoContent());
+
+        mockMvc.perform(post("/api/users/friends/invites")
+                        .with(jwt().jwt(j -> j.subject(CALLER)))
+                        .param("ttlHours", "24"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.token").value("invite-token"));
+
+        mockMvc.perform(get("/api/users/friends/invites")
+                        .with(jwt().jwt(j -> j.subject(CALLER))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].token").doesNotExist());
+
+        mockMvc.perform(delete("/api/users/friends/invites/{inviteId}", REQ_ID)
+                        .with(jwt().jwt(j -> j.subject(CALLER))))
+                .andExpect(status().isNoContent());
+
+        mockMvc.perform(post("/api/users/friends/invites/{token}/accept", "invite-token")
+                        .with(jwt().jwt(j -> j.subject(CALLER))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("REQUEST_SENT"));
+
+        mockMvc.perform(put("/api/users/friends/{userId}/favorite", OTHER)
+                        .with(jwt().jwt(j -> j.subject(CALLER)))
+                        .param("favorite", "true"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.favorite").value(true));
     }
 }

@@ -2,7 +2,7 @@ package com.circleup.chat.client;
 
 import java.util.UUID;
 
-import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
 /**
@@ -10,7 +10,7 @@ import org.springframework.stereotype.Component;
  * Direct conversations are never permitted without verified accepted friendship.
  */
 @Component
-@ConditionalOnMissingBean(FriendshipClient.class)
+@ConditionalOnProperty(name = "circleup.user-service.grpc.enabled", havingValue = "false", matchIfMissing = true)
 public class FailClosedFriendshipClient implements FriendshipClient {
 
 	@Override
