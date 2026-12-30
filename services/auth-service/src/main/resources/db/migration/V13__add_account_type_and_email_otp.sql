@@ -9,7 +9,7 @@ ALTER TABLE auth.users
 
 UPDATE auth.users
 SET account_type = CASE
-    WHEN EXTRACT(YEAR FROM age(CURRENT_DATE, date_of_birth)) < 18 THEN 'MINOR'
+    WHEN date_of_birth > CURRENT_DATE - INTERVAL '18' YEAR THEN 'MINOR'
     ELSE 'MAJOR'
 END
 WHERE date_of_birth IS NOT NULL

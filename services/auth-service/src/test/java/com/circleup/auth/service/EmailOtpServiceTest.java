@@ -9,12 +9,14 @@ import com.circleup.auth.repository.EmailVerificationOtpRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.data.domain.Pageable;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -80,7 +82,7 @@ class EmailOtpServiceTest {
 		assertEquals(EmailOtpService.hashOtp(userId, rawOtp), stored.getOtpHash());
 		assertFalse(stored.getOtpHash().contains(rawOtp));
 
-		when(otpRepo.findTopByUserIdOrderByCreatedAtDesc(userId)).thenReturn(Optional.of(stored));
+		when(otpRepo.findLatestByUserIdForUpdate(eq(userId), any(Pageable.class))).thenReturn(List.of(stored));
 
 		service.verifyOtp("member@circleup.test", rawOtp);
 		assertTrue(user.isEmailVerified());
@@ -93,7 +95,7 @@ class EmailOtpServiceTest {
 		EmailVerificationOtp stored = new EmailVerificationOtp(
 				user, EmailOtpService.hashOtp(userId, "123456"), 3, NOW.plus(Duration.ofMinutes(10)), NOW
 		);
-		when(otpRepo.findTopByUserIdOrderByCreatedAtDesc(userId)).thenReturn(Optional.of(stored));
+		when(otpRepo.findLatestByUserIdForUpdate(eq(userId), any(Pageable.class))).thenReturn(List.of(stored));
 
 		assertThrows(InvalidVerificationTokenException.class, () -> service.verifyOtp("member@circleup.test", "000001"));
 		assertEquals(1, stored.getAttemptCount());
@@ -110,7 +112,7 @@ class EmailOtpServiceTest {
 		EmailVerificationOtp expired = new EmailVerificationOtp(
 				user, EmailOtpService.hashOtp(userId, "123456"), 5, NOW.minusSeconds(1), NOW.minus(Duration.ofMinutes(11))
 		);
-		when(otpRepo.findTopByUserIdOrderByCreatedAtDesc(userId)).thenReturn(Optional.of(expired));
+		when(otpRepo.findLatestByUserIdForUpdate(eq(userId), any(Pageable.class))).thenReturn(List.of(expired));
 
 		assertThrows(InvalidVerificationTokenException.class, () -> service.verifyOtp("member@circleup.test", "123456"));
 		assertFalse(user.isEmailVerified());
@@ -122,7 +124,7 @@ class EmailOtpServiceTest {
 				user, EmailOtpService.hashOtp(userId, "123456"), 5, NOW.plus(Duration.ofMinutes(5)), NOW.minusSeconds(30)
 		);
 		consumed.markConsumed(NOW.minusSeconds(10));
-		when(otpRepo.findTopByUserIdOrderByCreatedAtDesc(userId)).thenReturn(Optional.of(consumed));
+		when(otpRepo.findLatestByUserIdForUpdate(eq(userId), any(Pageable.class))).thenReturn(List.of(consumed));
 
 		assertThrows(InvalidVerificationTokenException.class, () -> service.verifyOtp("member@circleup.test", "123456"));
 	}

@@ -103,7 +103,7 @@ class AuthSecurityAndEdgeCaseTest {
 		mockMvc.perform(post("/api/auth/register")
 						.contentType(MediaType.APPLICATION_JSON)
 						.content(body))
-				.andExpect(status().isCreated())
+				.andExpect(status().isAccepted())
 				.andExpect(content().string(not(containsString(rawPassword))));
 
 		AuthUser persisted = authUserRepository.findByEmailIgnoreCase(email).orElseThrow();
@@ -217,7 +217,7 @@ class AuthSecurityAndEdgeCaseTest {
 		int conflictCount = 0;
 		for (Future<Integer> future : futures) {
 			int status = future.get(10, TimeUnit.SECONDS);
-			if (status == 201) {
+			if (status == 202) {
 				createdCount++;
 			} else if (status == 409) {
 				conflictCount++;
@@ -392,7 +392,7 @@ class AuthSecurityAndEdgeCaseTest {
 			MvcResult regResult = mockMvc.perform(post("/api/auth/register")
 							.contentType(MediaType.APPLICATION_JSON)
 							.content(registerBody))
-					.andExpect(status().isCreated())
+					.andExpect(status().isAccepted())
 					.andReturn();
 
 			String badLoginBody = """

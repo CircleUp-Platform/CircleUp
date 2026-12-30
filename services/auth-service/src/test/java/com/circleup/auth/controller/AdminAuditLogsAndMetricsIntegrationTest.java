@@ -196,6 +196,7 @@ class AdminAuditLogsAndMetricsIntegrationTest {
 	private AuthUser createUser(String email, String rawPassword, PlatformRole role, boolean enabled) {
 		AuthUser user = new AuthUser(email, passwordEncoder.encode(rawPassword), role);
 		user.setEnabled(enabled);
+		user.setEmailVerified(true);
 		return authUserRepository.saveAndFlush(user);
 	}
 

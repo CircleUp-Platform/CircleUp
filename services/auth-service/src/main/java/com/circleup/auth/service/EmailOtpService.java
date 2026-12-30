@@ -7,6 +7,7 @@ import com.circleup.auth.repository.AuthUserRepository;
 import com.circleup.auth.repository.EmailVerificationOtpRepository;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
@@ -140,7 +141,9 @@ public class EmailOtpService {
 			throw new InvalidVerificationTokenException(INVALID_OTP_MESSAGE);
 		}
 
-		EmailVerificationOtp otp = otpRepository.findTopByUserIdOrderByCreatedAtDesc(user.getId())
+		EmailVerificationOtp otp = otpRepository.findLatestByUserIdForUpdate(user.getId(), PageRequest.of(0, 1))
+				.stream()
+				.findFirst()
 				.orElseThrow(() -> new InvalidVerificationTokenException(INVALID_OTP_MESSAGE));
 
 		Instant now = clock.instant();

@@ -7,17 +7,21 @@ import com.circleup.auth.model.PlatformRole;
 import com.circleup.auth.repository.AuthUserRepository;
 import com.circleup.auth.repository.EmailVerificationOtpRepository;
 import org.junit.jupiter.api.Test;
+import org.springframework.data.domain.Pageable;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -55,7 +59,7 @@ class PostOtpProfileSyncTest {
 		);
 
 		when(userRepo.findByEmailIgnoreCase("minor@circleup.test")).thenReturn(Optional.of(user));
-		when(otpRepo.findTopByUserIdOrderByCreatedAtDesc(userId)).thenReturn(Optional.of(otp));
+		when(otpRepo.findLatestByUserIdForUpdate(eq(userId), any(Pageable.class))).thenReturn(List.of(otp));
 		when(syncClient.syncVerifiedProfile(userId, "minor@circleup.test", null, AccountType.MINOR)).thenReturn(true);
 
 		EmailOtpService service = new EmailOtpService(
@@ -89,7 +93,7 @@ class PostOtpProfileSyncTest {
 		);
 
 		when(userRepo.findByEmailIgnoreCase("major@circleup.test")).thenReturn(Optional.of(user));
-		when(otpRepo.findTopByUserIdOrderByCreatedAtDesc(userId)).thenReturn(Optional.of(otp));
+		when(otpRepo.findLatestByUserIdForUpdate(eq(userId), any(Pageable.class))).thenReturn(List.of(otp));
 		when(syncClient.syncVerifiedProfile(userId, "major@circleup.test", null, AccountType.MAJOR))
 				.thenThrow(new RuntimeException("User Service unavailable"));
 

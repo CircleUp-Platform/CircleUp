@@ -113,10 +113,12 @@ public class UserGrpcService extends UserServiceGrpc.UserServiceImplBase {
         }
         AccountType accountType = parseOptionalAccountType(request.getAccountType());
         try {
-            userService.createUserWithAccountType(
-                    canonicalUserId,
-                    new UserCreateRequestDTO(fullName, email, null, null),
-                    accountType);
+            UserCreateRequestDTO profile = new UserCreateRequestDTO(fullName, email, null, null);
+            if (accountType == null) {
+                userService.createUser(canonicalUserId, profile);
+            } else {
+                userService.createUserWithAccountType(canonicalUserId, profile, accountType);
+            }
             responseObserver.onNext(SyncUserProfileResponse.newBuilder()
                     .setCreated(true)
                     .setMessage("User profile created.")

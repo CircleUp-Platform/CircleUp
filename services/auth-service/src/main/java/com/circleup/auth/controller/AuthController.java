@@ -113,6 +113,11 @@ public class AuthController {
 					content = @Content(schema = @Schema(implementation = AuthResponse.class))
 			),
 			@ApiResponse(
+					responseCode = "202",
+					description = "Account created and email verification is pending",
+					content = @Content(schema = @Schema(implementation = AuthResponse.class))
+			),
+			@ApiResponse(
 					responseCode = "400",
 					description = "Validation Error",
 					content = @Content(schema = @Schema(implementation = ApiErrorResponse.class))

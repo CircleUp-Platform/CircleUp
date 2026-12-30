@@ -5,8 +5,10 @@ import com.circleup.auth.model.AuthAuditLog;
 import com.circleup.auth.model.AuthUser;
 import com.circleup.auth.repository.AuthAuditLogRepository;
 import com.circleup.auth.repository.AuthUserRepository;
+import com.circleup.auth.repository.EmailOutboxRepository;
 import com.circleup.auth.repository.EmailVerificationTokenRepository;
 import com.circleup.auth.repository.PasswordResetTokenRepository;
+import com.circleup.auth.service.EmailOutboxCryptoService;
 import com.circleup.auth.model.EmailVerificationToken;
 import com.circleup.auth.model.PasswordResetToken;
 import com.circleup.auth.service.EmailVerificationService;
@@ -58,6 +60,12 @@ class AuthAuditIntegrationTest {
 	@Autowired
 	private ObjectMapper objectMapper;
 
+	@Autowired
+	private EmailOutboxRepository outboxRepository;
+
+	@Autowired
+	private EmailOutboxCryptoService cryptoService;
+
 	private MockMvc mockMvc;
 
 	@BeforeEach
@@ -75,19 +83,17 @@ class AuthAuditIntegrationTest {
 		String corrId = "corr-audit-" + System.nanoTime();
 
 		// 1. Register -> USER_REGISTERED
-		MvcResult regResult = mockMvc.perform(post("/api/auth/register")
+		mockMvc.perform(post("/api/auth/register")
 						.header("X-Request-Id", corrId)
 						.header(HttpHeaders.USER_AGENT, "CircleUpAuditTest/1.0")
 						.contentType(MediaType.APPLICATION_JSON)
 						.content("""
 								{"email":"%s","password":"%s"}
 								""".formatted(email, password)))
-				.andExpect(status().isCreated())
-				.andReturn();
+				.andExpect(status().isAccepted());
 
 		AuthUser user = authUserRepository.findByEmailIgnoreCase(email).orElseThrow();
-		String accessToken = extractAccessToken(regResult);
-		Cookie firstCookie = extractCookie(regResult);
+		AuthOtpTestSupport.verifyRegistration(mockMvc, outboxRepository, cryptoService, email);
 
 		// 2. Failed login -> LOGIN_FAILURE (anonymous userId=null)
 		mockMvc.perform(post("/api/auth/login")
@@ -99,13 +105,16 @@ class AuthAuditIntegrationTest {
 				.andExpect(status().isUnauthorized());
 
 		// 3. Successful login -> LOGIN_SUCCESS
-		mockMvc.perform(post("/api/auth/login")
+		MvcResult loginResult = mockMvc.perform(post("/api/auth/login")
 						.header("X-Request-Id", corrId + "-login")
 						.contentType(MediaType.APPLICATION_JSON)
 						.content("""
 								{"email":"%s","password":"%s"}
 								""".formatted(email, password)))
-				.andExpect(status().isOk());
+				.andExpect(status().isOk())
+				.andReturn();
+		String accessToken = extractAccessToken(loginResult);
+		Cookie firstCookie = extractCookie(loginResult);
 
 		// 4. Refresh success -> REFRESH_TOKEN_SUCCESS; replay old cookie -> REFRESH_TOKEN_REUSE_DETECTED
 		MvcResult refreshResult = mockMvc.perform(post("/api/auth/refresh")
