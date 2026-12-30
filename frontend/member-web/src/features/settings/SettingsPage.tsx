@@ -73,9 +73,16 @@ export function SettingsPage() {
       const root = document.documentElement;
       const accentObj = ACCENT_THEMES.find((t) => t.id === prefs.accent) ?? ACCENT_THEMES[0];
       root.style.setProperty('--cu-color-primary', accentObj.color);
+      root.style.setProperty('--cu-primary', accentObj.color);
+      root.style.setProperty('--cu-color-accent', accentObj.color);
+      root.style.setProperty('--cu-color-primary-hover', `color-mix(in srgb, ${accentObj.color} 85%, #000000)`);
+      root.style.setProperty('--cu-color-primary-soft', `color-mix(in srgb, ${accentObj.color} 14%, transparent)`);
       root.dataset.textSize = prefs.textSize;
       if (prefs.mode === 'dark' || prefs.mode === 'light') {
         root.dataset.theme = prefs.mode;
+      } else {
+        const prefersDark = window.matchMedia?.('(prefers-color-scheme: dark)').matches;
+        root.dataset.theme = prefersDark ? 'dark' : 'light';
       }
       setSavedNotice(true);
       const t = window.setTimeout(() => setSavedNotice(false), 1800);

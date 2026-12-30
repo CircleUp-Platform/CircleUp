@@ -69,13 +69,13 @@ export function EventReminderAndCallPanel({
   async function handleStartOrJoin() {
     setCallError(null);
     if (eventCall?.status === 'ACTIVE') {
-      navigate('/calls', { state: { groupId, eventId, callId: eventCall.id } });
+      navigate('/chat?tab=calls', { state: { groupId, eventId, callId: eventCall.id } });
       return;
     }
     setStartingCall(true);
     try {
       const started = await eventApi.startEventCall(groupId, eventId, 'VIDEO');
-      navigate('/calls', { state: { groupId, eventId, callId: started.session.id } });
+      navigate('/chat?tab=calls', { state: { groupId, eventId, callId: started.session.id } });
     } catch {
       setCallError('Unable to start event call right now. An active call may already exist or calling is unavailable.');
     } finally {

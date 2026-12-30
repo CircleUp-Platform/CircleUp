@@ -183,7 +183,7 @@ class UserServiceTest {
     @Test
     void searchUsersNormalizesQueryExcludesCallerAndOmitsBioAndNonFriendEmail() {
         User bob = storedUser("u2", "Bob Smith", "bob@example.com");
-        when(userRepository.searchByNameExcludingUser(
+        when(userRepository.searchByNameOrEmailExcludingUser(
                 org.mockito.ArgumentMatchers.eq("bob"),
                 org.mockito.ArgumentMatchers.eq("u1"),
                 any(org.springframework.data.domain.Pageable.class)))
@@ -200,17 +200,32 @@ class UserServiceTest {
     }
 
     @Test
-    void searchUsersMatchesEmailExactly() {
+    void searchUsersMatchesPartialAndFullEmailCaseInsensitively() {
         User bob = storedUser("u2", "Bob Smith", "bob@example.com");
-        when(userRepository.searchByExactEmailExcludingUser(
-                org.mockito.ArgumentMatchers.eq("bob@example.com"),
+        when(userRepository.searchByNameOrEmailExcludingUser(
+                org.mockito.ArgumentMatchers.eq("bob@exa"),
                 org.mockito.ArgumentMatchers.eq("u1"),
                 any(org.springframework.data.domain.Pageable.class)))
                 .thenReturn(java.util.List.of(bob));
 
-        var results = userService.searchUsers("  BOB@Example.com  ", "u1", 10);
+        var results = userService.searchUsers("  BOB@Exa  ", "u1", 10);
         assertEquals(1, results.size());
         assertEquals("u2", results.get(0).userId());
+        org.junit.jupiter.api.Assertions.assertNull(results.get(0).email());
+    }
+
+    @Test
+    void searchUsersMatchesPartialEmailLocalPartCaseInsensitively() {
+        User jeev = storedUser("u3", "Jeevitha R", "jeevitha.r@gmail.com");
+        when(userRepository.searchByNameOrEmailExcludingUser(
+                org.mockito.ArgumentMatchers.eq("jee"),
+                org.mockito.ArgumentMatchers.eq("u1"),
+                any(org.springframework.data.domain.Pageable.class)))
+                .thenReturn(java.util.List.of(jeev));
+
+        var results = userService.searchUsers("  JEE  ", "u1", 10);
+        assertEquals(1, results.size());
+        assertEquals("u3", results.get(0).userId());
         org.junit.jupiter.api.Assertions.assertNull(results.get(0).email());
     }
 

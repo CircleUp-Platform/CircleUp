@@ -17,9 +17,16 @@ public record GroupCreateRequestDTO(
         String description,
 
         @Size(max = 255, message = "createdByUserId must be at most 255 characters")
-        String createdByUserId
+        String createdByUserId,
+
+        @Size(max = 512, message = "photoUrl must be at most 512 characters")
+        String photoUrl
 ) {
     public GroupCreateRequestDTO(String name, String description) {
-        this(name, description, null);
+        this(name, description, null, null);
+    }
+
+    public GroupCreateRequestDTO(String name, String description, String createdByUserId) {
+        this(name, description, createdByUserId, null);
     }
 }

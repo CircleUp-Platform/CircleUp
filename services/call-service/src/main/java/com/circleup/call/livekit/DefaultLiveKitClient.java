@@ -110,12 +110,21 @@ public class DefaultLiveKitClient implements LiveKitClient {
 
 	@Override
 	public LiveKitAccessToken generateParticipantToken(String roomName, UUID userId) {
+		return generateParticipantToken(roomName, userId, null, null);
+	}
+
+	@Override
+	public LiveKitAccessToken generateParticipantToken(
+			String roomName,
+			UUID userId,
+			String displayName,
+			String avatarUrl) {
 		ensureConfigured();
 		Objects.requireNonNull(userId, "userId must not be null");
 		Instant now = clock.instant();
 		Duration ttl = safePositive(properties.getTokenTtl(), Duration.ofMinutes(15));
 		Instant expiresAt = now.plus(ttl);
-		JwtClaimsSet claims = JwtClaimsSet.builder()
+		JwtClaimsSet.Builder claimsBuilder = JwtClaimsSet.builder()
 				.issuer(properties.getApiKey())
 				.subject(userId.toString())
 				.notBefore(now)
@@ -125,9 +134,17 @@ public class DefaultLiveKitClient implements LiveKitClient {
 						"room", roomName,
 						"canPublish", true,
 						"canSubscribe", true
-				))
-				.build();
-		return new LiveKitAccessToken(signToken(claims), resolvedPublicUrl(), expiresAt);
+				));
+		if (displayName != null && !displayName.isBlank()) {
+			claimsBuilder.claim("name", displayName.trim());
+		}
+		if (avatarUrl != null && !avatarUrl.isBlank()) {
+			String escaped = avatarUrl.trim()
+					.replace("\\", "\\\\")
+					.replace("\"", "\\\"");
+			claimsBuilder.claim("metadata", "{\"avatarUrl\":\"" + escaped + "\"}");
+		}
+		return new LiveKitAccessToken(signToken(claimsBuilder.build()), resolvedPublicUrl(), expiresAt);
 	}
 
 	String resolvedPublicUrl() {

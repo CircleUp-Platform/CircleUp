@@ -291,7 +291,7 @@ class GroupSecurityAndNegativeIntegrationTest {
         mockMvc.perform(patch("/api/groups/" + group.groupId() + "/members/" + owner + "/role")
                         .header(HttpHeaders.AUTHORIZATION, bearerFor(owner))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"role\":\"ADMIN\"}"))
+                        .content("{\"role\":\"SUPERUSER\"}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("INVALID_MEMBER_ROLE"));
 

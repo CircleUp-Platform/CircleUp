@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../../app/providers/authContext';
 import { tokenStorage } from '../../../shared/auth/tokenStorage';
 import { chatApi } from '../../chat/api/chatApi';
 import { getMemberInitials, useMemberProfiles } from '../../groups/utils/memberProfiles';
 import { callsApi } from '../api/callsApi';
+import { useActiveCall } from '../context/ActiveCallContext';
 import type { CallJoinResponse, IncomingCallResponse } from '../types';
 import { createRingtoneController } from '../utils/ringtone';
 import { IncomingCallOverlay, type CallerDisplayInfo } from './IncomingCallOverlay';
@@ -57,8 +57,7 @@ function getHttpStatus(error: unknown): number | undefined {
 
 export function IncomingCallListener() {
   const { isAuthenticated, user } = useAuth();
-  const navigate = useNavigate();
-  const location = useLocation();
+  const { activeCall, isMinimized, joinWithResponse } = useActiveCall();
   const [incomingCalls, setIncomingCalls] = useState<IncomingCallResponse[]>([]);
   const [missedCall, setMissedCall] = useState<{ call: IncomingCallResponse; name: string } | null>(null);
   const [isBusy, setIsBusy] = useState(false);
@@ -272,19 +271,16 @@ export function IncomingCallListener() {
     setIsBusy(true);
     setError(null);
     ringtoneRef.current.stop();
-    const acceptedGroupName =
-      incomingCalls.find((item) => item.callId === callId)?.groupName ?? null;
+    const incoming = incomingCalls.find((item) => item.callId === callId);
+    const resolvedTitle = incoming?.groupName?.trim() || callerInfo.name || null;
     try {
       const joinResp = await callsApi.acceptCall(callId);
       setIncomingCalls((prev) => prev.filter((item) => item.callId !== callId));
-      const navState: AcceptedCallNavigationState = {
-        acceptedCall: joinResp,
-        acceptedGroupName,
-        acceptedNonce: Date.now(),
+      await joinWithResponse(joinResp, {
+        video: options?.withoutVideo ? false : joinResp.call.callType === 'VIDEO',
         returnTo: `${window.location.pathname}${window.location.search}`,
-        acceptWithoutVideo: options?.withoutVideo,
-      };
-      navigate('/calls', { state: navState });
+        title: resolvedTitle,
+      });
     } catch (err) {
       const status = getHttpStatus(err);
       if (status === 409 || status === 404 || status === 410) {
@@ -349,13 +345,10 @@ export function IncomingCallListener() {
         ? await callsApi.startCall({ groupId: mc.groupId, callType: mc.callType })
         : await callsApi.startCall({ recipientUserId: mc.callerUserId, callType: mc.callType });
       if (resp.livekitToken) {
-        navigate('/calls', {
-          state: {
-            acceptedCall: resp,
-            acceptedGroupName: mc.groupName ?? missedCall.name,
-            acceptedNonce: Date.now(),
-            returnTo: `${window.location.pathname}${window.location.search}`,
-          } satisfies AcceptedCallNavigationState,
+        await joinWithResponse(resp, {
+          video: mc.callType === 'VIDEO',
+          returnTo: `${window.location.pathname}${window.location.search}`,
+          title: mc.groupName ?? missedCall.name,
         });
       }
     } catch {
@@ -381,7 +374,7 @@ export function IncomingCallListener() {
 
   if (!activeIncoming) return null;
 
-  const isAlreadyOnCallScreen = location.pathname === '/calls';
+  const isAlreadyOnCallScreen = Boolean(activeCall && !isMinimized);
 
   return (
     <IncomingCallOverlay

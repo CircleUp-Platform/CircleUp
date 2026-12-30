@@ -24,6 +24,7 @@ import com.circleup.group_service.dto.GroupResponseDTO;
 import com.circleup.group_service.dto.GroupSummaryDTO;
 import com.circleup.group_service.dto.GroupUpdateRequestDTO;
 import com.circleup.group_service.dto.MemberRoleUpdateRequestDTO;
+import com.circleup.group_service.dto.TransferOwnershipRequestDTO;
 import com.circleup.group_service.security.AuthenticatedUserSupport;
 import com.circleup.group_service.service.GroupService;
 
@@ -118,5 +119,14 @@ public class GroupController {
         String callerId = AuthenticatedUserSupport.requireUserIdString(authentication);
         groupService.leaveGroup(groupId, callerId);
         return ResponseEntity.noContent().build();
+    }
+
+    @PostMapping("/{groupId}/transfer-ownership")
+    public GroupResponseDTO transferOwnership(
+            @PathVariable String groupId,
+            @Valid @RequestBody TransferOwnershipRequestDTO request,
+            Authentication authentication) {
+        String callerId = AuthenticatedUserSupport.requireUserIdString(authentication);
+        return groupService.transferOwnership(groupId, request.newOwnerUserId(), callerId);
     }
 }

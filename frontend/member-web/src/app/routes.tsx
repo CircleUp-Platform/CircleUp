@@ -8,7 +8,6 @@ import { VerifyEmailPage } from '../features/auth/pages/VerifyEmailPage';
 import { EventsPage } from '../features/events';
 import { ExpensesPage } from '../features/expenses';
 import { FriendsPage } from '../features/friends/pages/FriendsPage';
-import { GroupsPage } from '../features/groups/GroupsPage';
 import { InvitationsPage } from '../features/invitations/InvitationsPage';
 import { AlbumDetailPage } from '../features/media/pages/AlbumDetailPage';
 import { MediaAlbumsPage } from '../features/media/pages/MediaAlbumsPage';
@@ -74,20 +73,6 @@ interface InvitationsRouteState {
 
 function isNonEmptyString(value: unknown): value is string {
   return typeof value === 'string' && value.trim().length > 0;
-}
-
-function GroupsRoute() {
-  const { user } = useAuth();
-  if (!user?.id) {
-    return (
-      <StatusNotice
-        tone="warning"
-        title="Authentication required"
-        message="Unable to load groups without an authenticated user identifier."
-      />
-    );
-  }
-  return <GroupsPage memberUserId={user.id} />;
 }
 
 function InvitationsRoute() {
@@ -163,7 +148,7 @@ export function AppRoutes() {
           <Route path="/circles/:groupId" element={<CircleDetailPage />} />
           <Route path="/settings" element={<SettingsPage />} />
           <Route path="/friends" element={<FriendsPage />} />
-          <Route path="/groups" element={<GroupsRoute />} />
+          <Route path="/groups" element={<Navigate to="/circles" replace />} />
           <Route path="/groups/:groupId/expenses" element={<ExpensesPage />} />
           <Route path="/expenses" element={<ExpensesPage />} />
           <Route path="/groups/:groupId/events" element={<EventsPage />} />

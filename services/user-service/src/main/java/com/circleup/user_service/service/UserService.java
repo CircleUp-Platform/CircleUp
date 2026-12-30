@@ -96,7 +96,6 @@ public class UserService {
                     "Too many search requests. Please wait a moment and try again.");
         }
         String normalizedQuery = rawQuery == null ? "" : rawQuery.trim().toLowerCase(Locale.ROOT);
-        boolean looksLikeEmail = normalizedQuery.contains("@");
         if (normalizedQuery.length() < MIN_SEARCH_QUERY_LENGTH
                 || normalizedQuery.length() > MAX_SEARCH_QUERY_LENGTH) {
             throw new IllegalArgumentException(
@@ -109,10 +108,10 @@ public class UserService {
         }
 
         // Fetch slightly more rows if block filtering is active so pagination stays full.
+        // Matches fullName, email (including partial email), and userId case-insensitively.
         int fetchSize = userBlockRepository != null ? Math.min(limit + 20, 50) : limit;
-        List<User> matched = looksLikeEmail
-                ? userRepository.searchByExactEmailExcludingUser(normalizedQuery, callerUserId, PageRequest.of(0, fetchSize))
-                : userRepository.searchByNameExcludingUser(normalizedQuery, callerUserId, PageRequest.of(0, fetchSize));
+        List<User> matched = userRepository.searchByNameOrEmailExcludingUser(
+                normalizedQuery, callerUserId, PageRequest.of(0, fetchSize));
 
         Set<String> blockedIds = (userBlockRepository != null && callerUserId != null)
                 ? new HashSet<>(userBlockRepository.findAllBlockedCounterpartIds(callerUserId))

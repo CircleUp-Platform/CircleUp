@@ -3,6 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../../../app/providers/authContext';
 import { ApiClientError } from '../../../shared/api/apiError';
 import { EmptyState } from '../../../shared/components/EmptyState';
+import { ArrowLeftIcon } from '../../../shared/components/Icons';
 import { StatusNotice } from '../../../shared/components/StatusNotice';
 import { callsApi } from '../../calls/api/callsApi';
 import { useActiveCall } from '../../calls/context/ActiveCallContext';
@@ -11,6 +12,7 @@ import { CallsHistoryPanel } from '../components/CallsHistoryPanel';
 import { friendsApi } from '../../friends/api/friendsApi';
 import type { FriendSummary } from '../../friends/types';
 import { groupsApi } from '../../groups/api/groupsApi';
+import { GroupPhoto } from '../../groups/components/GroupPhoto';
 import type { GroupSummary } from '../../groups/types';
 import {
   formatMemberDisplayName,
@@ -526,6 +528,50 @@ export function ChatPage() {
       return other ? formatMemberDisplayName(other.userId, profiles) : 'Direct Message';
     },
     [groupNameById, profiles, user?.id],
+  );
+
+  const groupPhotoById = useMemo(() => {
+    const map = new Map<string, string>();
+    groups.forEach((g) => {
+      if (g.photoUrl) {
+        map.set(g.groupId.toLowerCase(), g.photoUrl);
+      }
+    });
+    return map;
+  }, [groups]);
+
+  const getConversationAvatar = useCallback(
+    (c: ConversationResponse, size = 40) => {
+      const title = getConversationTitle(c);
+      if (c.type === 'GROUP' && c.groupId) {
+        return (
+          <GroupPhoto
+            photoUrl={groupPhotoById.get(c.groupId.toLowerCase()) ?? null}
+            name={title}
+            size={size}
+          />
+        );
+      }
+      const other = c.participants.find((p) => p.userId !== user?.id);
+      const profile = other ? profiles[other.userId] : undefined;
+      const avatarUrl = profile?.profileImage?.trim();
+      if (avatarUrl) {
+        return (
+          <img
+            src={avatarUrl}
+            alt={title}
+            className="cu-chat__avatar"
+            style={{ width: size, height: size, objectFit: 'cover' }}
+          />
+        );
+      }
+      return (
+        <span className="cu-chat__avatar" style={{ width: size, height: size }}>
+          {getInitial(title)}
+        </span>
+      );
+    },
+    [getConversationTitle, groupPhotoById, profiles, user?.id],
   );
 
   const isDirectOtherOnline = useCallback(
@@ -1455,7 +1501,7 @@ export function ChatPage() {
                     onClick={() => selectConversation(c.conversationId)}
                   >
                     <span className="cu-chat__avatar-wrap" aria-hidden="true">
-                      <span className="cu-chat__avatar">{getInitial(title)}</span>
+                      {getConversationAvatar(c, 40)}
                       {online && <span className="cu-chat__presence-dot" />}
                     </span>
                     <div className="cu-chat__item-body">
@@ -1524,14 +1570,15 @@ export function ChatPage() {
                 <div className="cu-chat__header-left">
                   <button
                     type="button"
-                    className="cu-btn cu-btn--secondary cu-btn--sm cu-chat__back"
+                    className="cu-chat__icon-btn cu-chat__back"
                     onClick={() => setSelectedId(null)}
                     aria-label="Back to conversations"
+                    title="Back to conversations"
                   >
-                    Back
+                    <ArrowLeftIcon size={18} />
                   </button>
                   <span className="cu-chat__avatar-wrap" aria-hidden="true">
-                    <span className="cu-chat__avatar">{getInitial(getConversationTitle(selected))}</span>
+                    {getConversationAvatar(selected, 40)}
                     {isDirectOtherOnline(selected) && <span className="cu-chat__presence-dot" />}
                   </span>
                   <div style={{ minWidth: 0 }}>
@@ -2107,7 +2154,16 @@ export function ChatPage() {
                       }}
                     >
                       <span className="cu-chat__avatar-wrap" aria-hidden="true">
-                        <span className="cu-chat__avatar cu-chat__avatar--sm">{getInitial(name)}</span>
+                        {profiles[p.userId]?.profileImage ? (
+                          <img
+                            src={profiles[p.userId]?.profileImage ?? ''}
+                            alt={name}
+                            className="cu-chat__avatar cu-chat__avatar--sm"
+                            style={{ objectFit: 'cover' }}
+                          />
+                        ) : (
+                          <span className="cu-chat__avatar cu-chat__avatar--sm">{getInitial(name)}</span>
+                        )}
                         {online && <span className="cu-chat__presence-dot" />}
                       </span>
                       <span>{name}{p.userId === user?.id ? ' (You)' : ''}</span>

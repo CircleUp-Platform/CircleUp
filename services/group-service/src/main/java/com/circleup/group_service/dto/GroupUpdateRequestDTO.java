@@ -14,9 +14,16 @@ public record GroupUpdateRequestDTO(
         @Size(max = 2000, message = "description must be at most 2000 characters")
         String description,
 
-        String requestingUserId
+        String requestingUserId,
+
+        @Size(max = 512, message = "photoUrl must be at most 512 characters")
+        String photoUrl
 ) {
     public GroupUpdateRequestDTO(String name, String description) {
-        this(name, description, null);
+        this(name, description, null, null);
+    }
+
+    public GroupUpdateRequestDTO(String name, String description, String requestingUserId) {
+        this(name, description, requestingUserId, null);
     }
 }

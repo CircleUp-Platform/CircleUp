@@ -16,6 +16,14 @@ public interface LiveKitClient {
 
 	LiveKitAccessToken generateParticipantToken(String roomName, UUID userId);
 
+	default LiveKitAccessToken generateParticipantToken(
+			String roomName,
+			UUID userId,
+			String displayName,
+			String avatarUrl) {
+		return generateParticipantToken(roomName, userId);
+	}
+
 	record LiveKitAccessToken(String token, String serverUrl, Instant expiresAt) {
 	}
 }

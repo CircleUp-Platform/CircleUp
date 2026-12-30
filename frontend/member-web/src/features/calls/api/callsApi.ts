@@ -1,5 +1,6 @@
 import { httpClient } from '../../../shared/api/httpClient';
 import type {
+  CallHistoryPage,
   CallJoinResponse,
   CallParticipantResponse,
   CallSessionResponse,
@@ -61,6 +62,13 @@ export const callsApi = {
     const response = await httpClient.get<CallSessionResponse[]>(
       `/calls/conversations/${conversationId}`,
     );
+    return response.data;
+  },
+
+  async getCallHistory(page = 0, size = 20): Promise<CallHistoryPage> {
+    const response = await httpClient.get<CallHistoryPage>('/calls/history', {
+      params: { page, size },
+    });
     return response.data;
   },
 };

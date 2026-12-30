@@ -1,6 +1,7 @@
 package com.circleup.group_service.service;
 
 import java.time.Instant;
+import java.util.Comparator;
 import java.util.List;
 import java.util.UUID;
 
@@ -39,6 +40,7 @@ import com.circleup.grpc.notification.v1.NotificationType;
 public class GroupService {
 
     public static final String ROLE_OWNER = "OWNER";
+    public static final String ROLE_ADMIN = "ADMIN";
     public static final String ROLE_MEMBER = "MEMBER";
     public static final String STATUS_ACTIVE = "ACTIVE";
     public static final String STATUS_ARCHIVED = "ARCHIVED";
@@ -83,6 +85,9 @@ public class GroupService {
         group.setGroupId(UUID.randomUUID().toString());
         group.setName(request.name().trim());
         group.setDescription(request.description() != null ? request.description().trim() : null);
+        if (request.photoUrl() != null && !request.photoUrl().isBlank()) {
+            group.setPhotoUrl(validateGroupPhotoUrl(request.photoUrl()));
+        }
         group.setCreatedByUserId(authenticatedUserId);
         group.setStatus(STATUS_ACTIVE);
         group.setCreatedAt(now);
@@ -130,7 +135,7 @@ public class GroupService {
     @Transactional
     public GroupResponseDTO updateGroup(String groupId, GroupUpdateRequestDTO request, String authenticatedUserId) {
         Group group = requireGroupForUpdate(groupId);
-        requireOwner(groupId, authenticatedUserId);
+        requireAdminOrOwner(groupId, authenticatedUserId);
         requireActive(group);
 
         if (request.name() != null) {
@@ -142,6 +147,9 @@ public class GroupService {
         }
         if (request.description() != null) {
             group.setDescription(request.description().trim());
+        }
+        if (request.photoUrl() != null) {
+            group.setPhotoUrl(validateGroupPhotoUrl(request.photoUrl()));
         }
         group.setUpdatedAt(Instant.now());
         group = groupRepository.save(group);
@@ -180,22 +188,34 @@ public class GroupService {
     public GroupMemberDTO updateMemberRole(
             String groupId, String targetUserId, String requestedRole, String authenticatedUserId) {
         Group group = requireGroupForUpdate(groupId);
-        requireOwner(groupId, authenticatedUserId);
+        String callerRole = requireAdminOrOwnerRole(groupId, authenticatedUserId);
         requireActive(group);
 
         String normalizedRole = requestedRole == null ? "" : requestedRole.trim().toUpperCase();
-        if (!ROLE_OWNER.equals(normalizedRole) && !ROLE_MEMBER.equals(normalizedRole)) {
+        if (!ROLE_OWNER.equals(normalizedRole)
+                && !ROLE_ADMIN.equals(normalizedRole)
+                && !ROLE_MEMBER.equals(normalizedRole)) {
             throw new InvalidMemberRoleException(requestedRole);
         }
 
         GroupMembership membership = membershipRepository.findByGroupIdAndUserId(groupId, targetUserId)
                 .orElseThrow(() -> new MemberNotFoundException(groupId, targetUserId));
 
-        if (ROLE_OWNER.equals(membership.getRole()) && ROLE_MEMBER.equals(normalizedRole)) {
+        if (ROLE_OWNER.equals(membership.getRole()) && !ROLE_OWNER.equals(callerRole)) {
+            throw new GroupOperationForbiddenException(
+                    "Admins cannot demote or change the role of the group owner.");
+        }
+
+        if (ROLE_OWNER.equals(normalizedRole) && !ROLE_OWNER.equals(callerRole)) {
+            throw new GroupOperationForbiddenException(
+                    "Only the group owner can assign ownership.");
+        }
+
+        if (ROLE_OWNER.equals(membership.getRole()) && !ROLE_OWNER.equals(normalizedRole)) {
             long ownerCount = membershipRepository.countByGroupIdAndRole(groupId, ROLE_OWNER);
             if (ownerCount <= 1) {
                 throw new LastOwnerException(
-                        "Cannot demote the last OWNER of group " + groupId + ". Promote another member first.");
+                        "Cannot demote the last OWNER of group " + groupId + ". Transfer ownership or promote another member first.");
             }
         }
 
@@ -222,19 +242,61 @@ public class GroupService {
     }
 
     @Transactional
-    public void removeMember(String groupId, String targetUserId, String authenticatedUserId) {
+    public GroupResponseDTO transferOwnership(String groupId, String newOwnerUserId, String authenticatedUserId) {
         Group group = requireGroupForUpdate(groupId);
         requireOwner(groupId, authenticatedUserId);
+        requireActive(group);
+
+        if (authenticatedUserId.equals(newOwnerUserId)) {
+            return toResponse(group, membershipRepository.findByGroupId(groupId));
+        }
+
+        GroupMembership currentOwner = membershipRepository.findByGroupIdAndUserId(groupId, authenticatedUserId)
+                .orElseThrow(() -> new MemberNotFoundException(groupId, authenticatedUserId));
+        GroupMembership nextOwner = membershipRepository.findByGroupIdAndUserId(groupId, newOwnerUserId)
+                .orElseThrow(() -> new MemberNotFoundException(groupId, newOwnerUserId));
+
+        currentOwner.setRole(ROLE_ADMIN);
+        nextOwner.setRole(ROLE_OWNER);
+        membershipRepository.save(currentOwner);
+        membershipRepository.save(nextOwner);
+
+        if (notificationPublisher != null) {
+            long eventEpochMilli = Instant.now().toEpochMilli();
+            notificationPublisher.publishAfterCommit(new NotificationPayload(
+                    newOwnerUserId,
+                    authenticatedUserId,
+                    NotificationType.GROUP_ROLE_CHANGED,
+                    "You are now the group owner",
+                    "Ownership of " + group.getName() + " was transferred to you.",
+                    NotificationReferenceType.GROUP,
+                    groupId,
+                    groupId,
+                    "GROUP_OWNERSHIP_TRANSFERRED:" + groupId + ":" + newOwnerUserId + ":" + eventEpochMilli));
+        }
+
+        return toResponse(group, membershipRepository.findByGroupId(groupId));
+    }
+
+    @Transactional
+    public void removeMember(String groupId, String targetUserId, String authenticatedUserId) {
+        Group group = requireGroupForUpdate(groupId);
+        String callerRole = requireAdminOrOwnerRole(groupId, authenticatedUserId);
         requireActive(group);
 
         GroupMembership membership = membershipRepository.findByGroupIdAndUserId(groupId, targetUserId)
                 .orElseThrow(() -> new MemberNotFoundException(groupId, targetUserId));
 
+        if (ROLE_OWNER.equals(membership.getRole()) && !ROLE_OWNER.equals(callerRole)) {
+            throw new GroupOperationForbiddenException(
+                    "Admins cannot remove the group owner.");
+        }
+
         if (ROLE_OWNER.equals(membership.getRole())) {
             long ownerCount = membershipRepository.countByGroupIdAndRole(groupId, ROLE_OWNER);
             if (ownerCount <= 1) {
                 throw new LastOwnerException(
-                        "Cannot remove the last OWNER of group " + groupId + ". Promote another member first.");
+                        "Cannot remove the last OWNER of group " + groupId + ". Transfer ownership first.");
             }
         }
 
@@ -267,12 +329,40 @@ public class GroupService {
                 .orElseThrow(() -> new GroupOperationForbiddenException(
                         "You are not a member of group " + groupId));
 
-        if (ROLE_OWNER.equals(membership.getRole())) {
-            long ownerCount = membershipRepository.countByGroupIdAndRole(groupId, ROLE_OWNER);
-            if (ownerCount <= 1) {
+        boolean isLastOwner = ROLE_OWNER.equals(membership.getRole())
+                && membershipRepository.countByGroupIdAndRole(groupId, ROLE_OWNER) <= 1;
+
+        if (isLastOwner) {
+            List<GroupMembership> remaining = membershipRepository.findByGroupId(groupId).stream()
+                    .filter(m -> !authenticatedUserId.equals(m.getUserId()))
+                    .sorted(Comparator
+                            .comparing((GroupMembership m) -> ROLE_ADMIN.equals(m.getRole()) ? 0 : 1)
+                            .thenComparing(m -> m.getCreatedAt() != null ? m.getCreatedAt() : Instant.EPOCH))
+                    .toList();
+            if (remaining.isEmpty()) {
                 throw new LastOwnerException(
-                        "Cannot leave group " + groupId + " as the last OWNER. Promote another member or archive the group.");
+                        "Cannot leave group " + groupId + " as the last member. Archive the group instead.");
             }
+            assertMinGroupSizeNotViolated(groupId);
+            GroupMembership successor = remaining.get(0);
+            successor.setRole(ROLE_OWNER);
+            membershipRepository.save(successor);
+            membershipRepository.delete(membership);
+
+            if (notificationPublisher != null) {
+                long eventEpochMilli = Instant.now().toEpochMilli();
+                notificationPublisher.publishAfterCommit(new NotificationPayload(
+                        successor.getUserId(),
+                        authenticatedUserId,
+                        NotificationType.GROUP_ROLE_CHANGED,
+                        "You are now the group owner",
+                        "You were promoted to owner of " + group.getName() + " after the previous owner left.",
+                        NotificationReferenceType.GROUP,
+                        groupId,
+                        groupId,
+                        "GROUP_AUTO_PROMOTE_OWNER:" + groupId + ":" + successor.getUserId() + ":" + eventEpochMilli));
+            }
+            return;
         }
 
         assertMinGroupSizeNotViolated(groupId);
@@ -327,6 +417,32 @@ public class GroupService {
         }
     }
 
+    private void requireAdminOrOwner(String groupId, String userId) {
+        requireAdminOrOwnerRole(groupId, userId);
+    }
+
+    private String requireAdminOrOwnerRole(String groupId, String userId) {
+        return membershipRepository.findByGroupIdAndUserId(groupId, userId)
+                .map(GroupMembership::getRole)
+                .filter(role -> ROLE_OWNER.equals(role) || ROLE_ADMIN.equals(role))
+                .orElseThrow(() -> new GroupOperationForbiddenException(
+                        "Only a group owner or admin may perform this operation"));
+    }
+
+    private String validateGroupPhotoUrl(String rawUrl) {
+        String trimmed = rawUrl.trim();
+        if (trimmed.isEmpty()) {
+            return null;
+        }
+        if (trimmed.length() > 512) {
+            throw new IllegalArgumentException("photoUrl must be at most 512 characters");
+        }
+        if (!trimmed.startsWith("/api/media/groups/")) {
+            throw new IllegalArgumentException("photoUrl must reference a Media Service group photo path.");
+        }
+        return trimmed;
+    }
+
     private GroupResponseDTO toResponse(Group group, List<GroupMembership> memberships) {
         List<GroupMemberDTO> members = memberships.stream()
                 .map(this::toMemberDto)
@@ -340,7 +456,8 @@ public class GroupService {
                 members,
                 group.getStatus(),
                 group.getArchivedAt(),
-                group.getUpdatedAt());
+                group.getUpdatedAt(),
+                group.getPhotoUrl());
     }
 
     private GroupMemberDTO toMemberDto(GroupMembership membership) {
@@ -359,6 +476,7 @@ public class GroupService {
                 group.getCreatedAt(),
                 group.getStatus(),
                 group.getArchivedAt(),
-                group.getUpdatedAt());
+                group.getUpdatedAt(),
+                group.getPhotoUrl());
     }
 }

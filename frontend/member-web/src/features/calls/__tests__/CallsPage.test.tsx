@@ -7,6 +7,7 @@ import { groupsApi } from '../../groups/api/groupsApi';
 import { callsApi } from '../api/callsApi';
 import type { AcceptedCallNavigationState } from '../components/IncomingCallListener';
 import { CallsPage } from '../pages/CallsPage';
+import { ActiveCallProvider } from '../context/ActiveCallContext';
 
 const mockConnect = vi.fn().mockResolvedValue(undefined);
 const mockDisconnect = vi.fn().mockResolvedValue(undefined);
@@ -28,6 +29,13 @@ vi.mock('livekit-client', () => {
     removeAllListeners = mockRemoveAllListeners;
   }
   return {
+    ConnectionQuality: {
+      Excellent: 'excellent',
+      Good: 'good',
+      Poor: 'poor',
+      Lost: 'lost',
+      Unknown: 'unknown',
+    },
     ConnectionState: {
       Connected: 'connected',
       Connecting: 'connecting',
@@ -37,8 +45,11 @@ vi.mock('livekit-client', () => {
     Room: MockRoom,
     RoomEvent: {
       ConnectionStateChanged: 'connectionStateChanged',
+      ConnectionQualityChanged: 'connectionQualityChanged',
       ParticipantConnected: 'participantConnected',
       ParticipantDisconnected: 'participantDisconnected',
+      ParticipantNameChanged: 'participantNameChanged',
+      ParticipantMetadataChanged: 'participantMetadataChanged',
       TrackSubscribed: 'trackSubscribed',
       TrackUnsubscribed: 'trackUnsubscribed',
       TrackMuted: 'trackMuted',
@@ -46,11 +57,12 @@ vi.mock('livekit-client', () => {
       LocalTrackPublished: 'localTrackPublished',
       LocalTrackUnpublished: 'localTrackUnpublished',
       ActiveSpeakersChanged: 'activeSpeakersChanged',
+      DataReceived: 'dataReceived',
       Disconnected: 'disconnected',
     },
     Track: {
       Kind: { Video: 'video', Audio: 'audio' },
-      Source: { Camera: 'camera', Microphone: 'microphone' },
+      Source: { Camera: 'camera', Microphone: 'microphone', ScreenShare: 'screen_share' },
     },
   };
 });
@@ -74,7 +86,9 @@ function renderCallsPage(initialState?: AcceptedCallNavigationState) {
   return render(
     <AuthContext.Provider value={authValue}>
       <MemoryRouter initialEntries={[{ pathname: '/calls', state: initialState ?? null }]}>
-        <CallsPage />
+        <ActiveCallProvider>
+          <CallsPage />
+        </ActiveCallProvider>
       </MemoryRouter>
     </AuthContext.Provider>,
   );
@@ -127,10 +141,11 @@ describe('CallsPage full-screen calling UX', () => {
     });
 
     const stage = await screen.findByTestId('active-call-panel');
-    expect(stage).toHaveClass('cu-calls-stage--fullscreen');
+    expect(stage).toHaveClass('cu-stage');
     expect(stage).toHaveTextContent('Weekend Trip');
-    expect(stage).toHaveTextContent('VIDEO');
-    expect(screen.getByRole('button', { name: 'Leave call' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Hang up' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Minimize call' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Plan together' })).toBeInTheDocument();
   });
 
   it('handles LiveKit connection failure gracefully without leaving stuck call screen', async () => {
@@ -166,7 +181,7 @@ describe('CallsPage full-screen calling UX', () => {
   it('renders normal Calls launcher and history when no call is active', async () => {
     renderCallsPage();
 
-    expect(await screen.findByRole('heading', { name: 'Group Calls' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Calls' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Start Audio Call' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Start Video Call' })).toBeInTheDocument();
     expect(screen.queryByTestId('active-call-panel')).not.toBeInTheDocument();
@@ -217,7 +232,7 @@ describe('CallsPage full-screen calling UX', () => {
       expect(screen.queryByTestId('active-call-panel')).not.toBeInTheDocument();
     });
     expect(mockDisconnect).toHaveBeenCalled();
-    expect(await screen.findByText(/no other group members joined/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Call ended\./i)).toBeInTheDocument();
     expect(listSpy).toHaveBeenCalled();
   });
 
@@ -248,7 +263,7 @@ describe('CallsPage full-screen calling UX', () => {
 
     renderCallsPage();
 
-    expect(await screen.findByText(/^VIDEO Call$/)).toBeInTheDocument();
+    expect(await screen.findByText(/^Video Call$/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Join Call' })).not.toBeInTheDocument();
   });
 

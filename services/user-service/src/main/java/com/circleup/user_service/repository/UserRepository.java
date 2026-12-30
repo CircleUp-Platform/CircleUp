@@ -26,8 +26,9 @@ public interface UserRepository extends JpaRepository<User, String> {
     @Query("""
             SELECT u FROM User u
             WHERE u.userId <> :excludeUserId
-              AND (LOWER(u.email) = LOWER(:query)
-                   OR LOWER(u.fullName) LIKE LOWER(CONCAT('%', :query, '%')))
+              AND (LOWER(u.fullName) LIKE LOWER(CONCAT('%', :query, '%'))
+                   OR LOWER(u.email) LIKE LOWER(CONCAT('%', :query, '%'))
+                   OR LOWER(u.userId) LIKE LOWER(CONCAT('%', :query, '%')))
             ORDER BY u.fullName ASC, u.email ASC
             """)
     List<User> searchByNameOrEmailExcludingUser(

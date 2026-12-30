@@ -19,6 +19,7 @@ public class Group {
 
     private String name;
     private String description;
+    private String photoUrl;
     private String createdByUserId;
     private String status = "ACTIVE";
     private Instant archivedAt;
@@ -37,6 +38,9 @@ public class Group {
 
     public String getDescription() { return description; }
     public void setDescription(String description) { this.description = description; }
+
+    public String getPhotoUrl() { return photoUrl; }
+    public void setPhotoUrl(String photoUrl) { this.photoUrl = photoUrl; }
 
     public String getCreatedByUserId() { return createdByUserId; }
     public void setCreatedByUserId(String createdByUserId) { this.createdByUserId = createdByUserId; }
