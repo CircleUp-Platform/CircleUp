@@ -19,6 +19,7 @@ import {
   WalletIcon,
 } from '../../shared/components/Icons';
 import { ThemeSwitcher } from '../../shared/components/ThemeSwitcher';
+import { NotificationBellButton } from '../../features/notifications/components/NotificationBellPanel';
 import { FloatingCallShell } from '../../features/calls/components/FloatingCallShell';
 import { IncomingCallListener } from '../../features/calls/components/IncomingCallListener';
 import { ActiveCallProvider } from '../../features/calls/context/ActiveCallContext';
@@ -257,6 +258,7 @@ export function AppLayout() {
           </div>
 
           <div className="cu-topbar-actions">
+            {isAuthenticated && user && <NotificationBellButton userId={user.id} />}
             <ThemeSwitcher />
             {isAuthenticated && user ? (
               <div className="cu-user-menu" ref={userMenuRef}>
@@ -286,6 +288,15 @@ export function AppLayout() {
                     >
                       <UserIcon size={16} />
                       <span>Profile</span>
+                    </Link>
+                    <Link
+                      to="/settings"
+                      role="menuitem"
+                      className="cu-user-menu-item"
+                      onClick={() => setUserMenuOpen(false)}
+                    >
+                      <span aria-hidden="true">⚙</span>
+                      <span>Settings</span>
                     </Link>
                     <button
                       type="button"
