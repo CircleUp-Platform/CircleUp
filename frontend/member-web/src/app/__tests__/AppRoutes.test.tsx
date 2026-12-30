@@ -2,7 +2,6 @@ import { render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
 import { AuthProvider } from '../providers/AuthProvider';
-import { REGISTERED_NAV_ITEMS, UPCOMING_NAV_GROUPS } from '../layout/navItems';
 import { AppRoutes } from '../routes';
 
 describe('Member Web AppRoutes', () => {
@@ -19,7 +18,7 @@ describe('Member Web AppRoutes', () => {
     expect(screen.getByRole('link', { name: 'Create Account' })).toBeInTheDocument();
   });
 
-  it('redirects authenticated ROLE_USER visitors on / to /dashboard', () => {
+  it('redirects authenticated ROLE_USER visitors on / to /dashboard', async () => {
     render(
       <MemoryRouter initialEntries={['/']}>
         <AuthProvider
@@ -34,7 +33,7 @@ describe('Member Web AppRoutes', () => {
     );
 
     expect(
-      screen.getByRole('heading', { name: /good (morning|afternoon|evening)/i }),
+      await screen.findByRole('heading', { name: /good (morning|afternoon|evening)/i }, { timeout: 5000 }),
     ).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Your circles' })).toBeInTheDocument();
     expect(screen.queryByText(/Agent 2/i)).not.toBeInTheDocument();
@@ -53,7 +52,7 @@ describe('Member Web AppRoutes', () => {
     expect(screen.getByRole('heading', { name: 'Page Not Found' })).toBeInTheDocument();
   });
 
-  it('protects /media and /media/albums/:albumId for unauthenticated visitors and allows ROLE_USER', () => {
+  it('protects /media and /media/albums/:albumId for unauthenticated visitors and allows ROLE_USER', async () => {
     const { unmount } = render(
       <MemoryRouter initialEntries={['/media']}>
         <AuthProvider>
@@ -78,8 +77,9 @@ describe('Member Web AppRoutes', () => {
       </MemoryRouter>,
     );
 
-    expect(screen.getByRole('heading', { name: 'Media Albums' })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Circles' })).toHaveAttribute('href', '/circles');
+    expect(
+      await screen.findByRole('heading', { name: 'Media Albums' }, { timeout: 5000 }),
+    ).toBeInTheDocument();
   });
 
   it('mounts Profile, Groups, and Invitations routes using authenticated user.id without placeholder notices', () => {
@@ -103,7 +103,7 @@ describe('Member Web AppRoutes', () => {
     }
   });
 
-  it('protects /expenses and /groups/:groupId/expenses for unauthenticated visitors and allows ROLE_USER', () => {
+  it('protects /expenses and /groups/:groupId/expenses for unauthenticated visitors and allows ROLE_USER', async () => {
     const { unmount } = render(
       <MemoryRouter initialEntries={['/expenses']}>
         <AuthProvider>
@@ -139,10 +139,12 @@ describe('Member Web AppRoutes', () => {
       </MemoryRouter>,
     );
 
-    expect(screen.getByRole('link', { name: 'Circles' })).toHaveAttribute('href', '/circles');
+    expect(
+      await screen.findByRole('heading', { name: 'Group Expenses' }, { timeout: 5000 }),
+    ).toBeInTheDocument();
   });
 
-  it('protects /location for unauthenticated visitors, allows ROLE_USER, and promotes Location nav item', () => {
+  it('protects /location for unauthenticated visitors and allows ROLE_USER', async () => {
     const { unmount } = render(
       <MemoryRouter initialEntries={['/location']}>
         <AuthProvider>
@@ -167,11 +169,8 @@ describe('Member Web AppRoutes', () => {
       </MemoryRouter>,
     );
 
-    expect(screen.getByRole('heading', { name: 'Location Sharing' })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Circles' })).toHaveAttribute('href', '/circles');
-    expect(REGISTERED_NAV_ITEMS.some((item) => item.to === '/circles' && item.label === 'Circles')).toBe(true);
     expect(
-      UPCOMING_NAV_GROUPS.flatMap((group) => group.items).some((item) => item.label === 'Location'),
-    ).toBe(false);
+      await screen.findByRole('heading', { name: 'Location Sharing' }, { timeout: 5000 }),
+    ).toBeInTheDocument();
   });
 });

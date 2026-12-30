@@ -22,6 +22,8 @@ export function LocationPage({ groupId: propGroupId, embedded = false }: Locatio
   const [groups, setGroups] = useState<GroupSummary[]>([]);
   const [selectedGroupId, setSelectedGroupId] = useState<string | null>(propGroupId ?? null);
   const [groupsLoading, setGroupsLoading] = useState(!propGroupId && Boolean(user?.id));
+  const [selectedMemberId, setSelectedMemberId] = useState<string | null>(null);
+  const [focusRequestId, setFocusRequestId] = useState(0);
   const [groupsError, setGroupsError] = useState<string | null>(null);
   const [previousUserId, setPreviousUserId] = useState(user?.id ?? null);
 
@@ -88,6 +90,16 @@ export function LocationPage({ groupId: propGroupId, embedded = false }: Locatio
     refreshLocations,
   } = useLocationSharing({ groupId: activeGroupId });
 
+  const activeSelectedMemberId =
+    selectedMemberId && liveLocations.some((m) => m.userId === selectedMemberId)
+      ? selectedMemberId
+      : null;
+
+  const handleSelectMember = (memberUserId: string) => {
+    setSelectedMemberId(memberUserId);
+    setFocusRequestId((prev) => prev + 1);
+  };
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
       {!embedded && (
@@ -122,7 +134,10 @@ export function LocationPage({ groupId: propGroupId, embedded = false }: Locatio
             <LocationGroupSelector
               groups={groups}
               selectedGroupId={activeGroupId}
-              onSelectGroup={setSelectedGroupId}
+              onSelectGroup={(nextGroupId) => {
+                setSelectedGroupId(nextGroupId);
+                setSelectedMemberId(null);
+              }}
               disabled={groupsLoading}
             />
           )}
@@ -149,12 +164,17 @@ export function LocationPage({ groupId: propGroupId, embedded = false }: Locatio
           <LiveLocationMap
             members={liveLocations}
             currentUserId={user?.id ?? null}
+            selectedUserId={activeSelectedMemberId}
+            focusRequestId={focusRequestId}
+            onSelectMember={handleSelectMember}
           />
 
           <LiveMemberList
             members={liveLocations}
             currentUserId={user?.id ?? null}
             isLoading={isLoading}
+            selectedUserId={activeSelectedMemberId}
+            onSelectMember={handleSelectMember}
           />
         </>
       )}

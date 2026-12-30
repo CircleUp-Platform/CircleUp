@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { authApi } from '../../features/auth/api/authApi';
+import { clearGroupsCache } from '../../features/groups/api/groupsCache';
 import {
   registerRefreshHandler,
   registerUnauthorizedHandler,
@@ -32,6 +33,7 @@ export function AuthProvider({
   bootstrapSession = false,
 }: AuthProviderProps) {
   const [user, setUser] = useState<AuthUser | null>(initialSession?.user ?? null);
+  const currentUserIdRef = useRef<string | null>(initialSession?.user?.id ?? null);
   const [status, setStatus] = useState<AuthStatus>(() => {
     if (initialStatus) {
       return initialStatus;
@@ -49,12 +51,18 @@ export function AuthProvider({
   }, [initialSession]);
 
   const setSession = useCallback((session: AuthSession) => {
+    if (currentUserIdRef.current !== session.user.id) {
+      clearGroupsCache();
+      currentUserIdRef.current = session.user.id;
+    }
     tokenStorage.setAccessToken(session.accessToken);
     setUser(session.user);
     setStatus('authenticated');
   }, []);
 
   const clearSession = useCallback(() => {
+    clearGroupsCache();
+    currentUserIdRef.current = null;
     tokenStorage.clearAccessToken();
     setUser(null);
     setStatus('unauthenticated');
