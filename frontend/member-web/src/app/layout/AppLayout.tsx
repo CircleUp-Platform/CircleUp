@@ -19,7 +19,9 @@ import {
   WalletIcon,
 } from '../../shared/components/Icons';
 import { ThemeSwitcher } from '../../shared/components/ThemeSwitcher';
+import { FloatingCallShell } from '../../features/calls/components/FloatingCallShell';
 import { IncomingCallListener } from '../../features/calls/components/IncomingCallListener';
+import { ActiveCallProvider } from '../../features/calls/context/ActiveCallContext';
 import { useAuth } from '../providers/authContext';
 import {
   MOBILE_NAV_ITEMS,
@@ -67,17 +69,24 @@ function getPageTitle(pathname: string): string {
   if (pathname === '/events' || /^\/groups\/[^/]+\/events\/?$/.test(pathname)) {
     return 'Events';
   }
+  if (pathname.startsWith('/circles/')) {
+    return 'Circle';
+  }
   switch (pathname) {
     case '/':
+    case '/home':
     case '/dashboard':
     case '/workspace':
       return 'Home';
     case '/profile':
       return 'Profile';
+    case '/settings':
+      return 'Settings';
     case '/friends':
       return 'Friends';
+    case '/circles':
     case '/groups':
-      return 'Groups';
+      return 'Circles';
     case '/invitations':
       return 'Invitations';
     case '/media':
@@ -85,9 +94,11 @@ function getPageTitle(pathname: string): string {
     case '/events':
       return 'Events';
     case '/chat':
-      return 'Chat';
+      return 'Chats';
     case '/calls':
       return 'Calls';
+    case '/location':
+      return 'Location';
     case '/notifications':
       return 'Notifications';
     case '/reports':
@@ -138,6 +149,7 @@ export function AppLayout() {
   }
 
   return (
+    <ActiveCallProvider>
     <div className="cu-shell">
       <div
         className={drawerOpen ? 'cu-sidebar-backdrop cu-sidebar-backdrop--open' : 'cu-sidebar-backdrop'}
@@ -331,7 +343,9 @@ export function AppLayout() {
           </nav>
         )}
         {isAuthenticated && <IncomingCallListener />}
+        {isAuthenticated && <FloatingCallShell />}
       </div>
     </div>
+    </ActiveCallProvider>
   );
 }

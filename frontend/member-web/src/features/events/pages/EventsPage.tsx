@@ -129,11 +129,15 @@ export function EventsPage({
       .listGroupsForMember(targetMemberId)
       .then((groups) => {
         if (!cancelled) {
+          const list = Array.isArray(groups) ? groups : [];
           setGroupsState({
             memberUserId: targetMemberId,
-            items: groups,
+            items: list,
             unavailable: false,
           });
+          if (list.length > 0 && !submittedGroupId) {
+            setSubmittedGroupId(list[0].groupId);
+          }
         }
       })
       .catch(() => {
