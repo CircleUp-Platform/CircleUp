@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { invitationsApi } from '../../invitations/api/invitationsApi';
 import type { Invitation } from '../../invitations/types';
 import { notificationsApi } from '../api/notificationsApi';
-import type { NotificationItem } from '../types/notification';
+import type { NotificationResponse } from '../types/notificationTypes';
 
 type BellTab = 'all' | 'invitations';
 
@@ -49,7 +49,7 @@ export function NotificationBellButton({ userId }: { userId: string }) {
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<BellTab>('all');
-  const [items, setItems] = useState<NotificationItem[]>([]);
+  const [items, setItems] = useState<NotificationResponse[]>([]);
   const [invites, setInvites] = useState<Invitation[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -58,7 +58,7 @@ export function NotificationBellButton({ userId }: { userId: string }) {
     if (!userId) return;
     try {
       const [notifRes, inviteList] = await Promise.all([
-        notificationsApi.listNotifications(0, 30).catch(() => null),
+        notificationsApi.listNotifications({ page: 0, size: 30 }).catch(() => null),
         invitationsApi.listInvitationsForUser(userId).catch(() => [] as Invitation[]),
       ]);
       if (notifRes?.content) {
@@ -89,7 +89,7 @@ export function NotificationBellButton({ userId }: { userId: string }) {
   }, [open]);
 
   const grouped = useMemo(() => {
-    const map = new Map<string, NotificationItem[]>();
+    const map = new Map<string, NotificationResponse[]>();
     for (const item of items) {
       const label = dayBucketLabel(item.createdAt);
       const list = map.get(label) ?? [];
@@ -192,7 +192,7 @@ export function NotificationBellButton({ userId }: { userId: string }) {
                           }}
                         >
                           <span className="cu-bell-item__title">{formatHumanType(n.type, n.title)}</span>
-                          {n.message && <span className="cu-bell-item__msg">{n.message}</span>}
+                          {n.body && <span className="cu-bell-item__msg">{n.body}</span>}
                         </button>
                       ))}
                     </div>

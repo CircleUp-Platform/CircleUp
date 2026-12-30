@@ -12,7 +12,10 @@ import { GroupsPage } from '../features/groups/GroupsPage';
 import { InvitationsPage } from '../features/invitations/InvitationsPage';
 import { AlbumDetailPage } from '../features/media/pages/AlbumDetailPage';
 import { MediaAlbumsPage } from '../features/media/pages/MediaAlbumsPage';
-import { CallsPage } from '../features/calls/pages/CallsPage';
+import { CircleDetailPage } from '../features/circles/CircleDetailPage';
+import { CirclesPage } from '../features/circles/CirclesPage';
+import { HomePage } from '../features/home/HomePage';
+import { SettingsPage } from '../features/settings/SettingsPage';
 import { ChatPage } from '../features/chat/pages/ChatPage';
 import { LocationPage } from '../features/location/pages/LocationPage';
 import { NotificationsPage } from '../features/notifications/pages/NotificationsPage';
@@ -27,7 +30,6 @@ import {
 import { StatusNotice } from '../shared/components/StatusNotice';
 import { ProtectedRoute } from './guards/ProtectedRoute';
 import { AppLayout } from './layout/AppLayout';
-import { DashboardPlaceholderPage } from './pages/DashboardPlaceholderPage';
 import { NotFoundPage } from './pages/NotFoundPage';
 import { ProtectedWorkspacePlaceholderPage } from './pages/ProtectedWorkspacePlaceholderPage';
 import { UnauthorizedPage } from './pages/UnauthorizedPage';
@@ -154,8 +156,12 @@ export function AppRoutes() {
         <Route path="/unauthorized" element={<UnauthorizedPage />} />
 
         <Route element={<ProtectedRoute />}>
-          <Route path="/dashboard" element={<DashboardPlaceholderPage />} />
+          <Route path="/home" element={<HomePage />} />
+          <Route path="/dashboard" element={<Navigate to="/home" replace />} />
           <Route path="/workspace" element={<ProtectedWorkspacePlaceholderPage />} />
+          <Route path="/circles" element={<CirclesPage />} />
+          <Route path="/circles/:groupId" element={<CircleDetailPage />} />
+          <Route path="/settings" element={<SettingsPage />} />
           <Route path="/friends" element={<FriendsPage />} />
           <Route path="/groups" element={<GroupsRoute />} />
           <Route path="/groups/:groupId/expenses" element={<ExpensesPage />} />
@@ -166,7 +172,7 @@ export function AppRoutes() {
           <Route path="/profile" element={<ProfileRoute />} />
           <Route path="/media" element={<MediaAlbumsPage />} />
           <Route path="/media/albums/:albumId" element={<AlbumDetailPage />} />
-          <Route path="/calls" element={<CallsPage />} />
+          <Route path="/calls" element={<Navigate to="/chat?tab=calls" replace />} />
           <Route path="/chat" element={<ChatPage />} />
           <Route path="/location" element={<LocationPage />} />
           <Route path="/notifications" element={<NotificationsPage />} />
