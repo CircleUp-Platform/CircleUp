@@ -1,6 +1,8 @@
 package com.circleup.user_service.entity;
 
 import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import java.time.LocalDate;
@@ -27,6 +29,9 @@ public class User {
     private String bio;
     private String profileImage;
     private LocalDate dateOfBirth;
+
+    @Enumerated(EnumType.STRING)
+    private AccountType accountType;
 
     /** Public constructor used by application code when creating profiles. */
     public User() {
@@ -80,5 +85,13 @@ public class User {
 
     public void setDateOfBirth(LocalDate dateOfBirth) {
         this.dateOfBirth = dateOfBirth;
+    }
+
+    public AccountType getAccountType() {
+        return accountType;
+    }
+
+    public void setAccountType(AccountType accountType) {
+        this.accountType = accountType;
     }
 }

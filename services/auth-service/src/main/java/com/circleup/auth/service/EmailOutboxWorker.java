@@ -224,6 +224,8 @@ public class EmailOutboxWorker {
 		String actionUrl = cryptoService.decrypt(claimed.encryptedPayload());
 		if (claimed.type() == EmailOutboxType.EMAIL_VERIFICATION) {
 			verificationSender.sendVerificationEmail(claimed.recipientEmail(), actionUrl, claimed.expiresAt());
+		} else if (claimed.type() == EmailOutboxType.EMAIL_VERIFICATION_OTP) {
+			verificationSender.sendVerificationOtpEmail(claimed.recipientEmail(), actionUrl, claimed.expiresAt());
 		} else if (claimed.type() == EmailOutboxType.PASSWORD_RESET) {
 			passwordResetSender.sendPasswordResetEmail(claimed.recipientEmail(), actionUrl, claimed.expiresAt());
 		} else if (claimed.type() == EmailOutboxType.GUARDIAN_CONSENT_CONFIRM) {

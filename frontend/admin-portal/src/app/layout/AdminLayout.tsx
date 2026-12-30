@@ -21,7 +21,6 @@ import {
   ShieldIcon,
   SunIcon,
   TerminalIcon,
-  UserCheckIcon,
   UserIcon,
   UsersIcon,
 } from '../../shared/components/AdminIcons';
@@ -55,8 +54,6 @@ function renderNavIcon(path: string) {
       return <PhoneIcon size={17} />;
     case '/reports':
       return <FlagIcon size={17} />;
-    case '/guardian-consents':
-      return <UserCheckIcon size={17} />;
     case '/audit-logs':
       return <ActivityIcon size={17} />;
     case '/rules':

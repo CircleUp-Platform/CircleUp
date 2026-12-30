@@ -17,6 +17,7 @@ import com.circleup.auth.exception.DuplicateEmailException;
 import com.circleup.auth.exception.InvalidCredentialsException;
 import com.circleup.auth.exception.InvalidPasswordChangeException;
 import com.circleup.auth.exception.InvalidRefreshTokenException;
+import com.circleup.auth.model.AccountType;
 import com.circleup.auth.model.AuthUser;
 import com.circleup.auth.model.PlatformRole;
 import com.circleup.auth.repository.AuthUserRepository;
@@ -74,6 +75,7 @@ public class AuthService {
 	private final NotificationEventPublisher notificationPublisher;
 	private final PlatformRuleService platformRuleService;
 	private final GuardianConsentService guardianConsentService;
+	private final EmailOtpService emailOtpService;
 
 	public AuthService(
 			AuthUserRepository authUserRepository,
@@ -188,7 +190,8 @@ public class AuthService {
 			AccessTokenVersionStore tokenVersionStore,
 			ObjectProvider<NotificationEventPublisher> notificationPublisherProvider,
 			ObjectProvider<PlatformRuleService> platformRuleServiceProvider,
-			ObjectProvider<GuardianConsentService> guardianConsentServiceProvider
+			ObjectProvider<GuardianConsentService> guardianConsentServiceProvider,
+			ObjectProvider<EmailOtpService> emailOtpServiceProvider
 	) {
 		this(
 				authUserRepository,
@@ -201,7 +204,8 @@ public class AuthService {
 				tokenVersionStore,
 				notificationPublisherProvider != null ? notificationPublisherProvider.getIfAvailable() : null,
 				platformRuleServiceProvider != null ? platformRuleServiceProvider.getIfAvailable() : null,
-				guardianConsentServiceProvider != null ? guardianConsentServiceProvider.getIfAvailable() : null
+				guardianConsentServiceProvider != null ? guardianConsentServiceProvider.getIfAvailable() : null,
+				emailOtpServiceProvider != null ? emailOtpServiceProvider.getIfAvailable() : null
 		);
 	}
 
@@ -270,6 +274,36 @@ public class AuthService {
 			PlatformRuleService platformRuleService,
 			GuardianConsentService guardianConsentService
 	) {
+		this(
+				authUserRepository,
+				passwordEncoder,
+				jwtService,
+				jwtProperties,
+				loginAttemptTracker,
+				refreshTokenStore,
+				emailVerificationService,
+				tokenVersionStore,
+				notificationPublisher,
+				platformRuleService,
+				guardianConsentService,
+				null
+		);
+	}
+
+	public AuthService(
+			AuthUserRepository authUserRepository,
+			PasswordEncoder passwordEncoder,
+			JwtService jwtService,
+			JwtProperties jwtProperties,
+			LoginAttemptTracker loginAttemptTracker,
+			RefreshTokenStore refreshTokenStore,
+			EmailVerificationService emailVerificationService,
+			AccessTokenVersionStore tokenVersionStore,
+			NotificationEventPublisher notificationPublisher,
+			PlatformRuleService platformRuleService,
+			GuardianConsentService guardianConsentService,
+			EmailOtpService emailOtpService
+	) {
 		this.authUserRepository = authUserRepository;
 		this.passwordEncoder = passwordEncoder;
 		this.jwtService = jwtService;
@@ -281,6 +315,7 @@ public class AuthService {
 		this.notificationPublisher = notificationPublisher;
 		this.platformRuleService = platformRuleService;
 		this.guardianConsentService = guardianConsentService;
+		this.emailOtpService = emailOtpService;
 	}
 
 	/**
@@ -303,15 +338,41 @@ public class AuthService {
 		AuthUser user = new AuthUser(normalizedEmail, passwordHash, PlatformRole.ROLE_USER);
 
 		LocalDate dob = request.dateOfBirth();
+		AccountType accountType = null;
 		boolean isMinor = false;
 		if (dob != null) {
-			LocalDate today = LocalDate.now(ZoneOffset.UTC);
-			if (dob.isAfter(today) || dob.isBefore(today.minusYears(150))) {
-				throw new AdminOperationNotAllowedException("Invalid date of birth.");
-			}
+			accountType = AccountAgeClassifier.classify(dob);
 			user.setDateOfBirth(dob);
-			int age = Period.between(dob, today).getYears();
-			isMinor = age < 18;
+			user.setAccountType(accountType);
+			isMinor = accountType == AccountType.MINOR;
+		}
+
+		// Major/Minor + Email OTP flow: replaces active guardian-consent blocking when EmailOtpService is wired.
+		if (emailOtpService != null) {
+			if (isMinor) {
+				user.setMinor(true);
+			}
+			user.setEmailVerified(false);
+			user.setEnabled(true);
+
+			AuthUser savedUser;
+			try {
+				savedUser = authUserRepository.saveAndFlush(user);
+			} catch (DataIntegrityViolationException ex) {
+				throw new DuplicateEmailException("An account with this email already exists.");
+			}
+
+			emailOtpService.issueAfterRegistration(savedUser);
+			return AuthResponse.pendingEmailVerification(
+					new AuthResponse.UserSummary(
+							savedUser.getId(),
+							savedUser.getEmail(),
+							List.of(savedUser.getRole().name()),
+							savedUser.getAccountType(),
+							false
+					),
+					"Account created. Please verify your email address using the 6-digit code sent to your inbox."
+			);
 		}
 
 		boolean requireGuardianConsent = isMinor && (platformRuleService == null
@@ -380,7 +441,11 @@ public class AuthService {
 		}
 
 		// Verify password before checking account status to avoid leaking whether an account is disabled.
-		if (user.isMinor() && !"VERIFIED".equals(user.getGuardianConsentStatus()) && isGuardianConsentRequired()) {
+		if (emailOtpService != null) {
+			if (!user.isEmailVerified()) {
+				throw new AccountDisabledException("Please verify your email address before signing in.");
+			}
+		} else if (user.isMinor() && !"VERIFIED".equals(user.getGuardianConsentStatus()) && isGuardianConsentRequired()) {
 			throw new AccountDisabledException("Guardian consent verification is required before this account can be used.");
 		}
 		if (!user.isEnabled()) {
@@ -417,7 +482,12 @@ public class AuthService {
 			refreshTokenStore.revokeFamily(rotation.familyId());
 			throw new InvalidRefreshTokenException("Refresh token is invalid or expired.");
 		}
-		if (user.isMinor() && !"VERIFIED".equals(user.getGuardianConsentStatus()) && isGuardianConsentRequired()) {
+		if (emailOtpService != null) {
+			if (!user.isEmailVerified()) {
+				refreshTokenStore.revokeFamily(rotation.familyId());
+				throw new AccountDisabledException("Please verify your email address before signing in.");
+			}
+		} else if (user.isMinor() && !"VERIFIED".equals(user.getGuardianConsentStatus()) && isGuardianConsentRequired()) {
 			refreshTokenStore.revokeFamily(rotation.familyId());
 			throw new AccountDisabledException("Guardian consent verification is required before this account can be used.");
 		}
@@ -529,10 +599,14 @@ public class AuthService {
 			}
 		}
 
+		AccountType effectiveAccountType = user.getDateOfBirth() != null
+				? AccountAgeClassifier.classifyOrNull(user.getDateOfBirth())
+				: user.getAccountType();
+
 		return AuthResponse.bearer(
 				accessToken,
 				expiresInSeconds,
-				new AuthResponse.UserSummary(user.getId(), user.getEmail(), roles)
+				new AuthResponse.UserSummary(user.getId(), user.getEmail(), roles, effectiveAccountType, user.isEmailVerified())
 		);
 	}
 

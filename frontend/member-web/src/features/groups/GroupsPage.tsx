@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import type { AccountType } from '../../shared/types/auth';
 import { UsersIcon } from '../../shared/components/Icons';
 import { EmptyState } from '../../shared/components/EmptyState';
 import { PageHeader } from '../../shared/components/PageHeader';
@@ -23,6 +24,10 @@ interface GroupsPageProps {
    * identity from the validated JWT subject.
    */
   memberUserId: string;
+  /**
+   * Optional account classification (MAJOR or MINOR) from Auth/User Service.
+   */
+  accountType?: AccountType | null;
 }
 
 type ListState = 'loading' | 'ready' | 'error';
@@ -32,7 +37,7 @@ type DetailsState = 'idle' | 'loading' | 'ready' | 'error';
  * Groups feature page: owns create, list, details, edit, archive, leave,
  * role management, member removal, and invitation sending workflows.
  */
-export function GroupsPage({ memberUserId }: GroupsPageProps) {
+export function GroupsPage({ memberUserId, accountType }: GroupsPageProps) {
   const [summaries, setSummaries] = useState<GroupSummary[] | null>(null);
   const [includeArchived, setIncludeArchived] = useState(false);
   const [listState, setListState] = useState<ListState>('loading');
@@ -277,6 +282,30 @@ export function GroupsPage({ memberUserId }: GroupsPageProps) {
     }
   }
 
+  async function handleTransferAdminRole(groupId: string, targetUserId: string): Promise<boolean> {
+    if (actionBusy) {
+      return false;
+    }
+    setActionBusy(true);
+    setActionError('');
+    setNotice('');
+    try {
+      await groupsApi.transferAdminRole(groupId, targetUserId);
+      setNotice('Admin role transferred successfully.');
+      setSelectedGroupId(null);
+      setDetails(null);
+      setDetailsState('idle');
+      setShowEditForm(false);
+      await refreshList();
+      return true;
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : 'Unable to transfer admin role.');
+      return false;
+    } finally {
+      setActionBusy(false);
+    }
+  }
+
   const showDetailsLoading =
     selectedGroupId !== null &&
     (detailsState === 'loading' ||
@@ -325,6 +354,7 @@ export function GroupsPage({ memberUserId }: GroupsPageProps) {
       {showCreateForm ? (
         <CreateGroupForm
           createdByUserId={memberUserId}
+          accountType={accountType}
           creating={creating}
           onCreate={handleCreate}
           onCancel={() => setShowCreateForm(false)}
@@ -387,6 +417,9 @@ export function GroupsPage({ memberUserId }: GroupsPageProps) {
             onRemoveMember={(userId) => void handleRemoveMember(details.groupId, userId)}
             onInviteMember={(inviteeUserId) =>
               handleInviteMember(details.groupId, inviteeUserId)
+            }
+            onTransferAdminRole={(targetUserId) =>
+              handleTransferAdminRole(details.groupId, targetUserId)
             }
           />
         </>

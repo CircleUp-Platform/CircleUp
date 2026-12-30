@@ -94,6 +94,8 @@ public class SecurityConfig {
 							"/api/auth/logout",
 							"/api/auth/verify-email",
 							"/api/auth/resend-verification",
+							"/api/auth/otp/verify",
+							"/api/auth/otp/resend",
 							"/api/auth/forgot-password",
 							"/api/auth/reset-password",
 							"/api/auth/guardian-consent/confirm",

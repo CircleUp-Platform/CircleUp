@@ -16,8 +16,10 @@ import com.circleup.group_service.dto.GroupMemberDTO;
 import com.circleup.group_service.dto.GroupResponseDTO;
 import com.circleup.group_service.dto.GroupSummaryDTO;
 import com.circleup.group_service.dto.GroupUpdateRequestDTO;
+import com.circleup.group_service.entity.AccountType;
 import com.circleup.group_service.entity.Group;
 import com.circleup.group_service.entity.GroupMembership;
+import com.circleup.group_service.entity.GroupType;
 import com.circleup.group_service.entity.Invitation;
 import com.circleup.group_service.exception.GroupArchivedException;
 import com.circleup.group_service.exception.GroupNotFoundException;
@@ -77,6 +79,20 @@ public class GroupService {
 
     @Transactional
     public GroupResponseDTO createGroup(GroupCreateRequestDTO request, String authenticatedUserId) {
+        GroupType requestedType = request.groupType() != null ? request.groupType() : GroupType.COMMON;
+        if (requestedType != GroupType.COMMON && platformRuleClient != null && platformRuleClient.isEnabled()) {
+            var eligibilityOpt = platformRuleClient.getUserEligibility(authenticatedUserId);
+            AccountType accountType = eligibilityOpt.map(GroupEligibilityPolicy::resolveAccountType).orElse(null);
+            if (accountType == null) {
+                throw new GroupOperationForbiddenException(
+                        "Unable to verify account age classification for group type " + requestedType + ".");
+            }
+            if (!GroupEligibilityPolicy.canCreate(accountType, requestedType)) {
+                throw new GroupOperationForbiddenException(
+                        accountType + " accounts are not allowed to create " + requestedType + " groups.");
+            }
+        }
+
         Instant now = Instant.now();
 
         Group group = new Group();
@@ -85,6 +101,7 @@ public class GroupService {
         group.setDescription(request.description() != null ? request.description().trim() : null);
         group.setCreatedByUserId(authenticatedUserId);
         group.setStatus(STATUS_ACTIVE);
+        group.setGroupType(requestedType);
         group.setCreatedAt(now);
         group.setUpdatedAt(now);
         group = groupRepository.save(group);
@@ -340,7 +357,8 @@ public class GroupService {
                 members,
                 group.getStatus(),
                 group.getArchivedAt(),
-                group.getUpdatedAt());
+                group.getUpdatedAt(),
+                group.getGroupType());
     }
 
     private GroupMemberDTO toMemberDto(GroupMembership membership) {
@@ -359,6 +377,7 @@ public class GroupService {
                 group.getCreatedAt(),
                 group.getStatus(),
                 group.getArchivedAt(),
-                group.getUpdatedAt());
+                group.getUpdatedAt(),
+                group.getGroupType());
     }
 }

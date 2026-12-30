@@ -146,6 +146,25 @@ export function ProfileView({ profile, onEdit, onChangePassword }: ProfileViewPr
             </dd>
           </div>
 
+          {profile.accountType ? (
+            <div>
+              <dt className="cu-muted" style={{ fontSize: '0.8rem', fontWeight: 600, marginBottom: '0.25rem' }}>
+                Account type
+              </dt>
+              <dd style={{ margin: 0 }}>
+                <span
+                  className={
+                    profile.accountType === 'MINOR'
+                      ? 'cu-badge cu-badge--warning'
+                      : 'cu-badge cu-badge--primary'
+                  }
+                >
+                  {profile.accountType === 'MINOR' ? 'Minor (Under 18)' : 'Major (18+)'}
+                </span>
+              </dd>
+            </div>
+          ) : null}
+
           <div style={{ gridColumn: '1 / -1' }}>
             <dt className="cu-muted" style={{ fontSize: '0.8rem', fontWeight: 600, marginBottom: '0.25rem' }}>
               Bio

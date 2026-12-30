@@ -23,4 +23,10 @@ public class DevLogEmailVerificationSender implements EmailVerificationSender {
 	public void sendVerificationEmail(String recipientEmail, String verificationUrl, Instant expiresAt) {
 		log.info("[DEV ONLY] Verification email queued for expiresAt={} url={}", expiresAt, verificationUrl);
 	}
+
+	@Override
+	public void sendVerificationOtpEmail(String recipientEmail, String otpCode, Instant expiresAt) {
+		// Never log plaintext OTP codes even in development.
+		log.info("[DEV ONLY] Email verification OTP queued for expiresAt={}", expiresAt);
+	}
 }

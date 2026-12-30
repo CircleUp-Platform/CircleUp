@@ -13,11 +13,10 @@ const EXPECTED_MODULES = [
   { name: 'Moderation Reports', href: '/reports' },
   { name: 'Audit Logs', href: '/audit-logs' },
   { name: 'Platform Rules', href: '/rules' },
-  { name: 'Guardian Consents', href: '/guardian-consents' },
 ];
 
 describe('AdminProtectedConsolePage', () => {
-  it('renders compact Security Boundary and all 9 Admin Module cards with working navigation links', () => {
+  it('renders compact Security Boundary and all 8 Admin Module cards with working navigation links', () => {
     render(
       <MemoryRouter initialEntries={['/console']}>
         <AdminAuthProvider
@@ -34,7 +33,7 @@ describe('AdminProtectedConsolePage', () => {
     expect(screen.getByRole('heading', { name: 'Admin Console' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Security Boundary' })).toBeInTheDocument();
     expect(screen.getByText(/admin@circleup\.test/i)).toBeInTheDocument();
-    expect(screen.getByText('9 operational modules')).toBeInTheDocument();
+    expect(screen.getByText('8 operational modules')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Platform Overview' })).toHaveAttribute(
       'href',
       '/dashboard',

@@ -1,6 +1,7 @@
 import { httpClient } from '../../../shared/api/httpClient';
 import { getCachedGroups, invalidateGroupsCache } from './groupsCache';
 import type {
+  AdminRoleTransferResponse,
   CreateGroupRequest,
   GroupDetails,
   GroupMember,
@@ -75,5 +76,17 @@ export const groupsApi = {
   async leaveGroup(groupId: string): Promise<void> {
     await httpClient.post(`/groups/${groupId}/leave`);
     invalidateGroupsCache();
+  },
+
+  async transferAdminRole(
+    groupId: string,
+    targetUserId: string,
+  ): Promise<AdminRoleTransferResponse> {
+    const response = await httpClient.post<AdminRoleTransferResponse>(
+      `/groups/${groupId}/admin-transfer`,
+      { targetUserId },
+    );
+    invalidateGroupsCache();
+    return response.data;
   },
 };

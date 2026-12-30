@@ -20,6 +20,8 @@ export interface MessageResponse {
  * - POST /api/auth/logout
  * - POST /api/auth/verify-email
  * - POST /api/auth/resend-verification
+ * - POST /api/auth/otp/verify
+ * - POST /api/auth/otp/resend
  * - GET  /api/auth/me
  */
 export const authApi = {
@@ -109,44 +111,20 @@ export const authApi = {
     return data;
   },
 
-  async inspectGuardianConsentToken(token: string): Promise<{
-    valid: boolean;
-    status: string;
-    guardianRelationship: string | null;
-    policyVersion: string | null;
-    expiresAt: string | null;
-    consentNotice: string;
-  }> {
-    const { data } = await httpClient.get('/auth/guardian-consent/confirm', {
-      params: { token },
-      skipAuthHandler: true,
-      timeout: 20000,
-    });
-    return data;
-  },
-
-  async respondGuardianConsentToken(
-    token: string,
-    decision: 'CONFIRM' | 'DECLINE',
-  ): Promise<{
-    status: string;
-    contactConfirmationStatus: string;
-    legalVerificationStatus: string;
-    message: string;
-  }> {
-    const { data } = await httpClient.post(
-      '/auth/guardian-consent/confirm',
-      { token, decision },
-      { skipAuthHandler: true, timeout: 20000 },
+  async verifyOtp(email: string, otp: string): Promise<MessageResponse> {
+    const { data } = await httpClient.post<MessageResponse>(
+      '/auth/otp/verify',
+      { email, otp },
+      { skipAuthHandler: true, timeout: 15000 },
     );
     return data;
   },
 
-  async resendGuardianConsent(minorEmail: string, guardianEmail: string): Promise<MessageResponse> {
+  async resendOtp(email: string): Promise<MessageResponse> {
     const { data } = await httpClient.post<MessageResponse>(
-      '/auth/guardian-consent/resend',
-      { minorEmail, guardianEmail },
-      { skipAuthHandler: true },
+      '/auth/otp/resend',
+      { email },
+      { skipAuthHandler: true, timeout: 15000 },
     );
     return data;
   },

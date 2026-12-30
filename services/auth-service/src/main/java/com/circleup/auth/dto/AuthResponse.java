@@ -1,5 +1,7 @@
 package com.circleup.auth.dto;
 
+import com.circleup.auth.model.AccountType;
+
 import java.util.List;
 import java.util.UUID;
 
@@ -23,6 +25,10 @@ public record AuthResponse(
 		return new AuthResponse(accessToken, "Bearer", expiresInSeconds, user, null, null);
 	}
 
+	public static AuthResponse pendingEmailVerification(UserSummary user, String message) {
+		return new AuthResponse(null, null, 0L, user, null, message);
+	}
+
 	public static AuthResponse pendingGuardianConsent(UserSummary user, String message) {
 		return new AuthResponse(null, null, 0L, user, "PENDING", message);
 	}
@@ -33,8 +39,14 @@ public record AuthResponse(
 	public record UserSummary(
 			UUID id,
 			String email,
-			List<String> roles
+			List<String> roles,
+			AccountType accountType,
+			Boolean emailVerified
 	) {
+		public UserSummary(UUID id, String email, List<String> roles) {
+			this(id, email, roles, null, null);
+		}
+
 		public UserSummary {
 			roles = roles == null ? List.of() : List.copyOf(roles);
 		}

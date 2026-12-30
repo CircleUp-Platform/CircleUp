@@ -70,10 +70,10 @@ export function LoginPage() {
       });
       if (!response.accessToken) {
         setApiError({
-          title: 'Guardian consent required',
+          title: 'Email verification required',
           message:
             response.message ??
-            'Guardian consent verification is required before this account can be used.',
+            'Please verify your email address with the 6-digit code before signing in.',
           fieldErrors: {},
         });
         return;

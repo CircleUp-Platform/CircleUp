@@ -17,7 +17,6 @@ export const ADMIN_NAV_ITEMS: AdminNavItem[] = [
   { label: 'Media', to: '/media', group: 'Oversight' },
   { label: 'Calls', to: '/calls', group: 'Oversight' },
   { label: 'Moderation Reports', to: '/reports', group: 'Oversight' },
-  { label: 'Guardian Consents', to: '/guardian-consents', group: 'Oversight' },
   { label: 'Audit Logs', to: '/audit-logs', group: 'System' },
   { label: 'Platform Rules', to: '/rules', group: 'System' },
   { label: 'Admin Console', to: '/console', group: 'System' },

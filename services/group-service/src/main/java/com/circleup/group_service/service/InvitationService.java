@@ -26,8 +26,10 @@ import com.circleup.grpc.notification.v1.NotificationReferenceType;
 import com.circleup.grpc.notification.v1.NotificationType;
 import com.circleup.group_service.dto.InvitationCreateRequestDTO;
 import com.circleup.group_service.dto.InvitationResponseDTO;
+import com.circleup.group_service.entity.AccountType;
 import com.circleup.group_service.entity.Group;
 import com.circleup.group_service.entity.GroupMembership;
+import com.circleup.group_service.entity.GroupType;
 import com.circleup.group_service.entity.Invitation;
 import com.circleup.group_service.exception.DuplicateInvitationException;
 import com.circleup.group_service.exception.GroupArchivedException;
@@ -329,6 +331,24 @@ public class InvitationService {
                     throw new DuplicateInvitationException(
                             "A pending invitation already exists for this user and group");
                 });
+
+        // Hard maximum group capacity (8 members total, including all admins) checked under pessimistic lock.
+        long currentMembers = membershipRepository.countByGroupId(groupId);
+        if (currentMembers >= GroupEligibilityPolicy.MAX_GROUP_MEMBERS) {
+            throw new InvalidInvitationStateException(
+                    "Group has reached the maximum allowed size (" + GroupEligibilityPolicy.MAX_GROUP_MEMBERS + " members).");
+        }
+
+        // Group-type eligibility check for invitee when trusted eligibility data is available.
+        GroupType groupType = group.getGroupType();
+        if (groupType != GroupType.COMMON && platformRuleClient != null && platformRuleClient.isEnabled()) {
+            var eligibilityOpt = platformRuleClient.getUserEligibility(inviteeUserId);
+            AccountType inviteeType = eligibilityOpt.map(GroupEligibilityPolicy::resolveAccountType).orElse(null);
+            if (inviteeType == null || !GroupEligibilityPolicy.canJoin(inviteeType, groupType)) {
+                throw new GroupOperationForbiddenException(
+                        "User is not eligible to join this " + groupType + " group.");
+            }
+        }
     }
 
     private Group requireGroup(String groupId) {
@@ -416,14 +436,36 @@ public class InvitationService {
             throw new DuplicateInvitationException("User is already a member of this group");
         }
 
+        // Hard maximum group capacity (8 members total, including all admins) enforced inside pessimistic lock.
+        long memberCount = membershipRepository.countByGroupId(invitation.getGroupId());
+        if (memberCount >= GroupEligibilityPolicy.MAX_GROUP_MEMBERS) {
+            throw new InvalidInvitationStateException(
+                    "Group has reached the maximum allowed size (" + GroupEligibilityPolicy.MAX_GROUP_MEMBERS + " members).");
+        }
+
+        // Enforce group-type eligibility (MAJOR_ONLY / MINOR_ONLY / COMMON) inside pessimistic lock.
+        GroupType groupType = group.getGroupType();
+        if (groupType != GroupType.COMMON && platformRuleClient != null && platformRuleClient.isEnabled()) {
+            var eligibilityOpt = platformRuleClient.getUserEligibility(authenticatedUserId);
+            AccountType callerType = eligibilityOpt.map(GroupEligibilityPolicy::resolveAccountType).orElse(null);
+            if (callerType == null) {
+                throw new InvalidInvitationStateException(
+                        "Date of birth is required to join this " + groupType + " group.");
+            }
+            if (!GroupEligibilityPolicy.canJoin(callerType, groupType)) {
+                throw new GroupOperationForbiddenException(
+                        callerType + " accounts are not allowed to join " + groupType + " groups.");
+            }
+        }
+
         // Dynamic rule enforcement inside pessimistic group lock (prevents concurrent overshoot).
         if (platformRuleClient != null && platformRuleClient.isEnabled()) {
             var maxSizeOpt = platformRuleClient.getOptionalLongRule("group.size.max", null, null);
             if (maxSizeOpt.isPresent()) {
-                long currentCount = membershipRepository.countByGroupId(invitation.getGroupId());
-                if (currentCount >= maxSizeOpt.getAsLong()) {
+                long effectiveMax = Math.min(maxSizeOpt.getAsLong(), GroupEligibilityPolicy.MAX_GROUP_MEMBERS);
+                if (memberCount >= effectiveMax) {
                     throw new InvalidInvitationStateException(
-                            "Group has reached the maximum allowed size (" + maxSizeOpt.getAsLong() + " members)."
+                            "Group has reached the maximum allowed size (" + effectiveMax + " members)."
                     );
                 }
             }
@@ -438,11 +480,6 @@ public class InvitationService {
                     );
                 }
                 var eligibility = eligibilityOpt.get();
-                if (eligibility.isMinor() && !"VERIFIED".equals(eligibility.guardianConsentStatus())) {
-                    throw new InvalidInvitationStateException(
-                            "Verified guardian consent is required before a minor account can join this group."
-                    );
-                }
                 if (minAgeOpt.isPresent() && eligibility.ageYears() < minAgeOpt.getAsLong()) {
                     throw new InvalidInvitationStateException(
                             "You must be at least " + minAgeOpt.getAsLong() + " years old to join this group."

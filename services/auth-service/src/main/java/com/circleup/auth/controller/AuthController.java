@@ -11,9 +11,11 @@ import com.circleup.auth.dto.ForgotPasswordRequest;
 import com.circleup.auth.dto.LoginRequest;
 import com.circleup.auth.dto.MessageResponse;
 import com.circleup.auth.dto.RegisterRequest;
+import com.circleup.auth.dto.ResendOtpRequest;
 import com.circleup.auth.dto.ResendVerificationRequest;
 import com.circleup.auth.dto.ResetPasswordRequest;
 import com.circleup.auth.dto.VerifyEmailRequest;
+import com.circleup.auth.dto.VerifyOtpRequest;
 import com.circleup.auth.exception.AccountDisabledException;
 import com.circleup.auth.exception.InvalidCredentialsException;
 import com.circleup.auth.exception.InvalidRefreshTokenException;
@@ -26,6 +28,7 @@ import com.circleup.auth.security.RefreshTokenCookieSupport;
 import com.circleup.auth.security.RefreshTokenStore;
 import com.circleup.auth.service.AuthAuditService;
 import com.circleup.auth.service.AuthService;
+import com.circleup.auth.service.EmailOtpService;
 import com.circleup.auth.service.EmailVerificationService;
 import com.circleup.auth.service.PasswordResetService;
 import com.circleup.auth.service.UserProfileSyncClient;
@@ -71,6 +74,12 @@ public class AuthController {
 	private final PasswordResetService passwordResetService;
 	private final AuthAuditService auditService;
 	private final UserProfileSyncClient userProfileSyncClient;
+	private EmailOtpService emailOtpService;
+
+	@org.springframework.beans.factory.annotation.Autowired(required = false)
+	public void setEmailOtpService(EmailOtpService emailOtpService) {
+		this.emailOtpService = emailOtpService;
+	}
 
 	public AuthController(
 			AuthService authService,
@@ -144,13 +153,14 @@ public class AuthController {
 				response.user() != null ? response.user().id() : null,
 				httpRequest
 		);
-		// Do not sync profile data to downstream services while minor guardian consent is PENDING.
+		// Do not sync profile data to downstream services while email OTP verification is pending.
 		if (!pendingConsent && response.user() != null && response.user().id() != null && response.accessToken() != null) {
 			userProfileSyncClient.syncAfterRegistration(
 					response.user().id(),
 					response.user().email(),
 					request.fullName(),
-					response.accessToken()
+					response.accessToken(),
+					response.user().accountType()
 			);
 		}
 		return builder.body(response);
@@ -222,6 +232,15 @@ public class AuthController {
 				response.user() != null ? response.user().id() : null,
 				httpRequest
 		);
+		// Idempotent retry/reconciliation for post-OTP profile & accountType sync if User Service was down.
+		if (response.user() != null && response.user().id() != null && response.user().accountType() != null) {
+			userProfileSyncClient.syncVerifiedProfile(
+					response.user().id(),
+					response.user().email(),
+					null,
+					response.user().accountType()
+			);
+		}
 		return builder.body(response);
 	}
 
@@ -527,6 +546,32 @@ public class AuthController {
 		return ResponseEntity.ok()
 				.header(HttpHeaders.SET_COOKIE, clearCookie.toString())
 				.body(new MessageResponse("Password has been reset successfully. Please sign in with your new password."));
+	}
+
+	@PostMapping("/otp/verify")
+	@Operation(
+			summary = "Verify registration email with 6-digit OTP",
+			description = "Validates the single-use hashed OTP code and activates the user account."
+	)
+	public ResponseEntity<MessageResponse> verifyOtp(@Valid @RequestBody VerifyOtpRequest request) {
+		if (emailOtpService == null) {
+			throw new InvalidVerificationTokenException("Email OTP verification is not available.");
+		}
+		emailOtpService.verifyOtp(request.email(), request.otp());
+		return ResponseEntity.ok(new MessageResponse("Email verified successfully. You can now sign in."));
+	}
+
+	@PostMapping("/otp/resend")
+	@Operation(
+			summary = "Resend email verification OTP",
+			description = "Uniformly accepts resend requests to avoid revealing account existence."
+	)
+	public ResponseEntity<MessageResponse> resendOtp(@Valid @RequestBody ResendOtpRequest request) {
+		if (emailOtpService != null) {
+			emailOtpService.resendOtp(request.email());
+		}
+		return ResponseEntity.status(HttpStatus.ACCEPTED)
+				.body(new MessageResponse("If an unverified account exists for that email, a new verification code has been sent."));
 	}
 
 	@GetMapping("/me")

@@ -1,12 +1,35 @@
 import { useState, type FormEvent } from 'react';
-import type { CreateGroupRequest } from '../types';
+import type { AccountType } from '../../../shared/types/auth';
+import type { CreateGroupRequest, GroupType } from '../types';
 
 /** Mirrors Group Service validation limits (name 255, description 2000). */
 const NAME_MAX_LENGTH = 255;
 const DESCRIPTION_MAX_LENGTH = 2000;
 
+interface GroupTypeOption {
+  value: GroupType;
+  label: string;
+}
+
+function getAllowedGroupTypes(accountType?: AccountType | null): GroupTypeOption[] {
+  if (accountType === 'MAJOR') {
+    return [
+      { value: 'COMMON', label: 'Common (All eligible members)' },
+      { value: 'MAJOR_ONLY', label: 'Major Only (18+)' },
+    ];
+  }
+  if (accountType === 'MINOR') {
+    return [
+      { value: 'COMMON', label: 'Common (All eligible members)' },
+      { value: 'MINOR_ONLY', label: 'Minor Only (Under 18)' },
+    ];
+  }
+  return [{ value: 'COMMON', label: 'Common (All eligible members)' }];
+}
+
 interface CreateGroupFormProps {
   createdByUserId: string;
+  accountType?: AccountType | null;
   creating: boolean;
   onCreate: (request: CreateGroupRequest) => void;
   onCancel: () => void;
@@ -24,13 +47,20 @@ interface CreateGroupFormErrors {
  */
 export function CreateGroupForm({
   createdByUserId,
+  accountType,
   creating,
   onCreate,
   onCancel,
 }: CreateGroupFormProps) {
+  const allowedTypes = getAllowedGroupTypes(accountType);
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
+  const [groupType, setGroupType] = useState<GroupType>('COMMON');
   const [errors, setErrors] = useState<CreateGroupFormErrors>({});
+
+  const effectiveGroupType: GroupType = allowedTypes.some((option) => option.value === groupType)
+    ? groupType
+    : 'COMMON';
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -57,6 +87,7 @@ export function CreateGroupForm({
       name: name.trim(),
       description: description.trim().length > 0 ? description.trim() : undefined,
       createdByUserId,
+      groupType: effectiveGroupType,
     });
   }
 
@@ -65,7 +96,7 @@ export function CreateGroupForm({
       <div className="cu-group-form-head">
         <h2 className="cu-panel-title">Create a group</h2>
         <p className="cu-muted cu-group-form-sub">
-          Give your circle a clear name and an optional description.
+          Give your circle a clear name, group type, and optional description (max 8 members).
         </p>
       </div>
       <form className="cu-form" onSubmit={handleSubmit} noValidate>
@@ -95,6 +126,29 @@ export function CreateGroupForm({
               {errors.name}
             </span>
           ) : null}
+        </div>
+
+        <div className="cu-field">
+          <label className="cu-label" htmlFor="group-type">
+            Group type
+          </label>
+          <select
+            id="group-type"
+            name="groupType"
+            className="cu-input"
+            value={effectiveGroupType}
+            disabled={creating}
+            onChange={(event) => setGroupType(event.target.value as GroupType)}
+          >
+            {allowedTypes.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
+          </select>
+          <span className="cu-field-hint">
+            Groups are limited to 8 members. Available types match your account classification.
+          </span>
         </div>
 
         <div className="cu-field">

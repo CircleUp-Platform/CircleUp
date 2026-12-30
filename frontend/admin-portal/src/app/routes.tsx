@@ -17,7 +17,6 @@ import { AdminCallsPage } from '../features/calls/pages/AdminCallsPage';
 import { AdminEventsPage } from '../features/events/pages/AdminEventsPage';
 import { AdminGroupsPage } from '../features/groups/pages/AdminGroupsPage';
 import { AdminMediaPage } from '../features/media/pages/AdminMediaPage';
-import { AdminGuardianConsentsPage } from '../features/guardian-consents/pages/AdminGuardianConsentsPage';
 import { AdminRulesPage } from '../features/rules/pages/AdminRulesPage';
 import { AdminUsersPage } from '../features/users/pages/AdminUsersPage';
 import { AdminUnauthorizedPage } from './pages/AdminUnauthorizedPage';
@@ -97,7 +96,6 @@ export function AdminRoutes() {
           <Route path="/reports" element={<AdminReportsPage />} />
           <Route path="/audit-logs" element={<AdminAuditLogsPage />} />
           <Route path="/rules" element={<AdminRulesPage />} />
-          <Route path="/guardian-consents" element={<AdminGuardianConsentsPage />} />
           <Route path="/console" element={<AdminProtectedConsolePage />} />
         </Route>
       </Route>

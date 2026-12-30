@@ -9,7 +9,7 @@ import {
 import { searchUsers, type UserSearchResult } from '../../profile/api/profileApi';
 import { ReportModal } from '../../reports/components/ReportModal';
 import type { ReportTargetType } from '../../reports/types/reportTypes';
-import type { GroupDetails, GroupRole } from '../types';
+import { MAX_GROUP_MEMBERS, type GroupDetails, type GroupRole } from '../types';
 import {
   formatMemberDisplayName,
   formatMemberFallback,
@@ -31,6 +31,23 @@ interface GroupDetailsPanelProps {
   onUpdateMemberRole?: (userId: string, role: GroupRole) => void;
   onRemoveMember?: (userId: string) => void;
   onInviteMember?: (inviteeUserId: string) => Promise<boolean>;
+  onTransferAdminRole?: (targetUserId: string) => Promise<boolean>;
+}
+
+function formatGroupTypeBadge(groupType?: GroupDetails['groupType']): {
+  label: string;
+  className: string;
+} | null {
+  switch (groupType) {
+    case 'MAJOR_ONLY':
+      return { label: '18+ Only', className: 'cu-badge cu-badge--primary' };
+    case 'MINOR_ONLY':
+      return { label: 'Minor Only', className: 'cu-badge cu-badge--warning' };
+    case 'COMMON':
+      return { label: 'Common', className: 'cu-badge' };
+    default:
+      return null;
+  }
 }
 
 function roleBadgeClass(role: string): string {
@@ -72,6 +89,7 @@ export function GroupDetailsPanel({
   onUpdateMemberRole,
   onRemoveMember,
   onInviteMember,
+  onTransferAdminRole,
 }: GroupDetailsPanelProps) {
   const [confirmArchive, setConfirmArchive] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -82,6 +100,9 @@ export function GroupDetailsPanel({
   const [selectedUser, setSelectedUser] = useState<UserSearchResult | null>(null);
   const [inviteError, setInviteError] = useState('');
   const [inviting, setInviting] = useState(false);
+  const [transferTargetId, setTransferTargetId] = useState('');
+  const [transferError, setTransferError] = useState('');
+  const [transferring, setTransferring] = useState(false);
   const [actionsMenuOpen, setActionsMenuOpen] = useState(false);
   const actionsMenuRef = useRef<HTMLDivElement | null>(null);
   const [reportTarget, setReportTarget] = useState<{
@@ -113,14 +134,18 @@ export function GroupDetailsPanel({
   }, [actionsMenuOpen]);
 
   const createdLabel = formatDate(details.createdAt);
-  const memberCountLabel =
-    details.members.length === 1 ? '1 member' : `${details.members.length} members`;
+  const memberCountLabel = `${details.members.length} / ${MAX_GROUP_MEMBERS} members`;
+  const isFull = details.members.length >= MAX_GROUP_MEMBERS;
+  const typeBadge = formatGroupTypeBadge(details.groupType);
   const isArchived = details.status === 'ARCHIVED';
   const currentMembership = currentUserId
     ? details.members.find((m) => m.userId === currentUserId)
     : undefined;
   const isOwner = currentMembership?.role === 'OWNER';
   const isMember = Boolean(currentMembership);
+  const transferCandidates = details.members.filter(
+    (member) => member.userId !== currentUserId && member.role !== 'OWNER',
+  );
 
   const memberIds = details.members.map((member) => member.userId);
   const { profiles, loading: profilesLoading } = useMemberProfiles(memberIds);
@@ -213,6 +238,9 @@ export function GroupDetailsPanel({
           <div className="cu-group-card-title-wrap">
             <div className="cu-inv-card-top">
               <h2 className="cu-group-detail-title">{details.name}</h2>
+              {typeBadge ? (
+                <span className={typeBadge.className}>{typeBadge.label}</span>
+              ) : null}
               {isArchived ? <span className="cu-badge cu-badge--warning">ARCHIVED</span> : null}
             </div>
             {createdLabel ? (
@@ -359,6 +387,12 @@ export function GroupDetailsPanel({
       {!isArchived && isOwner && onInviteMember ? (
         <>
           <div className="cu-group-detail-divider" />
+          {isFull ? (
+            <div className="cu-notice cu-notice--warning" role="status">
+              This group has reached the maximum capacity of {MAX_GROUP_MEMBERS} members.
+              Remove a member before sending new invitations.
+            </div>
+          ) : (
           <form
             className="cu-form"
             aria-label="Invite member"
@@ -500,6 +534,84 @@ export function GroupDetailsPanel({
             {inviteError ? (
               <span className="cu-field-error" role="alert">
                 {inviteError}
+              </span>
+            ) : null}
+          </form>
+          )}
+        </>
+      ) : null}
+
+      {!isArchived && isOwner && onTransferAdminRole && details.groupType === 'MINOR_ONLY' ? (
+        <>
+          <div className="cu-group-detail-divider" />
+          <form
+            className="cu-form"
+            aria-label="Transfer admin role"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (transferring || busy) {
+                return;
+              }
+              if (!transferTargetId) {
+                setTransferError('Select an eligible member to receive admin role.');
+                return;
+              }
+              setTransferError('');
+              setTransferring(true);
+              void onTransferAdminRole(transferTargetId)
+                .then((succeeded) => {
+                  if (succeeded) {
+                    setTransferTargetId('');
+                  }
+                })
+                .finally(() => setTransferring(false));
+            }}
+            noValidate
+          >
+            <div className="cu-section-header">
+              <h3 className="cu-section-title">Transfer admin role</h3>
+            </div>
+            <p className="cu-muted" style={{ margin: 0, fontSize: '0.85rem' }}>
+              If your account has transitioned to Major (18+), transfer your admin role to an
+              eligible Minor member within the 48-hour transition window.
+            </p>
+            {transferCandidates.length === 0 ? (
+              <p className="cu-muted" style={{ margin: 0, fontSize: '0.85rem' }}>
+                No eligible members available for transfer.
+              </p>
+            ) : (
+              <div className="cu-member-invite-row">
+                <select
+                  aria-label="Select member for admin transfer"
+                  className="cu-input"
+                  value={transferTargetId}
+                  disabled={transferring || busy}
+                  onChange={(event) => {
+                    setTransferTargetId(event.target.value);
+                    if (transferError) {
+                      setTransferError('');
+                    }
+                  }}
+                >
+                  <option value="">Select eligible member...</option>
+                  {transferCandidates.map((candidate) => (
+                    <option key={candidate.userId} value={candidate.userId}>
+                      {formatMemberDisplayName(candidate.userId, profiles)}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="submit"
+                  className="cu-btn cu-btn--primary cu-btn--sm"
+                  disabled={transferring || busy || !transferTargetId}
+                >
+                  {transferring ? 'Transferring...' : 'Transfer admin'}
+                </button>
+              </div>
+            )}
+            {transferError ? (
+              <span className="cu-field-error" role="alert">
+                {transferError}
               </span>
             ) : null}
           </form>

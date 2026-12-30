@@ -90,16 +90,16 @@ class GroupAgeRestrictionTest {
     }
 
     @Test
-    void rejectsMinorWithPendingConsent() {
+    void acceptsMinorWithoutGuardianConsentWhenAgePolicyAllows() {
         stubPendingInvitation("g1", "inv2", "u2");
         when(ruleClient.getOptionalLongRule("group.join.min_age", null, null)).thenReturn(OptionalLong.of(13));
         when(ruleClient.getOptionalLongRule("group.join.max_age", null, null)).thenReturn(OptionalLong.empty());
         when(ruleClient.getUserEligibility("u2"))
                 .thenReturn(Optional.of(new PlatformRuleClient.UserEligibility("u2", true, 16, true, "PENDING")));
+        when(invitationRepository.save(any(Invitation.class))).thenAnswer(inv -> inv.getArgument(0));
 
-        assertThatThrownBy(() -> invitationService.acceptInvitation("inv2", "u2"))
-                .isInstanceOf(InvalidInvitationStateException.class)
-                .hasMessageContaining("Verified guardian consent is required");
+        var result = invitationService.acceptInvitation("inv2", "u2");
+        assertThat(result.status()).isEqualTo(InvitationService.STATUS_ACCEPTED);
     }
 
     @Test

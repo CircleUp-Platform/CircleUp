@@ -1,11 +1,12 @@
 package com.circleup.group_service.dto;
 
+import com.circleup.group_service.entity.GroupType;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 
 /**
  * Request body for POST /api/groups.
- * Caller identity is always derived from the validated JWT subject; createdByUserId is ignored if supplied.
+ * Caller identity and account type are always derived from trusted backend services.
  */
 public record GroupCreateRequestDTO(
 
@@ -17,9 +18,15 @@ public record GroupCreateRequestDTO(
         String description,
 
         @Size(max = 255, message = "createdByUserId must be at most 255 characters")
-        String createdByUserId
+        String createdByUserId,
+
+        GroupType groupType
 ) {
     public GroupCreateRequestDTO(String name, String description) {
-        this(name, description, null);
+        this(name, description, null, GroupType.COMMON);
+    }
+
+    public GroupCreateRequestDTO(String name, String description, String createdByUserId) {
+        this(name, description, createdByUserId, GroupType.COMMON);
     }
 }

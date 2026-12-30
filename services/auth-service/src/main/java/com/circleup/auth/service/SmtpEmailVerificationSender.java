@@ -28,4 +28,14 @@ public class SmtpEmailVerificationSender implements EmailVerificationSender {
 				+ "If you did not create a CircleUp account, you can ignore this email.";
 		smtpEmailClient.sendPlainText(recipientEmail, subject, body, "email_verification");
 	}
+
+	@Override
+	public void sendVerificationOtpEmail(String recipientEmail, String otpCode, Instant expiresAt) {
+		String subject = "Your CircleUp verification code";
+		String body = "Use the 6-digit code below to verify your CircleUp account:\n\n"
+				+ otpCode
+				+ "\n\nThis code expires at " + expiresAt + " UTC and can only be used once.\n"
+				+ "If you did not create a CircleUp account, you can ignore this email.";
+		smtpEmailClient.sendPlainText(recipientEmail, subject, body, "email_verification_otp");
+	}
 }

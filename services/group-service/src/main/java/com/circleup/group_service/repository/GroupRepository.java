@@ -1,5 +1,6 @@
 package com.circleup.group_service.repository;
 
+import java.util.List;
 import java.util.Optional;
 
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -9,6 +10,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import com.circleup.group_service.entity.Group;
+import com.circleup.group_service.entity.GroupType;
 
 import jakarta.persistence.LockModeType;
 
@@ -16,6 +18,8 @@ import jakarta.persistence.LockModeType;
 public interface GroupRepository extends JpaRepository<Group, String>, JpaSpecificationExecutor<Group> {
 
     long countByStatus(String status);
+
+    List<Group> findByGroupTypeAndStatus(GroupType groupType, String status);
 
     /**
      * Serializes concurrent ownership mutations (demote, remove, leave, archive) per group
