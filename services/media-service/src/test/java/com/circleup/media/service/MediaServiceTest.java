@@ -33,12 +33,19 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.TransactionStatus;
+import org.springframework.transaction.support.SimpleTransactionStatus;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -460,5 +467,149 @@ class MediaServiceTest {
 		);
 		when(mediaRepository.findMediaDownloadViewById(mediaId)).thenReturn(Optional.of(pendingView));
 		assertThrows(ResourceConflictException.class, () -> mediaService.generateDownloadUrl(mediaId, userId, false));
+	}
+
+	@Test
+	void initiateUploadRunsMembershipAndPresignOutsideTransactionAndPersistsInsideTransaction() {
+		AtomicBoolean membershipInTx = new AtomicBoolean(true);
+		AtomicBoolean presignInTx = new AtomicBoolean(true);
+		AtomicBoolean saveInTx = new AtomicBoolean(false);
+		AtomicInteger txBeginCount = new AtomicInteger(0);
+		AtomicInteger txCommitCount = new AtomicInteger(0);
+
+		PlatformTransactionManager txManager = trackingTransactionManager(txBeginCount, txCommitCount);
+		MediaService txMediaService = new MediaService(
+				mediaRepository,
+				albumRepository,
+				groupMembershipClient,
+				mediaStorageClient,
+				new MediaUploadValidator(uploadProperties),
+				minioProperties,
+				txManager
+		);
+
+		when(groupMembershipClient.isGroupMember(groupId, userId)).thenAnswer(inv -> {
+			membershipInTx.set(TransactionSynchronizationManager.isActualTransactionActive());
+			return true;
+		});
+		when(mediaRepository.saveAndFlush(any(Media.class))).thenAnswer(inv -> {
+			saveInTx.set(TransactionSynchronizationManager.isActualTransactionActive());
+			Media saved = inv.getArgument(0);
+			saved.setId(UUID.randomUUID());
+			return saved;
+		});
+		when(mediaStorageClient.generatePresignedPutUrl(any(), eq("image/jpeg"), any())).thenAnswer(inv -> {
+			presignInTx.set(TransactionSynchronizationManager.isActualTransactionActive());
+			return new PresignedUploadUrl("http://minio.local/put", "circleup-media", inv.getArgument(0), Instant.now().plusSeconds(900));
+		});
+
+		UploadUrlResponse response = txMediaService.initiateUpload(
+				new CreateUploadUrlRequest(groupId, null, "photo.jpg", "image/jpeg", 2048L, MediaType.IMAGE, null),
+				userId,
+				false
+		);
+
+		assertEquals(UploadStatus.PENDING, response.uploadStatus());
+		assertEquals(false, membershipInTx.get(), "Membership check must execute outside DB transaction");
+		assertEquals(false, presignInTx.get(), "Presigned URL generation must execute outside DB transaction");
+		assertEquals(true, saveInTx.get(), "PENDING record persistence must execute inside DB transaction");
+		assertEquals(1, txBeginCount.get());
+		assertEquals(1, txCommitCount.get());
+	}
+
+	@Test
+	void initiateUploadCompensatesInNewTransactionWhenPresignFails() {
+		AtomicBoolean deleteInTx = new AtomicBoolean(false);
+		AtomicInteger txBeginCount = new AtomicInteger(0);
+		AtomicInteger txCommitCount = new AtomicInteger(0);
+
+		PlatformTransactionManager txManager = trackingTransactionManager(txBeginCount, txCommitCount);
+		MediaService txMediaService = new MediaService(
+				mediaRepository,
+				albumRepository,
+				groupMembershipClient,
+				mediaStorageClient,
+				new MediaUploadValidator(uploadProperties),
+				minioProperties,
+				txManager
+		);
+
+		when(groupMembershipClient.isGroupMember(groupId, userId)).thenReturn(true);
+		when(mediaRepository.saveAndFlush(any(Media.class))).thenAnswer(inv -> {
+			Media saved = inv.getArgument(0);
+			saved.setId(UUID.randomUUID());
+			return saved;
+		});
+		when(mediaStorageClient.generatePresignedPutUrl(any(), eq("image/jpeg"), any()))
+				.thenThrow(new MediaStorageUnavailableException("MinIO unavailable"));
+		org.mockito.Mockito.doAnswer(inv -> {
+			deleteInTx.set(TransactionSynchronizationManager.isActualTransactionActive());
+			return null;
+		}).when(mediaRepository).delete(any(Media.class));
+
+		assertThrows(MediaStorageUnavailableException.class, () -> txMediaService.initiateUpload(
+				new CreateUploadUrlRequest(groupId, null, "photo.jpg", "image/jpeg", 2048L, MediaType.IMAGE, null),
+				userId,
+				false
+		));
+
+		assertEquals(true, deleteInTx.get(), "Compensating delete must run inside a DB transaction");
+		verify(mediaRepository).flush();
+		assertEquals(2, txBeginCount.get());
+		assertEquals(2, txCommitCount.get());
+	}
+
+	@Test
+	void initiateUploadDoesNotOpenTransactionWhenMembershipIsDenied() {
+		AtomicInteger txBeginCount = new AtomicInteger(0);
+		AtomicInteger txCommitCount = new AtomicInteger(0);
+
+		PlatformTransactionManager txManager = trackingTransactionManager(txBeginCount, txCommitCount);
+		MediaService txMediaService = new MediaService(
+				mediaRepository,
+				albumRepository,
+				groupMembershipClient,
+				mediaStorageClient,
+				new MediaUploadValidator(uploadProperties),
+				minioProperties,
+				txManager
+		);
+
+		when(groupMembershipClient.isGroupMember(groupId, userId)).thenReturn(false);
+
+		assertThrows(GroupAccessDeniedException.class, () -> txMediaService.initiateUpload(
+				new CreateUploadUrlRequest(groupId, null, "photo.jpg", "image/jpeg", 2048L, MediaType.IMAGE, null),
+				userId,
+				false
+		));
+
+		assertEquals(0, txBeginCount.get());
+		assertEquals(0, txCommitCount.get());
+		verify(mediaRepository, never()).saveAndFlush(any(Media.class));
+	}
+
+	private static PlatformTransactionManager trackingTransactionManager(
+			AtomicInteger begins,
+			AtomicInteger commits
+	) {
+		return new PlatformTransactionManager() {
+			@Override
+			public TransactionStatus getTransaction(TransactionDefinition definition) {
+				begins.incrementAndGet();
+				TransactionSynchronizationManager.setActualTransactionActive(true);
+				return new SimpleTransactionStatus(true);
+			}
+
+			@Override
+			public void commit(TransactionStatus status) {
+				TransactionSynchronizationManager.setActualTransactionActive(false);
+				commits.incrementAndGet();
+			}
+
+			@Override
+			public void rollback(TransactionStatus status) {
+				TransactionSynchronizationManager.setActualTransactionActive(false);
+			}
+		};
 	}
 }

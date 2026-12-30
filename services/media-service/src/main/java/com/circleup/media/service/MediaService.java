@@ -117,6 +117,29 @@ public class MediaService {
 			MediaStorageClient mediaStorageClient,
 			MediaUploadValidator uploadValidator,
 			MinioProperties minioProperties,
+			PlatformTransactionManager transactionManager
+	) {
+		this(
+				mediaRepository,
+				albumRepository,
+				groupMembershipClient,
+				mediaStorageClient,
+				uploadValidator,
+				minioProperties,
+				transactionManager != null ? new TransactionTemplate(transactionManager) : null,
+				null,
+				null,
+				null
+		);
+	}
+
+	public MediaService(
+			MediaRepository mediaRepository,
+			AlbumRepository albumRepository,
+			GroupMembershipClient groupMembershipClient,
+			MediaStorageClient mediaStorageClient,
+			MediaUploadValidator uploadValidator,
+			MinioProperties minioProperties,
 			PlatformRuleClient platformRuleClient
 	) {
 		this(
@@ -183,10 +206,11 @@ public class MediaService {
 	}
 
 	/**
-	 * Initiates a presigned upload by validating metadata/permissions, persisting a PENDING record,
-	 * and generating a presigned PUT URL. Cleans up the PENDING record if URL generation fails.
+	 * Initiates a presigned upload by validating metadata and group membership outside any
+	 * database transaction, persisting the PENDING record inside a short transaction, and
+	 * generating the presigned PUT URL outside the transaction. Cleans up the PENDING record
+	 * inside a compensating transaction if URL generation fails.
 	 */
-	@Transactional
 	public UploadUrlResponse initiateUpload(
 			CreateUploadUrlRequest request,
 			UUID authenticatedUserId,
@@ -201,11 +225,14 @@ public class MediaService {
 				request.fileSizeBytes()
 		);
 
+		// External membership check runs outside any DB transaction so HTTP/gRPC latency
+		// does not hold a HikariCP connection.
 		if (!groupMembershipClient.isGroupMember(request.groupId(), authenticatedUserId)) {
 			throw new GroupAccessDeniedException("User is not a member of the requested group.");
 		}
 
-		// Dynamic platform rule enforcement BEFORE persisting PENDING or creating MinIO presigned URL.
+		// Dynamic platform rule enforcement runs outside any DB transaction so HTTP/gRPC
+		// latency never holds a HikariCP connection.
 		if (platformRuleClient != null && platformRuleClient.isEnabled()) {
 			if (request.mediaType() == MediaType.IMAGE) {
 				var maxImgOpt = platformRuleClient.getOptionalLongRule("media.image.max_size_bytes", null, null);
@@ -218,44 +245,55 @@ public class MediaService {
 			}
 		}
 
-		// Per-group storage quota check with pessimistic row lock for concurrent-upload safety.
-		if (groupStorageQuotaService != null) {
-			groupStorageQuotaService.checkAndReserveQuota(request.groupId(), request.fileSizeBytes());
-		} else if (platformRuleClient != null && platformRuleClient.isEnabled()) {
-			var quotaOpt = platformRuleClient.getOptionalLongRule("media.group.storage_quota_bytes", null, null);
-			if (quotaOpt.isPresent()) {
-				long usedBytes = mediaRepository.sumActiveBytesByGroupId(request.groupId());
-				if (usedBytes + request.fileSizeBytes() > quotaOpt.getAsLong()) {
-					throw new ResourceConflictException(
-							"Group storage quota exceeded (" + quotaOpt.getAsLong() + " bytes limit)."
-					);
-				}
-			}
-		}
+		// When GroupStorageQuotaService is unavailable, resolve the dynamic quota rule
+		// outside the DB transaction before running the short transactional usage check.
+		java.util.OptionalLong fallbackQuotaOpt = (groupStorageQuotaService == null
+				&& platformRuleClient != null
+				&& platformRuleClient.isEnabled())
+				? platformRuleClient.getOptionalLongRule("media.group.storage_quota_bytes", null, null)
+				: java.util.OptionalLong.empty();
 
-		Album targetAlbum = resolveAndAuthorizeAlbum(request.albumId(), request.groupId(), authenticatedUserId, isAdmin);
 		String sanitizedFilename = sanitizeFilename(request.originalFilename());
 		String storageKey = buildStorageKey(request.groupId(), sanitizedFilename);
 
-		Media media = new Media();
-		media.setAlbum(targetAlbum);
-		media.setGroupId(request.groupId());
-		media.setUploadedBy(authenticatedUserId);
-		media.setMediaType(request.mediaType());
-		media.setOriginalFilename(sanitizedFilename);
-		media.setContentType(normalizedContentType);
-		media.setFileSizeBytes(request.fileSizeBytes());
-		media.setStorageBucket(minioProperties.getBucket());
-		media.setStorageKey(storageKey);
-		media.setUploadStatus(UploadStatus.PENDING);
-		media.setThumbnailStatus(
-				request.mediaType() == MediaType.IMAGE
-						? ThumbnailStatus.PENDING
-						: ThumbnailStatus.NOT_APPLICABLE
-		);
-		media.setCaption(request.caption());
+		Media saved = executeInTransaction(() -> {
+			// Per-group storage quota check with pessimistic row lock runs in the same
+			// transaction that persists the new PENDING media row.
+			if (groupStorageQuotaService != null) {
+				groupStorageQuotaService.checkAndReserveQuota(request.groupId(), request.fileSizeBytes());
+			} else if (fallbackQuotaOpt.isPresent()) {
+				long usedBytes = mediaRepository.sumActiveBytesByGroupId(request.groupId());
+				if (usedBytes + request.fileSizeBytes() > fallbackQuotaOpt.getAsLong()) {
+					throw new ResourceConflictException(
+							"Group storage quota exceeded (" + fallbackQuotaOpt.getAsLong() + " bytes limit)."
+					);
+				}
+			}
 
-		Media saved = mediaRepository.saveAndFlush(media);
+			Album targetAlbum = resolveAndAuthorizeAlbum(
+					request.albumId(), request.groupId(), authenticatedUserId, isAdmin
+			);
+
+			Media media = new Media();
+			media.setAlbum(targetAlbum);
+			media.setGroupId(request.groupId());
+			media.setUploadedBy(authenticatedUserId);
+			media.setMediaType(request.mediaType());
+			media.setOriginalFilename(sanitizedFilename);
+			media.setContentType(normalizedContentType);
+			media.setFileSizeBytes(request.fileSizeBytes());
+			media.setStorageBucket(minioProperties.getBucket());
+			media.setStorageKey(storageKey);
+			media.setUploadStatus(UploadStatus.PENDING);
+			media.setThumbnailStatus(
+					request.mediaType() == MediaType.IMAGE
+							? ThumbnailStatus.PENDING
+							: ThumbnailStatus.NOT_APPLICABLE
+			);
+			media.setCaption(request.caption());
+
+			return mediaRepository.saveAndFlush(media);
+		});
 
 		PresignedUploadUrl presigned;
 		try {
@@ -265,8 +303,11 @@ public class MediaService {
 					minioProperties.getPresignedUrlExpiry()
 			);
 		} catch (RuntimeException ex) {
-			mediaRepository.delete(saved);
-			mediaRepository.flush();
+			executeInTransaction(() -> {
+				mediaRepository.delete(saved);
+				mediaRepository.flush();
+				return null;
+			});
 			throw ex;
 		}
 
