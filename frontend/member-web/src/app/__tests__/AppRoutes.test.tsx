@@ -142,11 +142,12 @@ describe('Member Web AppRoutes', () => {
     );
 
     expect(
-      await screen.findByRole('link', { name: 'Circles' }, { timeout: 5000 }),
-    ).toHaveAttribute('href', '/circles');
+      await screen.findByRole('heading', { name: 'Group Expenses' }, { timeout: 5000 }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Circles' })).toHaveAttribute('href', '/circles');
   });
 
-  it('protects /location for unauthenticated visitors, allows ROLE_USER, and promotes Location nav item', async () => {
+  it('protects /location for unauthenticated visitors and allows ROLE_USER', async () => {
     const { unmount } = render(
       <MemoryRouter initialEntries={['/location']}>
         <AuthProvider>

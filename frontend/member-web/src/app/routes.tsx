@@ -38,6 +38,9 @@ const ProtectedWorkspacePlaceholderPage = lazy(() =>
     default: m.ProtectedWorkspacePlaceholderPage,
   })),
 );
+const FriendsPage = lazy(() =>
+  import('../features/friends/pages/FriendsPage').then((m) => ({ default: m.FriendsPage })),
+);
 const HomePage = lazy(() =>
   import('../features/home/HomePage').then((m) => ({ default: m.HomePage })),
 );
@@ -49,9 +52,6 @@ const CircleDetailPage = lazy(() =>
 );
 const SettingsPage = lazy(() =>
   import('../features/settings/SettingsPage').then((m) => ({ default: m.SettingsPage })),
-);
-const FriendsPage = lazy(() =>
-  import('../features/friends/pages/FriendsPage').then((m) => ({ default: m.FriendsPage })),
 );
 const ExpensesPage = lazy(() =>
   import('../features/expenses').then((m) => ({ default: m.ExpensesPage })),
