@@ -21,9 +21,9 @@ export function LocationPage({ groupId: propGroupId, embedded = false }: Locatio
   const { user } = useAuth();
   const [groups, setGroups] = useState<GroupSummary[]>([]);
   const [selectedGroupId, setSelectedGroupId] = useState<string | null>(propGroupId ?? null);
-  const [groupsLoading, setGroupsLoading] = useState(!propGroupId && Boolean(user?.id));
   const [selectedMemberId, setSelectedMemberId] = useState<string | null>(null);
   const [focusRequestId, setFocusRequestId] = useState(0);
+  const [groupsLoading, setGroupsLoading] = useState(!propGroupId && Boolean(user?.id));
   const [groupsError, setGroupsError] = useState<string | null>(null);
   const [previousUserId, setPreviousUserId] = useState(user?.id ?? null);
 
