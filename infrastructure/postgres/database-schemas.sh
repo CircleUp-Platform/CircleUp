@@ -1,3 +1,4 @@
+# shellcheck shell=sh
 # Service directory prefix, PostgreSQL schema, and existing local agent number.
 circleup_schemas() {
   printf '%s\n' \
