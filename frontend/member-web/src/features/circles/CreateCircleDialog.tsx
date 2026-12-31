@@ -1,15 +1,39 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useAuth } from '../../app/providers/authContext';
 import { ApiClientError } from '../../shared/api/apiError';
 import { CloseIcon } from '../../shared/components/Icons';
+import type { AccountType } from '../../shared/types/auth';
 import { friendsApi } from '../friends/api/friendsApi';
 import { groupsApi } from '../groups/api/groupsApi';
 import { GroupPhotoPicker } from '../groups/components/GroupPhoto';
+import type { GroupType } from '../groups/types';
 import { invitationsApi } from '../invitations/api/invitationsApi';
 import { mediaApi } from '../media/api/mediaApi';
-import { fetchUsersBatch, searchUsers } from '../profile/api/profileApi';
+import { fetchCurrentUserProfile, fetchUsersBatch, searchUsers } from '../profile/api/profileApi';
 
 const NAME_MAX_LENGTH = 255;
 const DESCRIPTION_MAX_LENGTH = 2000;
+
+interface GroupTypeOption {
+  value: GroupType;
+  label: string;
+}
+
+function getAllowedGroupTypes(accountType?: AccountType | null): GroupTypeOption[] {
+  if (accountType === 'MAJOR') {
+    return [
+      { value: 'COMMON', label: 'Common (All eligible members)' },
+      { value: 'MAJOR_ONLY', label: 'Major Only (18+)' },
+    ];
+  }
+  if (accountType === 'MINOR') {
+    return [
+      { value: 'COMMON', label: 'Common (All eligible members)' },
+      { value: 'MINOR_ONLY', label: 'Minor Only (Under 18)' },
+    ];
+  }
+  return [{ value: 'COMMON', label: 'Common (All eligible members)' }];
+}
 
 interface CandidatePerson {
   userId: string;
@@ -25,8 +49,13 @@ export interface CreateCircleDialogProps {
 }
 
 export function CreateCircleDialog({ open, onClose, onCreated }: CreateCircleDialogProps) {
+  const { user } = useAuth();
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
+  const [groupType, setGroupType] = useState<GroupType>('COMMON');
+  const [resolvedAccountType, setResolvedAccountType] = useState<AccountType | null>(
+    user?.accountType ?? null,
+  );
   const [photoBlob, setPhotoBlob] = useState<Blob | null>(null);
 
   const [friends, setFriends] = useState<CandidatePerson[]>([]);
@@ -46,6 +75,33 @@ export function CreateCircleDialog({ open, onClose, onCreated }: CreateCircleDia
   const [partialWarnings, setPartialWarnings] = useState<string[]>([]);
   const [createdGroupId, setCreatedGroupId] = useState<string | null>(null);
   const [linkCopied, setLinkCopied] = useState(false);
+
+  // Fetch read-only accountType from /users/me only when missing from auth state.
+  useEffect(() => {
+    if (!open || user?.accountType) return;
+    let cancelled = false;
+    fetchCurrentUserProfile()
+      .then((profile) => {
+        if (!cancelled && (profile?.accountType === 'MAJOR' || profile?.accountType === 'MINOR')) {
+          setResolvedAccountType(profile.accountType);
+        }
+      })
+      .catch(() => {
+        // Keep safe COMMON-only fallback if profile lookup is unavailable.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, user?.accountType]);
+
+  const effectiveAccountType = user?.accountType ?? resolvedAccountType;
+  const allowedGroupTypes = useMemo(
+    () => getAllowedGroupTypes(effectiveAccountType),
+    [effectiveAccountType],
+  );
+  const effectiveGroupType: GroupType = allowedGroupTypes.some((option) => option.value === groupType)
+    ? groupType
+    : 'COMMON';
 
   // Load accepted friends when dialog opens.
   useEffect(() => {
@@ -197,6 +253,7 @@ export function CreateCircleDialog({ open, onClose, onCreated }: CreateCircleDia
       const created = await groupsApi.createGroup({
         name: trimmedName,
         description: description.trim() || undefined,
+        groupType: effectiveGroupType,
       });
       setCreatedGroupId(created.groupId);
 
@@ -355,6 +412,32 @@ export function CreateCircleDialog({ open, onClose, onCreated }: CreateCircleDia
               autoFocus
               onChange={(e) => setName(e.target.value)}
             />
+          </div>
+
+          <div className="cu-field">
+            <label className="cu-label" htmlFor="create-circle-type">
+              Group type
+            </label>
+            <select
+              id="create-circle-type"
+              className="cu-input"
+              value={effectiveGroupType}
+              disabled={submitting || Boolean(createdGroupId)}
+              onChange={(e) => setGroupType(e.target.value as GroupType)}
+            >
+              {allowedGroupTypes.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+            <span style={{ fontSize: '0.78rem', color: 'var(--cu-color-text-muted)' }}>
+              {effectiveAccountType === 'MAJOR'
+                ? 'Major (18+) accounts can create Common or Major Only circles (max 8 members).'
+                : effectiveAccountType === 'MINOR'
+                  ? 'Minor (under 18) accounts can create Common or Minor Only circles (max 8 members).'
+                  : 'Available types match your account classification (max 8 members).'}
+            </span>
           </div>
 
           <div className="cu-field">
