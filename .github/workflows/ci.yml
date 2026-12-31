@@ -1,4 +1,11 @@
-name: CircleUp CI
+name: CircleUp - CI Quality & Security
+
+run-name: >-
+  CI | ${{ github.event_name == 'pull_request'
+    && format('PR #{0} to {1}', github.event.pull_request.number, github.base_ref)
+    || github.event_name == 'push'
+    && format('Push to {0}', github.ref_name)
+    || format('Manual validation - {0}', github.ref_name) }}
 
 on:
   pull_request:
@@ -16,7 +23,7 @@ concurrency:
 
 jobs:
   plan:
-    name: Discover services and images
+    name: Setup - Discover Services & Images
     runs-on: ubuntu-latest
     outputs:
       backend: ${{ steps.matrices.outputs.backend }}
@@ -63,8 +70,191 @@ jobs:
           docker compose -f docker-compose.yml --env-file .env.example --profile '*' config --format json \
             | python3 .github/scripts/ci-matrices.py "$RUNNER_TEMP/e2e.json" "$RUNNER_TEMP/full.json" >> "$GITHUB_OUTPUT"
 
+  lint-workflows:
+    name: Lint - Code & Configuration
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+
+      - name: Install verified actionlint
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          curl -fsSL --retry 3 \
+            https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz \
+            -o "$RUNNER_TEMP/actionlint.tar.gz"
+
+          echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  $RUNNER_TEMP/actionlint.tar.gz" \
+            | sha256sum --check
+
+          tar -xzf "$RUNNER_TEMP/actionlint.tar.gz" \
+            -C "$RUNNER_TEMP" actionlint
+
+      - name: Validate GitHub Actions workflows
+        run: |
+          "$RUNNER_TEMP/actionlint" -color -shellcheck= -pyflakes=
+
+      - name: Install verified Hadolint
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          curl -fsSL --retry 3 \
+            https://github.com/hadolint/hadolint/releases/download/v2.20.0/hadolint-linux-x86_64 \
+            -o "$RUNNER_TEMP/hadolint"
+
+          echo "dd80566ef40c34262073b2a01cef83e1d7c7aabafcc389723cc8e2d8a1688c3a  $RUNNER_TEMP/hadolint" \
+            | sha256sum --check
+
+          chmod +x "$RUNNER_TEMP/hadolint"
+
+      - name: Lint all Dockerfiles
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          mapfile -d '' -t dockerfiles < <(
+            git ls-files -z -- ':(glob)**/Dockerfile'
+          )
+
+          if (( ${#dockerfiles[@]} == 0 )); then
+            echo "No Dockerfiles discovered."
+            exit 1
+          fi
+
+          printf 'Checking %s Dockerfiles\n' "${#dockerfiles[@]}"
+
+          "$RUNNER_TEMP/hadolint" \
+            --failure-threshold error \
+            "${dockerfiles[@]}"
+
+      - name: Lint shell scripts with ShellCheck
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          shellcheck --version
+
+          mapfile -d '' -t scripts < <(
+            git ls-files -z -- '*.sh'
+          )
+
+          if (( ${#scripts[@]} == 0 )); then
+            echo "No shell scripts discovered."
+            exit 1
+          fi
+
+          printf 'Checking %s shell scripts\n' "${#scripts[@]}"
+
+          shellcheck --severity=error "${scripts[@]}"
+
+      - name: Install verified Ruff
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          python3 -m venv "$RUNNER_TEMP/ruff-env"
+
+          printf '%s\n' \
+            'ruff==0.14.10 --hash=sha256:59aabd2e2c4fd614d2862e7939c34a532c04f1084476d6833dddef4afab87e9f' \
+            > "$RUNNER_TEMP/ruff-requirements.txt"
+
+          "$RUNNER_TEMP/ruff-env/bin/python" -m pip install \
+            --disable-pip-version-check \
+            --only-binary=:all: \
+            --no-deps \
+            --require-hashes \
+            -r "$RUNNER_TEMP/ruff-requirements.txt"
+
+      - name: Lint Python scripts with Ruff
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          "$RUNNER_TEMP/ruff-env/bin/ruff" --version
+
+          mapfile -d '' -t scripts < <(
+            git ls-files -z -- '*.py'
+          )
+
+          if (( ${#scripts[@]} == 0 )); then
+            echo "No Python scripts discovered."
+            exit 1
+          fi
+
+          printf 'Checking %s Python scripts\n' "${#scripts[@]}"
+
+          "$RUNNER_TEMP/ruff-env/bin/ruff" check \
+            --select F63,F7,F82 \
+            "${scripts[@]}"
+
+      - name: Lint YAML files
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          yamllint --version
+
+          mapfile -d '' -t yaml_files < <(
+            git ls-files -z -- '*.yml' '*.yaml'
+          )
+
+          if (( ${#yaml_files[@]} == 0 )); then
+            echo "No YAML files discovered."
+            exit 1
+          fi
+
+          printf 'Checking %s YAML files\n' "${#yaml_files[@]}"
+
+          yamllint \
+            --format parsable \
+            -d '{rules: {key-duplicates: enable, trailing-spaces: {level: warning}, new-line-at-end-of-file: {level: warning}}}' \
+            "${yaml_files[@]}"
+
+      - name: Install verified Checkstyle
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          curl -fsSL --retry 3 \
+            https://github.com/checkstyle/checkstyle/releases/download/checkstyle-14.6.0/checkstyle-14.6.0-all.jar \
+            -o "$RUNNER_TEMP/checkstyle.jar"
+
+          echo "4d412c8a0e3f20bd050ff7fa9e402ec18465daf7d67de5c466ddd9591e910891  $RUNNER_TEMP/checkstyle.jar" \
+            | sha256sum --check
+
+      - name: Lint Java sources with Checkstyle
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          JAVA="$JAVA_HOME_21_X64/bin/java"
+
+          "$JAVA" -jar "$RUNNER_TEMP/checkstyle.jar" --version
+
+          mapfile -d '' -t sources < <(
+            git ls-files -z -- ':(glob)services/**/*.java'
+          )
+
+          if (( ${#sources[@]} == 0 )); then
+            echo "No Java sources discovered."
+            exit 1
+          fi
+
+          printf 'Checking %s Java source files\n' "${#sources[@]}"
+
+          "$JAVA" -jar "$RUNNER_TEMP/checkstyle.jar" \
+            -c config/checkstyle/checkstyle.xml \
+            "${sources[@]}"
+
   backend:
-    name: ${{ matrix.name }} - Build & Test
+    name: Backend - ${{ matrix.name }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     needs: plan
@@ -107,9 +297,6 @@ jobs:
           java-version: '21'
           cache: maven
           cache-dependency-path: ${{ matrix.directory }}/pom.xml
-
-      - name: Verify Maven
-        run: mvn -version
 
       - id: meta
         name: Resolve service name and database schema
@@ -178,7 +365,7 @@ jobs:
           retention-days: 14
 
   member-web:
-    name: Member Web - Lint, Test & Build
+    name: Frontend - Member Web
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -210,7 +397,7 @@ jobs:
         run: npm run build
 
   admin-portal:
-    name: Admin Portal - Lint, Test & Build
+    name: Frontend - Admin Portal
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -242,7 +429,7 @@ jobs:
         run: npm run build
 
   docker-compose-validate:
-    name: Infrastructure - Contract, TLS and Compose Checks
+    name: Infrastructure - Deployment Validation
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -309,17 +496,6 @@ jobs:
         env:
           CIRCLEUP_JWT_SECRET: ci-validation-placeholder-not-a-secret
         run: docker compose --env-file .env.example -f docker-compose.yml config --quiet
-
-      - name: Validate E2E compose files
-        env:
-          E2E_DB_PASSWORD: ci-validation-placeholder
-          E2E_OUTBOX_KEY: ci-validation-placeholder
-          E2E_JWT_SECRET: ci-validation-placeholder
-          E2E_MINIO_KEY: ci-validation-placeholder
-          E2E_MINIO_SECRET: ci-validation-placeholder
-        run: |
-          docker compose -f tests/e2e/compose.e2e.yml config --quiet
-          docker compose -f tests/e2e/compose.full.yml config --quiet
 
       - name: Verify Flyway migration version uniqueness per service
         run: |
@@ -406,7 +582,7 @@ jobs:
           '
 
   docker-images:
-    name: Docker Image - ${{ matrix.name }}
+    name: Container - Build & Scan - ${{ matrix.name }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     needs: plan
@@ -573,7 +749,7 @@ jobs:
 
 
   external-images:
-    name: Registry Images - Availability
+    name: Container - Registry Availability
     runs-on: ubuntu-latest
     timeout-minutes: 15
     needs: plan
@@ -593,7 +769,7 @@ jobs:
   # 1. Vulnerability and configuration scanning
 
   trivy-scan:
-    name: Trivy Security Scan
+    name: Security - Trivy Vulnerabilities
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
@@ -672,7 +848,7 @@ jobs:
 
   # 2. Secret detection
   gitleaks-scan:
-    name: Gitleaks Secret Scan
+    name: Security - Gitleaks Secrets
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
@@ -712,7 +888,7 @@ jobs:
 
   # 3. Static application security testing
   semgrep-scan:
-    name: Semgrep SAST Scan
+    name: Security - Semgrep SAST
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
@@ -752,7 +928,7 @@ jobs:
 
   # 4. Frontend dependency scanning
   npm-audit:
-    name: npm Audit - ${{ matrix.app }}
+    name: Security - npm Audit - ${{ matrix.app }}
     runs-on: ubuntu-latest
 
     strategy:
@@ -804,7 +980,7 @@ jobs:
   # ==========================================================================
 
   e2e-tests:
-    name: E2E Suite - Gateway and Notification mTLS
+    name: Integration - Gateway & mTLS
     runs-on: ubuntu-latest
     timeout-minutes: 25
     needs:
@@ -919,6 +1095,7 @@ jobs:
     if: ${{ always() }}
     needs:
       - plan
+      - lint-workflows
       - backend
       - member-web
       - admin-portal
@@ -931,7 +1108,7 @@ jobs:
       - npm-audit
       - e2e-tests
     steps:
-      - name: Require every build, test, and scan to pass
+      - name: Generate CI summary and enforce quality gate
         env:
           JOB_RESULTS: ${{ toJSON(needs) }}
         run: |
@@ -940,14 +1117,61 @@ jobs:
           import os
 
           jobs = json.loads(os.environ["JOB_RESULTS"])
-          for name, job in jobs.items():
-              print(f"{name}: {job['result']}")
-          if not jobs or any(job["result"] != "success" for job in jobs.values()):
+
+          labels = {
+              "plan": "Service Discovery",
+              "lint-workflows": "Code & Configuration Lint",
+              "backend": "Backend Build & Tests",
+              "member-web": "Member Web Validation",
+              "admin-portal": "Admin Portal Validation",
+              "docker-compose-validate": "Infrastructure Validation",
+              "docker-images": "Docker Image Build & Scan",
+              "external-images": "Registry Image Availability",
+              "trivy-scan": "Vulnerability Scan - Trivy",
+              "gitleaks-scan": "Secret Scan - Gitleaks",
+              "semgrep-scan": "Static Analysis - Semgrep",
+              "npm-audit": "Frontend Dependency Audit",
+              "e2e-tests": "End-to-End Integration Tests"
+          }
+
+          icons = {
+              "success": "✅ Passed",
+              "failure": "❌ Failed",
+              "cancelled": "⚠️ Cancelled",
+              "skipped": "⏭️ Skipped"
+          }
+
+          passed = bool(jobs) and all(
+              job["result"] == "success"
+              for job in jobs.values()
+          )
+
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              summary.write("# CircleUp CI Report\n\n")
+              summary.write("| Validation | Status |\n")
+              summary.write("|---|---|\n")
+
+              for name, job in jobs.items():
+                  result = job["result"]
+                  label = labels.get(name, name)
+                  status = icons.get(result, result)
+                  summary.write(f"| {label} | {status} |\n")
+                  print(f"{label}: {result}")
+
+              summary.write("\n## Final Quality Gate\n")
+              if passed:
+                  summary.write("✅ All required checks passed.\n")
+              else:
+                  summary.write("❌ Required checks did not pass.\n")
+
+              summary.write("\nPublishing requires separate approval.\n")
+              summary.write("AWS deployment remains manual.\n")
+
+          if not passed:
               raise SystemExit("One or more required checks did not succeed.")
           PY
-
   publish:
-    name: Publish approved images
+    name: Release - Approved Pilot Image
     needs: final-quality-gate
     if: >-
       github.event_name == 'push' &&
@@ -960,7 +1184,7 @@ jobs:
     uses: ./.github/workflows/publish.yml
 
   publish-release:
-    name: Publish verified application release
+    name: Release - Verified Application Images
     needs: [plan, final-quality-gate]
     if: needs.plan.outputs.release == 'true'
     permissions:
