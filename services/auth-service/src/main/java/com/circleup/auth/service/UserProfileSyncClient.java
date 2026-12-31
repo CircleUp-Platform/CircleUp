@@ -1,6 +1,7 @@
 package com.circleup.auth.service;
 
 import com.circleup.auth.config.UserProfileSyncProperties;
+import com.circleup.auth.model.AccountType;
 import com.circleup.grpc.user.v1.SyncUserProfileRequest;
 import com.circleup.grpc.user.v1.UserServiceGrpc;
 import io.grpc.ManagedChannel;
@@ -127,6 +128,16 @@ public class UserProfileSyncClient {
 	}
 
 	public void syncAfterRegistration(UUID userId, String email, String requestedFullName, String accessToken) {
+		syncAfterRegistration(userId, email, requestedFullName, accessToken, null);
+	}
+
+	public void syncAfterRegistration(
+			UUID userId,
+			String email,
+			String requestedFullName,
+			String accessToken,
+			AccountType accountType
+	) {
 		if (!properties.isSyncEnabled() || userId == null || email == null || email.isBlank()) {
 			return;
 		}
@@ -135,7 +146,7 @@ public class UserProfileSyncClient {
 				: deriveDisplayName(email);
 
 		if (useGrpc) {
-			syncViaGrpc(userId, fullName, email.trim());
+			syncViaGrpc(userId, fullName, email.trim(), accountType);
 			return;
 		}
 
@@ -159,21 +170,52 @@ public class UserProfileSyncClient {
 		}
 	}
 
-	private void syncViaGrpc(UUID userId, String fullName, String email) {
+	/**
+	 * Best-effort, idempotent synchronization triggered after successful email OTP verification
+	 * (and retried idempotently on login if previously skipped while User Service was down).
+	 * Sends authoritative Auth-derived accountType over trusted gRPC; never throws.
+	 *
+	 * @return true if sync succeeded or is disabled, false if User Service could not be reached.
+	 */
+	public boolean syncVerifiedProfile(
+			UUID userId,
+			String email,
+			String requestedFullName,
+			AccountType accountType
+	) {
+		if (!properties.isSyncEnabled() || userId == null || email == null || email.isBlank()) {
+			return true;
+		}
+		if (!useGrpc) {
+			return false;
+		}
+		String fullName = requestedFullName != null && !requestedFullName.isBlank()
+				? requestedFullName.trim()
+				: deriveDisplayName(email);
+		return syncViaGrpc(userId, fullName, email.trim(), accountType);
+	}
+
+	private boolean syncViaGrpc(UUID userId, String fullName, String email, AccountType accountType) {
 		long timeoutMs = Math.max(500, properties.getTimeoutMs());
 		try {
+			SyncUserProfileRequest.Builder req = SyncUserProfileRequest.newBuilder()
+					.setUserId(userId.toString())
+					.setFullName(fullName)
+					.setEmail(email);
+			if (accountType != null) {
+				req.setAccountType(accountType.name());
+			}
 			grpcStub.withDeadlineAfter(timeoutMs, TimeUnit.MILLISECONDS)
-					.syncUserProfile(SyncUserProfileRequest.newBuilder()
-							.setUserId(userId.toString())
-							.setFullName(fullName)
-							.setEmail(email)
-							.build());
+					.syncUserProfile(req.build());
+			return true;
 		} catch (StatusRuntimeException ex) {
 			log.warn("Best-effort User Service gRPC profile sync failed for userId={} (status={})",
 					userId, ex.getStatus().getCode());
+			return false;
 		} catch (RuntimeException ex) {
 			log.warn("Best-effort User Service gRPC profile sync failed for userId={} ({})",
 					userId, ex.getClass().getSimpleName());
+			return false;
 		}
 	}
 

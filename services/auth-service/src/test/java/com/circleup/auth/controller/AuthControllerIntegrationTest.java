@@ -3,6 +3,8 @@ package com.circleup.auth.controller;
 import com.circleup.auth.model.AuthUser;
 import com.circleup.auth.model.PlatformRole;
 import com.circleup.auth.repository.AuthUserRepository;
+import com.circleup.auth.repository.EmailOutboxRepository;
+import com.circleup.auth.service.EmailOutboxCryptoService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -46,6 +48,12 @@ class AuthControllerIntegrationTest {
 	@Autowired
 	private ObjectMapper objectMapper;
 
+	@Autowired
+	private EmailOutboxRepository outboxRepository;
+
+	@Autowired
+	private EmailOutboxCryptoService cryptoService;
+
 	private MockMvc mockMvc;
 
 	@BeforeEach
@@ -56,7 +64,7 @@ class AuthControllerIntegrationTest {
 	}
 
 	@Test
-	void registerCreatesUserReturns201AndExcludesPasswordFields() throws Exception {
+	void registerCreatesPendingUserAndExcludesPasswordFields() throws Exception {
 		String body = """
 				{
 				  "email": "NewMember@CircleUp.LOCAL",
@@ -67,13 +75,12 @@ class AuthControllerIntegrationTest {
 		mockMvc.perform(post("/api/auth/register")
 						.contentType(MediaType.APPLICATION_JSON)
 						.content(body))
-				.andExpect(status().isCreated())
-				.andExpect(jsonPath("$.accessToken").isNotEmpty())
-				.andExpect(jsonPath("$.tokenType").value("Bearer"))
-				.andExpect(jsonPath("$.expiresInSeconds").value(900))
+				.andExpect(status().isAccepted())
+				.andExpect(jsonPath("$.accessToken").doesNotExist())
 				.andExpect(jsonPath("$.user.id").isNotEmpty())
 				.andExpect(jsonPath("$.user.email").value("newmember@circleup.local"))
 				.andExpect(jsonPath("$.user.roles[0]").value("ROLE_USER"))
+				.andExpect(jsonPath("$.user.emailVerified").value(false))
 				.andExpect(content().string(not(containsString("password"))))
 				.andExpect(content().string(not(containsString("passwordHash"))));
 	}
@@ -89,7 +96,8 @@ class AuthControllerIntegrationTest {
 		mockMvc.perform(post("/api/auth/register")
 						.contentType(MediaType.APPLICATION_JSON)
 						.content(registerBody))
-				.andExpect(status().isCreated());
+				.andExpect(status().isAccepted());
+		AuthOtpTestSupport.verifyRegistration(mockMvc, outboxRepository, cryptoService, "loginuser@circleup.local");
 
 		String loginBody = """
 				{
@@ -146,7 +154,7 @@ class AuthControllerIntegrationTest {
 		mockMvc.perform(post("/api/auth/register")
 						.contentType(MediaType.APPLICATION_JSON)
 						.content(body))
-				.andExpect(status().isCreated());
+				.andExpect(status().isAccepted());
 
 		String duplicateCaseBody = """
 				{
@@ -176,7 +184,8 @@ class AuthControllerIntegrationTest {
 		mockMvc.perform(post("/api/auth/register")
 						.contentType(MediaType.APPLICATION_JSON)
 						.content(registerBody))
-				.andExpect(status().isCreated());
+				.andExpect(status().isAccepted());
+		AuthOtpTestSupport.verifyRegistration(mockMvc, outboxRepository, cryptoService, "valid@circleup.local");
 
 		String badPasswordBody = """
 				{
@@ -240,12 +249,21 @@ class AuthControllerIntegrationTest {
 		MvcResult result = mockMvc.perform(post("/api/auth/register")
 						.contentType(MediaType.APPLICATION_JSON)
 						.content(registerBody))
-				.andExpect(status().isCreated())
+				.andExpect(status().isAccepted())
 				.andReturn();
 
 		JsonNode json = objectMapper.readTree(result.getResponse().getContentAsString());
-		String accessToken = json.get("accessToken").asString();
 		String expectedUserId = json.get("user").get("id").asString();
+		AuthOtpTestSupport.verifyRegistration(mockMvc, outboxRepository, cryptoService, "me-user@circleup.local");
+		MvcResult loginResult = mockMvc.perform(post("/api/auth/login")
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("""
+								{"email":"me-user@circleup.local","password":"StrongPass123!"}
+								"""))
+				.andExpect(status().isOk())
+				.andReturn();
+		String accessToken = objectMapper.readTree(loginResult.getResponse().getContentAsString())
+				.get("accessToken").asString();
 
 		mockMvc.perform(get("/api/auth/me?userId=spoofed-client-id")
 						.header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken))

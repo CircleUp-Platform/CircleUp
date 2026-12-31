@@ -158,7 +158,7 @@ describe('GroupsPage', () => {
     expect(screen.queryByText(ownerUuid)).not.toBeInTheDocument();
     expect(screen.queryByText(memberUuid)).not.toBeInTheDocument();
     expect(screen.getAllByText('OWNER').length).toBeGreaterThan(0);
-    expect(screen.getByText('2 members')).toBeInTheDocument();
+    expect(screen.getByText('2 / 8 members')).toBeInTheDocument();
   });
 
   it('uses a friendly shortened fallback when profile lookup fails', async () => {
@@ -190,7 +190,7 @@ describe('GroupsPage', () => {
     expect(await screen.findByText('Member d7298c36')).toBeInTheDocument();
     expect(screen.queryByText(ownerUuid)).not.toBeInTheDocument();
     expect(screen.getByText('OWNER')).toBeInTheDocument();
-    expect(screen.getByText('1 member')).toBeInTheDocument();
+    expect(screen.getByText('1 / 8 members')).toBeInTheDocument();
   });
 
   it('creates a group through the API, refreshes the list, and shows success feedback', async () => {
@@ -220,6 +220,7 @@ describe('GroupsPage', () => {
         name: 'New Crew',
         description: undefined,
         createdByUserId: 'user-1',
+        groupType: 'COMMON',
       });
     });
 
@@ -308,7 +309,7 @@ describe('GroupsPage', () => {
     expect(await screen.findByText('Group "CircleUp Friends Updated" was updated.')).toBeInTheDocument();
     expect(screen.getByText('Updated description')).toBeInTheDocument();
     expect(screen.getByText('OWNER')).toBeInTheDocument();
-    expect(screen.getByText('2 members')).toBeInTheDocument();
+    expect(screen.getByText('2 / 8 members')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Back to my groups' }));
     expect(await screen.findByText('1 groups')).toBeInTheDocument();
@@ -518,5 +519,112 @@ describe('GroupsPage', () => {
       });
     });
     expect(await screen.findByText('Report submitted')).toBeInTheDocument();
+  });
+
+  it('filters group type options by accountType and displays capacity warning when group is full', async () => {
+    const fullMembers = Array.from({ length: 8 }, (_, idx) => ({
+      userId: `u-${idx + 1}`,
+      role: idx === 0 ? 'OWNER' : 'MEMBER',
+      memberSince: '2026-12-18T04:00:00Z',
+    }));
+
+    mockedGet.mockImplementation((url) => {
+      if (url === '/groups') {
+        return Promise.resolve(
+          resolvedWith([summary({ groupId: 'g-full', name: 'Study Circle', groupType: 'MINOR_ONLY' })]),
+        );
+      }
+      if (url === '/groups/g-full') {
+        return Promise.resolve(
+          resolvedWith(
+            details({
+              groupId: 'g-full',
+              name: 'Study Circle',
+              groupType: 'MINOR_ONLY',
+              members: fullMembers,
+            }),
+          ),
+        );
+      }
+      return Promise.reject(new Error(`Unexpected GET ${url}`));
+    });
+    mockedPost.mockResolvedValue(resolvedWith([]));
+
+    render(<GroupsPage memberUserId="u-1" accountType="MINOR" />);
+
+    // Open create form and verify MINOR only sees COMMON and MINOR_ONLY (never MAJOR_ONLY)
+    fireEvent.click(await screen.findByRole('button', { name: 'New group' }));
+    const groupTypeSelect = screen.getByLabelText('Group type');
+    expect(groupTypeSelect).toHaveTextContent('Minor Only (Under 18)');
+    expect(groupTypeSelect).toHaveTextContent('Common (All eligible members)');
+    expect(groupTypeSelect).not.toHaveTextContent('Major Only (18+)');
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+
+    // Open full group and verify capacity badge + invite block
+    fireEvent.click(await screen.findByRole('button', { name: /Study Circle/ }));
+    expect(await screen.findByText('8 / 8 members')).toBeInTheDocument();
+    expect(
+      screen.getByText(/reached the maximum capacity of 8 members/i),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('form', { name: 'Invite member' })).not.toBeInTheDocument();
+  });
+
+  it('supports manual admin transfer on MINOR_ONLY groups', async () => {
+    mockedGet.mockImplementation((url) => {
+      if (url === '/groups') {
+        return Promise.resolve(
+          resolvedWith([summary({ groupId: 'g-minor', name: 'Youth Club', groupType: 'MINOR_ONLY' })]),
+        );
+      }
+      if (url === '/groups/g-minor') {
+        return Promise.resolve(
+          resolvedWith(
+            details({
+              groupId: 'g-minor',
+              name: 'Youth Club',
+              groupType: 'MINOR_ONLY',
+              members: [
+                { userId: 'user-1', role: 'OWNER', memberSince: '2026-12-18T04:00:00Z' },
+                { userId: 'user-2', role: 'MEMBER', memberSince: '2026-12-18T05:00:00Z' },
+              ],
+            }),
+          ),
+        );
+      }
+      return Promise.reject(new Error(`Unexpected GET ${url}`));
+    });
+    mockedPost.mockImplementation((url) => {
+      if (url === '/users/batch') {
+        return Promise.resolve(resolvedWith([]));
+      }
+      if (url === '/groups/g-minor/admin-transfer') {
+        return Promise.resolve(
+          resolvedWith({
+            transferId: 't-1',
+            groupId: 'g-minor',
+            outgoingAdminUserId: 'user-1',
+            promotedAdminUserId: 'user-2',
+            status: 'COMPLETED',
+            deadlineAt: '2026-12-20T04:00:00Z',
+            resolvedAt: '2026-12-18T06:00:00Z',
+          }),
+        );
+      }
+      return Promise.reject(new Error(`Unexpected POST ${url}`));
+    });
+
+    render(<GroupsPage memberUserId="user-1" accountType="MINOR" />);
+
+    fireEvent.click(await screen.findByRole('button', { name: /Youth Club/ }));
+    const select = await screen.findByLabelText('Select member for admin transfer');
+    fireEvent.change(select, { target: { value: 'user-2' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Transfer admin' }));
+
+    await waitFor(() => {
+      expect(mockedPost).toHaveBeenCalledWith('/groups/g-minor/admin-transfer', {
+        targetUserId: 'user-2',
+      });
+    });
+    expect(await screen.findByText('Admin role transferred successfully.')).toBeInTheDocument();
   });
 });

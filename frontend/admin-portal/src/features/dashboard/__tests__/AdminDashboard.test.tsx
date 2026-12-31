@@ -214,7 +214,6 @@ describe('Admin Dashboard (Platform Overview)', () => {
     expect(screen.getByRole('link', { name: 'Moderation Reports' })).toHaveAttribute('href', '/reports');
     expect(screen.getByRole('link', { name: 'Audit Logs' })).toHaveAttribute('href', '/audit-logs');
     expect(screen.getByRole('link', { name: 'Platform Rules' })).toHaveAttribute('href', '/rules');
-    expect(screen.getByRole('link', { name: 'Guardian Consents' })).toHaveAttribute('href', '/guardian-consents');
     expect(screen.getByRole('link', { name: 'Admin Console' })).toHaveAttribute('href', '/console');
     expect(await screen.findByText('12')).toBeInTheDocument();
   });

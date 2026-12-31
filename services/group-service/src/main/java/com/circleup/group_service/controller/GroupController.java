@@ -4,6 +4,7 @@ import java.util.List;
 
 import jakarta.validation.Valid;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
@@ -18,6 +19,8 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.circleup.group_service.dto.AdminRoleTransferRequestDTO;
+import com.circleup.group_service.dto.AdminRoleTransferResponseDTO;
 import com.circleup.group_service.dto.GroupCreateRequestDTO;
 import com.circleup.group_service.dto.GroupMemberDTO;
 import com.circleup.group_service.dto.GroupResponseDTO;
@@ -27,6 +30,7 @@ import com.circleup.group_service.dto.MemberRoleUpdateRequestDTO;
 import com.circleup.group_service.dto.TransferOwnershipRequestDTO;
 import com.circleup.group_service.security.AuthenticatedUserSupport;
 import com.circleup.group_service.service.GroupService;
+import com.circleup.group_service.service.MinorToMajorTransitionService;
 
 /**
  * Authenticated HTTP boundary for group, membership, and role operations.
@@ -37,9 +41,15 @@ import com.circleup.group_service.service.GroupService;
 public class GroupController {
 
     private final GroupService groupService;
+    private MinorToMajorTransitionService transitionService;
 
     public GroupController(GroupService groupService) {
         this.groupService = groupService;
+    }
+
+    @Autowired(required = false)
+    public void setTransitionService(MinorToMajorTransitionService transitionService) {
+        this.transitionService = transitionService;
     }
 
     @PostMapping
@@ -119,6 +129,20 @@ public class GroupController {
         String callerId = AuthenticatedUserSupport.requireUserIdString(authentication);
         groupService.leaveGroup(groupId, callerId);
         return ResponseEntity.noContent().build();
+    }
+
+    @PostMapping("/{groupId}/admin-transfer")
+    public ResponseEntity<AdminRoleTransferResponseDTO> transferAdminRole(
+            @PathVariable String groupId,
+            @Valid @RequestBody AdminRoleTransferRequestDTO request,
+            Authentication authentication) {
+        if (transitionService == null) {
+            throw new IllegalStateException("Admin transfer service is not available.");
+        }
+        String callerId = AuthenticatedUserSupport.requireUserIdString(authentication);
+        var transfer = transitionService.completeAdminTransfer(
+                groupId, callerId, request.targetUserId().trim());
+        return ResponseEntity.ok(AdminRoleTransferResponseDTO.from(transfer));
     }
 
     @PostMapping("/{groupId}/transfer-ownership")

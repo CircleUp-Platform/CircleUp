@@ -28,11 +28,6 @@ const ForgotPasswordPage = lazy(() =>
 const ResetPasswordPage = lazy(() =>
   import('../features/auth/pages/ResetPasswordPage').then((m) => ({ default: m.ResetPasswordPage })),
 );
-const GuardianConsentConfirmPage = lazy(() =>
-  import('../features/auth/pages/GuardianConsentConfirmPage').then((m) => ({
-    default: m.GuardianConsentConfirmPage,
-  })),
-);
 const ProtectedWorkspacePlaceholderPage = lazy(() =>
   import('./pages/ProtectedWorkspacePlaceholderPage').then((m) => ({
     default: m.ProtectedWorkspacePlaceholderPage,
@@ -199,7 +194,6 @@ export function AppRoutes() {
         <Route path="/verify-email" element={<VerifyEmailPage />} />
         <Route path="/forgot-password" element={<ForgotPasswordPage />} />
         <Route path="/reset-password" element={<ResetPasswordPage />} />
-        <Route path="/guardian-consent/confirm" element={<GuardianConsentConfirmPage />} />
 
         <Route element={<AppLayout />}>
           <Route path="/unauthorized" element={<UnauthorizedPage />} />

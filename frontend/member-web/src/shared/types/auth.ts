@@ -1,11 +1,15 @@
 export type Role = 'ROLE_USER' | 'ROLE_ADMIN' | (string & {});
 
+export type AccountType = 'MAJOR' | 'MINOR';
+
 export type AuthStatus = 'loading' | 'authenticated' | 'unauthenticated';
 
 export interface AuthUser {
   id: string;
   email: string;
   roles: Role[];
+  accountType?: AccountType | null;
+  emailVerified?: boolean | null;
 }
 
 export interface AuthSession {
@@ -22,9 +26,7 @@ export interface RegisterRequest {
   email: string;
   password: string;
   fullName?: string;
-  dateOfBirth?: string;
-  guardianEmail?: string;
-  guardianRelationship?: 'PARENT' | 'LEGAL_GUARDIAN';
+  dateOfBirth: string;
 }
 
 export interface AuthResponse {
@@ -32,7 +34,6 @@ export interface AuthResponse {
   tokenType: string | null;
   expiresInSeconds: number;
   user: AuthUser;
-  guardianConsentStatus?: 'PENDING' | 'VERIFIED' | 'REJECTED' | 'REVOKED' | 'EXPIRED' | null;
   message?: string | null;
 }
 

@@ -19,8 +19,6 @@ export interface RegisterFormErrors {
   password?: string;
   confirmPassword?: string;
   dateOfBirth?: string;
-  guardianEmail?: string;
-  guardianRelationship?: string;
 }
 
 export function calculateAgeYears(dateOfBirth: string): number | null {
@@ -46,9 +44,9 @@ export function calculateAgeYears(dateOfBirth: string): number | null {
   return age;
 }
 
-export function validateDateOfBirth(rawDob?: string): string | undefined {
+export function validateDateOfBirth(rawDob?: string, required = false): string | undefined {
   if (!rawDob || rawDob.trim().length === 0) {
-    return undefined;
+    return required ? 'Date of birth is required.' : undefined;
   }
   const age = calculateAgeYears(rawDob.trim());
   if (age === null) {
@@ -59,6 +57,17 @@ export function validateDateOfBirth(rawDob?: string): string | undefined {
   }
   if (age > 150) {
     return 'Enter a realistic date of birth.';
+  }
+  return undefined;
+}
+
+export function validateOtp(rawOtp: string): string | undefined {
+  const trimmed = rawOtp.trim();
+  if (!trimmed) {
+    return 'Enter the 6-digit verification code.';
+  }
+  if (!/^\d{6}$/.test(trimmed)) {
+    return 'Verification code must be exactly 6 digits.';
   }
   return undefined;
 }
@@ -142,8 +151,6 @@ export function validateRegisterForm(
   confirmPassword: string,
   fullName?: string,
   dateOfBirth?: string,
-  guardianEmail?: string,
-  guardianRelationship?: string,
 ): RegisterFormErrors {
   const errors: RegisterFormErrors = {};
   if (fullName !== undefined) {
@@ -167,22 +174,9 @@ export function validateRegisterForm(
     errors.confirmPassword = 'Passwords do not match.';
   }
 
-  const dobError = validateDateOfBirth(dateOfBirth);
+  const dobError = validateDateOfBirth(dateOfBirth, true);
   if (dobError) {
     errors.dateOfBirth = dobError;
-  } else if (dateOfBirth && dateOfBirth.trim().length > 0) {
-    const age = calculateAgeYears(dateOfBirth.trim());
-    if (age !== null && age < 18) {
-      const guardianErr = validateEmail(guardianEmail ?? '');
-      if (guardianErr) {
-        errors.guardianEmail = 'A valid parent or guardian email is required for users under 18.';
-      } else if (guardianEmail && guardianEmail.trim().toLowerCase() === email.trim().toLowerCase()) {
-        errors.guardianEmail = 'Guardian email must be different from your account email.';
-      }
-      if (!guardianRelationship || !['PARENT', 'LEGAL_GUARDIAN'].includes(guardianRelationship)) {
-        errors.guardianRelationship = 'Select your relationship to the guardian.';
-      }
-    }
   }
 
   return errors;

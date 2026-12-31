@@ -20,6 +20,7 @@ import com.circleup.user_service.dto.UserCreateRequestDTO;
 import com.circleup.user_service.dto.UserResponseDTO;
 import com.circleup.user_service.dto.UserSearchResultDTO;
 import com.circleup.user_service.dto.UserUpdateRequestDTO;
+import com.circleup.user_service.entity.AccountType;
 import com.circleup.user_service.entity.FriendshipId;
 import com.circleup.user_service.entity.User;
 import com.circleup.user_service.exception.EmailAlreadyInUseException;
@@ -196,6 +197,18 @@ public class UserService {
 
     @Transactional
     public UserResponseDTO createUser(String authenticatedUserId, UserCreateRequestDTO request) {
+        return createUserWithAccountType(authenticatedUserId, request, null);
+    }
+
+    /**
+     * Internal creation path used by mutually authenticated Auth -> User gRPC sync.
+     * Never exposed to public REST request bodies.
+     */
+    @Transactional
+    public UserResponseDTO createUserWithAccountType(
+            String authenticatedUserId,
+            UserCreateRequestDTO request,
+            AccountType accountType) {
         if (userRepository.existsById(authenticatedUserId)) {
             throw new UserAlreadyExistsException(authenticatedUserId);
         }
@@ -211,6 +224,7 @@ public class UserService {
         user.setEmail(request.email());
         user.setBio(request.bio());
         user.setProfileImage(request.profileImage());
+        user.setAccountType(accountType);
         try {
             return toResponse(userRepository.saveAndFlush(user));
         } catch (DataIntegrityViolationException ex) {
@@ -219,6 +233,30 @@ public class UserService {
             }
             throw ex;
         }
+    }
+
+    /**
+     * Idempotently backfills or updates account_type from trusted Auth Service sync.
+     * Never overwrites an existing valid accountType with NULL, and preserves DOB-derived
+     * classification when dateOfBirth is stored locally.
+     */
+    @Transactional
+    public void syncAccountTypeIfPresent(String userId, AccountType incomingAccountType) {
+        if (userId == null || userId.isBlank() || incomingAccountType == null) {
+            return;
+        }
+        userRepository.findById(userId).ifPresent(existing -> {
+            if (existing.getDateOfBirth() != null) {
+                return;
+            }
+            if (existing.getAccountType() != incomingAccountType) {
+                existing.setAccountType(incomingAccountType);
+                userRepository.save(existing);
+                if (profileCacheService != null) {
+                    profileCacheService.evict(userId);
+                }
+            }
+        });
     }
 
     @Transactional
@@ -267,11 +305,16 @@ public class UserService {
     }
 
     private UserResponseDTO toResponse(User user) {
+        // Dynamically re-evaluate accountType from dateOfBirth so turning 18 immediately transitions MINOR -> MAJOR.
+        var effectiveType = user.getDateOfBirth() != null
+                ? AccountAgeClassifier.classifyOrNull(user.getDateOfBirth())
+                : user.getAccountType();
         return new UserResponseDTO(
                 user.getUserId(),
                 user.getFullName(),
                 user.getEmail(),
                 user.getBio(),
-                user.getProfileImage());
+                user.getProfileImage(),
+                effectiveType);
     }
 }

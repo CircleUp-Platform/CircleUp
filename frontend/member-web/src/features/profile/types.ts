@@ -13,6 +13,7 @@ export interface UserProfile {
   email: string;
   bio: string | null;
   profileImage: string | null;
+  accountType?: 'MAJOR' | 'MINOR' | null;
 }
 
 export interface UserProfileCreateRequest {

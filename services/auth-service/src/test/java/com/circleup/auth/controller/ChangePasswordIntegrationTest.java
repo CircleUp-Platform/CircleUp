@@ -2,6 +2,8 @@ package com.circleup.auth.controller;
 
 import com.circleup.auth.model.AuthUser;
 import com.circleup.auth.repository.AuthUserRepository;
+import com.circleup.auth.repository.EmailOutboxRepository;
+import com.circleup.auth.service.EmailOutboxCryptoService;
 import com.circleup.auth.security.JwtService;
 import jakarta.servlet.http.Cookie;
 import org.junit.jupiter.api.BeforeEach;
@@ -54,6 +56,12 @@ class ChangePasswordIntegrationTest {
 
 	@Autowired
 	private ObjectMapper objectMapper;
+
+	@Autowired
+	private EmailOutboxRepository outboxRepository;
+
+	@Autowired
+	private EmailOutboxCryptoService cryptoService;
 
 	private MockMvc mockMvc;
 
@@ -271,13 +279,14 @@ class ChangePasswordIntegrationTest {
 	}
 
 	private MvcResult registerUser(String email, String password) throws Exception {
-		return mockMvc.perform(post("/api/auth/register")
+		mockMvc.perform(post("/api/auth/register")
 						.contentType(MediaType.APPLICATION_JSON)
 						.content("""
 								{"email":"%s","password":"%s"}
 								""".formatted(email, password)))
-				.andExpect(status().isCreated())
-				.andReturn();
+				.andExpect(status().isAccepted());
+		AuthOtpTestSupport.verifyRegistration(mockMvc, outboxRepository, cryptoService, email);
+		return loginUser(email, password);
 	}
 
 	private MvcResult loginUser(String email, String password) throws Exception {

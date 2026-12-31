@@ -1,5 +1,7 @@
 package com.circleup.auth.controller;
 
+import com.circleup.auth.repository.EmailOutboxRepository;
+import com.circleup.auth.service.EmailOutboxCryptoService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -100,6 +102,12 @@ class RedisUnavailableIntegrationTest {
 		@Autowired
 		private WebApplicationContext context;
 
+		@Autowired
+		private EmailOutboxRepository outboxRepository;
+
+		@Autowired
+		private EmailOutboxCryptoService cryptoService;
+
 		private MockMvc mockMvc;
 
 		@BeforeEach
@@ -121,8 +129,9 @@ class RedisUnavailableIntegrationTest {
 			mockMvc.perform(post("/api/auth/register")
 							.contentType(MediaType.APPLICATION_JSON)
 							.content(body))
-					.andExpect(status().isCreated())
-					.andExpect(jsonPath("$.accessToken").isNotEmpty());
+					.andExpect(status().isAccepted())
+					.andExpect(jsonPath("$.accessToken").doesNotExist());
+			AuthOtpTestSupport.verifyRegistration(mockMvc, outboxRepository, cryptoService, "failopen@circleup.local");
 
 			mockMvc.perform(post("/api/auth/login")
 							.contentType(MediaType.APPLICATION_JSON)

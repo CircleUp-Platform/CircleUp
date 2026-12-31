@@ -3,6 +3,8 @@ package com.circleup.group_service.entity;
 import java.time.Instant;
 
 import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 
@@ -22,6 +24,10 @@ public class Group {
     private String photoUrl;
     private String createdByUserId;
     private String status = "ACTIVE";
+
+    @Enumerated(EnumType.STRING)
+    private GroupType groupType = GroupType.COMMON;
+
     private Instant archivedAt;
     private Instant createdAt;
     private Instant updatedAt;
@@ -47,6 +53,9 @@ public class Group {
 
     public String getStatus() { return status; }
     public void setStatus(String status) { this.status = status; }
+
+    public GroupType getGroupType() { return groupType != null ? groupType : GroupType.COMMON; }
+    public void setGroupType(GroupType groupType) { this.groupType = groupType != null ? groupType : GroupType.COMMON; }
 
     public Instant getArchivedAt() { return archivedAt; }
     public void setArchivedAt(Instant archivedAt) { this.archivedAt = archivedAt; }

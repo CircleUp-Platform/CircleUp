@@ -1,5 +1,6 @@
 package com.circleup.group_service.dto;
 
+import com.circleup.group_service.entity.GroupType;
 import java.time.Instant;
 import java.util.List;
 
@@ -17,6 +18,7 @@ public record GroupResponseDTO(
         String status,
         Instant archivedAt,
         Instant updatedAt,
+        GroupType groupType,
         String photoUrl
 ) {
     public GroupResponseDTO(
@@ -27,7 +29,7 @@ public record GroupResponseDTO(
             Instant createdAt,
             List<GroupMemberDTO> members
     ) {
-        this(groupId, name, description, createdByUserId, createdAt, members, "ACTIVE", null, createdAt, null);
+        this(groupId, name, description, createdByUserId, createdAt, members, "ACTIVE", null, createdAt, GroupType.COMMON, null);
     }
 
     public GroupResponseDTO(
@@ -41,6 +43,36 @@ public record GroupResponseDTO(
             Instant archivedAt,
             Instant updatedAt
     ) {
-        this(groupId, name, description, createdByUserId, createdAt, members, status, archivedAt, updatedAt, null);
+        this(groupId, name, description, createdByUserId, createdAt, members, status, archivedAt, updatedAt, GroupType.COMMON, null);
+    }
+
+    public GroupResponseDTO(
+            String groupId,
+            String name,
+            String description,
+            String createdByUserId,
+            Instant createdAt,
+            List<GroupMemberDTO> members,
+            String status,
+            Instant archivedAt,
+            Instant updatedAt,
+            GroupType groupType
+    ) {
+        this(groupId, name, description, createdByUserId, createdAt, members, status, archivedAt, updatedAt, groupType, null);
+    }
+
+    public GroupResponseDTO(
+            String groupId,
+            String name,
+            String description,
+            String createdByUserId,
+            Instant createdAt,
+            List<GroupMemberDTO> members,
+            String status,
+            Instant archivedAt,
+            Instant updatedAt,
+            String photoUrl
+    ) {
+        this(groupId, name, description, createdByUserId, createdAt, members, status, archivedAt, updatedAt, GroupType.COMMON, photoUrl);
     }
 }

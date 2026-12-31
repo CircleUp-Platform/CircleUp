@@ -2,6 +2,8 @@ package com.circleup.auth.controller;
 
 import com.circleup.auth.model.AuthUser;
 import com.circleup.auth.repository.AuthUserRepository;
+import com.circleup.auth.repository.EmailOutboxRepository;
+import com.circleup.auth.service.EmailOutboxCryptoService;
 import jakarta.servlet.http.Cookie;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -38,6 +40,12 @@ class RefreshTokenIntegrationTest {
 	@Autowired
 	private AuthUserRepository authUserRepository;
 
+	@Autowired
+	private EmailOutboxRepository outboxRepository;
+
+	@Autowired
+	private EmailOutboxCryptoService cryptoService;
+
 	private MockMvc mockMvc;
 
 	@BeforeEach
@@ -49,22 +57,15 @@ class RefreshTokenIntegrationTest {
 
 	@Test
 	void registerAndLoginIssueHttpOnlyRefreshCookie() throws Exception {
-		MvcResult registerResult = mockMvc.perform(post("/api/auth/register")
+		mockMvc.perform(post("/api/auth/register")
 						.contentType(MediaType.APPLICATION_JSON)
 						.content("""
 								{"email":"refresh.reg@circleup.test","password":"StrongPassword123"}
 								"""))
-				.andExpect(status().isCreated())
-				.andExpect(jsonPath("$.accessToken").isNotEmpty())
-				.andReturn();
+				.andExpect(status().isAccepted())
+				.andExpect(jsonPath("$.accessToken").doesNotExist());
 
-		String registerCookie = registerResult.getResponse().getHeader(HttpHeaders.SET_COOKIE);
-		assertThat(registerCookie)
-				.isNotBlank()
-				.contains(REFRESH_COOKIE_NAME + "=")
-				.contains("HttpOnly")
-				.contains("SameSite=Lax")
-				.contains("Path=/api/auth");
+		AuthOtpTestSupport.verifyRegistration(mockMvc, outboxRepository, cryptoService, "refresh.reg@circleup.test");
 
 		MvcResult loginResult = mockMvc.perform(post("/api/auth/login")
 						.contentType(MediaType.APPLICATION_JSON)
@@ -84,15 +85,7 @@ class RefreshTokenIntegrationTest {
 
 	@Test
 	void refreshRotatesTokenAndReuseRevokesEntireFamily() throws Exception {
-		MvcResult registerResult = mockMvc.perform(post("/api/auth/register")
-						.contentType(MediaType.APPLICATION_JSON)
-						.content("""
-								{"email":"refresh.rotate@circleup.test","password":"StrongPassword123"}
-								"""))
-				.andExpect(status().isCreated())
-				.andReturn();
-
-		Cookie firstCookie = extractCookie(registerResult);
+		Cookie firstCookie = extractCookie(registerAndLogin("refresh.rotate@circleup.test", "StrongPassword123"));
 		assertThat(firstCookie).isNotNull();
 
 		MvcResult refreshResult = mockMvc.perform(post("/api/auth/refresh")
@@ -127,15 +120,7 @@ class RefreshTokenIntegrationTest {
 
 	@Test
 	void logoutRevokesFamilyAndClearsCookie() throws Exception {
-		MvcResult registerResult = mockMvc.perform(post("/api/auth/register")
-						.contentType(MediaType.APPLICATION_JSON)
-						.content("""
-								{"email":"refresh.logout@circleup.test","password":"StrongPassword123"}
-								"""))
-				.andExpect(status().isCreated())
-				.andReturn();
-
-		Cookie cookie = extractCookie(registerResult);
+		Cookie cookie = extractCookie(registerAndLogin("refresh.logout@circleup.test", "StrongPassword123"));
 		assertThat(cookie).isNotNull();
 
 		MvcResult logoutResult = mockMvc.perform(post("/api/auth/logout")
@@ -155,15 +140,7 @@ class RefreshTokenIntegrationTest {
 
 	@Test
 	void refreshRejectsDisabledUserAndClearsCookie() throws Exception {
-		MvcResult registerResult = mockMvc.perform(post("/api/auth/register")
-						.contentType(MediaType.APPLICATION_JSON)
-						.content("""
-								{"email":"refresh.disabled@circleup.test","password":"StrongPassword123"}
-								"""))
-				.andExpect(status().isCreated())
-				.andReturn();
-
-		Cookie cookie = extractCookie(registerResult);
+		Cookie cookie = extractCookie(registerAndLogin("refresh.disabled@circleup.test", "StrongPassword123"));
 		AuthUser user = authUserRepository.findByEmailIgnoreCase("refresh.disabled@circleup.test").orElseThrow();
 		user.setEnabled(false);
 		authUserRepository.saveAndFlush(user);
@@ -213,5 +190,22 @@ class RefreshTokenIntegrationTest {
 			}
 		}
 		return null;
+	}
+
+	private MvcResult registerAndLogin(String email, String password) throws Exception {
+		mockMvc.perform(post("/api/auth/register")
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("""
+								{"email":"%s","password":"%s"}
+								""".formatted(email, password)))
+				.andExpect(status().isAccepted());
+		AuthOtpTestSupport.verifyRegistration(mockMvc, outboxRepository, cryptoService, email);
+		return mockMvc.perform(post("/api/auth/login")
+						.contentType(MediaType.APPLICATION_JSON)
+						.content("""
+								{"email":"%s","password":"%s"}
+								""".formatted(email, password)))
+				.andExpect(status().isOk())
+				.andReturn();
 	}
 }

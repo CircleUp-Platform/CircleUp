@@ -53,6 +53,11 @@ public class EmailOutboxService {
 	}
 
 	@Transactional
+	public EmailOutboxMessage enqueueVerificationOtpEmail(String recipientEmail, String otpCode, Instant expiresAt) {
+		return enqueue(EmailOutboxType.EMAIL_VERIFICATION_OTP, recipientEmail, otpCode, expiresAt);
+	}
+
+	@Transactional
 	public EmailOutboxMessage enqueuePasswordResetEmail(String recipientEmail, String resetUrl, Instant expiresAt) {
 		return enqueue(EmailOutboxType.PASSWORD_RESET, recipientEmail, resetUrl, expiresAt);
 	}

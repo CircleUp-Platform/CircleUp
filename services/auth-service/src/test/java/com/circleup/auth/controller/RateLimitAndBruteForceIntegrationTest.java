@@ -69,7 +69,7 @@ class RateLimitAndBruteForceIntegrationTest {
 			mockMvc.perform(post("/api/auth/register")
 							.contentType(MediaType.APPLICATION_JSON)
 							.content(body))
-					.andExpect(status().isCreated());
+					.andExpect(status().isAccepted());
 		}
 
 		String blockedBody = """
@@ -104,21 +104,25 @@ class RateLimitAndBruteForceIntegrationTest {
 		mockMvc.perform(post("/api/auth/register")
 						.contentType(MediaType.APPLICATION_JSON)
 						.content(afterWindowBody))
-				.andExpect(status().isCreated());
+				.andExpect(status().isAccepted());
 	}
 
 	@Test
 	void repeatedFailedLoginsTriggerCooldownAndSuccessfulLoginWorksAfterCooldown() throws Exception {
-		authUserRepository.saveAndFlush(new AuthUser(
+		AuthUser victim = new AuthUser(
 				"victim@circleup.local",
 				passwordEncoder.encode("CorrectPass123!"),
 				PlatformRole.ROLE_USER
-		));
-		authUserRepository.saveAndFlush(new AuthUser(
+		);
+		victim.setEmailVerified(true);
+		authUserRepository.saveAndFlush(victim);
+		AuthUser legit = new AuthUser(
 				"legit@circleup.local",
 				passwordEncoder.encode("CorrectPass123!"),
 				PlatformRole.ROLE_USER
-		));
+		);
+		legit.setEmailVerified(true);
+		authUserRepository.saveAndFlush(legit);
 
 		String badLogin = """
 				{

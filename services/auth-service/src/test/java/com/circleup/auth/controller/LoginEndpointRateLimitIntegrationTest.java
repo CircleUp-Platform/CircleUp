@@ -52,11 +52,13 @@ class LoginEndpointRateLimitIntegrationTest {
 
 	@Test
 	void loginEndpointEnforcesPerIpRateLimitAndRecoversAfterWindow() throws Exception {
-		authUserRepository.saveAndFlush(new AuthUser(
+		AuthUser user = new AuthUser(
 				"ratelimit@circleup.local",
 				passwordEncoder.encode("StrongPass123!"),
 				PlatformRole.ROLE_USER
-		));
+		);
+		user.setEmailVerified(true);
+		authUserRepository.saveAndFlush(user);
 
 		String loginBody = """
 				{

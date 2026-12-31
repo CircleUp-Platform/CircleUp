@@ -128,7 +128,7 @@ class AdminUserManagementIntegrationTest {
 						.content("""
 								{"email":"%s","password":"SafePassword123!","role":"ROLE_ADMIN"}
 								""".formatted(email)))
-				.andExpect(status().isCreated())
+				.andExpect(status().isAccepted())
 				.andExpect(jsonPath("$.user.roles[0]").value("ROLE_USER"))
 				.andReturn();
 
@@ -421,6 +421,9 @@ class AdminUserManagementIntegrationTest {
 	}
 
 	private String loginAndGetAccessToken(String email, String password) throws Exception {
+		AuthUser user = authUserRepository.findByEmailIgnoreCase(email).orElseThrow();
+		user.setEmailVerified(true);
+		authUserRepository.saveAndFlush(user);
 		MvcResult result = mockMvc.perform(post("/api/auth/login")
 						.contentType(MediaType.APPLICATION_JSON)
 						.content("""
@@ -433,6 +436,9 @@ class AdminUserManagementIntegrationTest {
 	}
 
 	private Cookie loginAndGetRefreshCookie(String email, String password) throws Exception {
+		AuthUser user = authUserRepository.findByEmailIgnoreCase(email).orElseThrow();
+		user.setEmailVerified(true);
+		authUserRepository.saveAndFlush(user);
 		MvcResult result = mockMvc.perform(post("/api/auth/login")
 						.contentType(MediaType.APPLICATION_JSON)
 						.content("""

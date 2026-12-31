@@ -177,10 +177,26 @@ try {
     Assert-Status "Unauth /api/location/groups/00000000-0000-0000-0000-000000000001/live" (Invoke-Api GET "/api/location/groups/00000000-0000-0000-0000-000000000001/live").Status 401
     Assert-Status "Invalid JWT /api/users/me" (Invoke-Api GET "/api/users/me" -Token "bad.jwt.token").Status 401
 
-    Write-Output "=== 2. Auth Service (Register & Login) ==="
-    Assert-Status "Register owner" (Invoke-Api POST "/api/auth/register" @{ email = $ownerEmail; password = $pw }).Status 201
-    Assert-Status "Register invitee" (Invoke-Api POST "/api/auth/register" @{ email = $inviteeEmail; password = $pw }).Status 201
-    Assert-Status "Register outsider" (Invoke-Api POST "/api/auth/register" @{ email = $outsiderEmail; password = $pw }).Status 201
+    Write-Output "=== 2. Auth Service (Register, OTP Gate & Login) ==="
+    $rOwner = Invoke-Api POST "/api/auth/register" @{ email = $ownerEmail; password = $pw }
+    $rInvitee = Invoke-Api POST "/api/auth/register" @{ email = $inviteeEmail; password = $pw }
+    $rOutsider = Invoke-Api POST "/api/auth/register" @{ email = $outsiderEmail; password = $pw }
+    Assert-Status "Register owner (pending OTP)" $rOwner.Status 202
+    Assert-Status "Register invitee (pending OTP)" $rInvitee.Status 202
+    Assert-Status "Register outsider (pending OTP)" $rOutsider.Status 202
+    Assert-True "Owner registration returns null accessToken before OTP" ($null -eq $rOwner.Json.accessToken)
+    Assert-True "Invitee registration returns null accessToken before OTP" ($null -eq $rInvitee.Json.accessToken)
+    Assert-True "Outsider registration returns null accessToken before OTP" ($null -eq $rOutsider.Json.accessToken)
+
+    Assert-Status "Login owner blocked before OTP verification" (Invoke-Api POST "/api/auth/login" @{ email = $ownerEmail; password = $pw }).Status 403
+    Assert-Status "Login invitee blocked before OTP verification" (Invoke-Api POST "/api/auth/login" @{ email = $inviteeEmail; password = $pw }).Status 403
+    Assert-Status "Login outsider blocked before OTP verification" (Invoke-Api POST "/api/auth/login" @{ email = $outsiderEmail; password = $pw }).Status 403
+
+    # Verify the three disposable E2E accounts directly in the isolated E2E Postgres container
+    # (no SMTP server is deployed in compose.full.yml; production OTP gating remains fully active).
+    $verifySql = "UPDATE auth.users SET email_verified = true, enabled = true WHERE LOWER(email) IN ('$ownerEmail', '$inviteeEmail', '$outsiderEmail');"
+    docker exec circleup-full-postgres psql -v ON_ERROR_STOP=1 -U e2e_user -d circleup_e2e_full -c $verifySql | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "Failed to mark disposable E2E accounts verified in isolated Postgres" }
 
     $lOwner = Invoke-Api POST "/api/auth/login" @{ email = $ownerEmail; password = $pw }
     $lInvitee = Invoke-Api POST "/api/auth/login" @{ email = $inviteeEmail; password = $pw }

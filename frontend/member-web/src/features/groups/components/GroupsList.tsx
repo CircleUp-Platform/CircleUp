@@ -27,6 +27,22 @@ function getGroupInitial(name: string): string {
   return trimmed.length > 0 ? trimmed.charAt(0).toUpperCase() : 'G';
 }
 
+function formatGroupTypeBadge(groupType?: GroupSummary['groupType']): {
+  label: string;
+  className: string;
+} | null {
+  switch (groupType) {
+    case 'MAJOR_ONLY':
+      return { label: '18+ Only', className: 'cu-badge cu-badge--primary' };
+    case 'MINOR_ONLY':
+      return { label: 'Minor Only', className: 'cu-badge cu-badge--warning' };
+    case 'COMMON':
+      return { label: 'Common', className: 'cu-badge' };
+    default:
+      return null;
+  }
+}
+
 /**
  * Responsive grid of the member's groups. Each entry is a semantic button so
  * keyboard and screen-reader users can open details; selection state is
@@ -38,6 +54,7 @@ export function GroupsList({ groups, selectedGroupId, onSelect }: GroupsListProp
       {groups.map((group) => {
         const isSelected = group.groupId === selectedGroupId;
         const createdLabel = formatDate(group.createdAt);
+        const typeBadge = formatGroupTypeBadge(group.groupType);
 
         return (
           <li key={group.groupId} className="cu-group-grid-item">
@@ -58,6 +75,9 @@ export function GroupsList({ groups, selectedGroupId, onSelect }: GroupsListProp
                 <div className="cu-group-card-title-wrap">
                   <div className="cu-inv-card-top">
                     <h3 className="cu-group-card-title">{group.name}</h3>
+                    {typeBadge ? (
+                      <span className={typeBadge.className}>{typeBadge.label}</span>
+                    ) : null}
                     {group.status === 'ARCHIVED' ? (
                       <span className="cu-badge cu-badge--warning">ARCHIVED</span>
                     ) : null}

@@ -50,6 +50,10 @@ public class AuthUser {
 	@Column(name = "date_of_birth")
 	private LocalDate dateOfBirth;
 
+	@Enumerated(EnumType.STRING)
+	@Column(name = "account_type", length = 16)
+	private AccountType accountType;
+
 	@Column(name = "is_minor", nullable = false)
 	private boolean minor = false;
 
@@ -150,6 +154,14 @@ public class AuthUser {
 
 	public void setDateOfBirth(LocalDate dateOfBirth) {
 		this.dateOfBirth = dateOfBirth;
+	}
+
+	public AccountType getAccountType() {
+		return accountType;
+	}
+
+	public void setAccountType(AccountType accountType) {
+		this.accountType = accountType;
 	}
 
 	public boolean isMinor() {

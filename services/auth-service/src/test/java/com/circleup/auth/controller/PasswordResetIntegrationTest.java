@@ -4,7 +4,9 @@ import com.circleup.auth.exception.EmailDeliveryException;
 import com.circleup.auth.model.AuthUser;
 import com.circleup.auth.model.PasswordResetToken;
 import com.circleup.auth.repository.AuthUserRepository;
+import com.circleup.auth.repository.EmailOutboxRepository;
 import com.circleup.auth.repository.PasswordResetTokenRepository;
+import com.circleup.auth.service.EmailOutboxCryptoService;
 import com.circleup.auth.service.EmailOutboxWorker;
 import com.circleup.auth.service.EmailVerificationService;
 import com.circleup.auth.service.PasswordResetEmailSender;
@@ -115,6 +117,12 @@ class PasswordResetIntegrationTest {
 
 	@Autowired
 	private EmailOutboxWorker outboxWorker;
+
+	@Autowired
+	private EmailOutboxRepository outboxRepository;
+
+	@Autowired
+	private EmailOutboxCryptoService cryptoService;
 
 	private MockMvc mockMvc;
 
@@ -386,13 +394,14 @@ class PasswordResetIntegrationTest {
 	}
 
 	private MvcResult register(String email, String password) throws Exception {
-		return mockMvc.perform(post("/api/auth/register")
+		mockMvc.perform(post("/api/auth/register")
 						.contentType(MediaType.APPLICATION_JSON)
 						.content("""
 								{"email":"%s","password":"%s"}
 								""".formatted(email, password)))
-				.andExpect(status().isCreated())
-				.andReturn();
+				.andExpect(status().isAccepted());
+		AuthOtpTestSupport.verifyRegistration(mockMvc, outboxRepository, cryptoService, email);
+		return login(email, password);
 	}
 
 	private MvcResult login(String email, String password) throws Exception {

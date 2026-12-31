@@ -3,7 +3,10 @@ package com.circleup.auth.config;
 import com.circleup.auth.model.AuthUser;
 import com.circleup.auth.model.PlatformRole;
 import com.circleup.auth.repository.AuthUserRepository;
+import com.circleup.auth.repository.EmailOutboxRepository;
 import com.circleup.auth.security.JwtService;
+import com.circleup.auth.service.EmailOutboxCryptoService;
+import com.circleup.auth.controller.AuthOtpTestSupport;
 import com.zaxxer.hikari.HikariDataSource;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -34,6 +37,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 		"circleup.email-verification.verification-base-url=https://app.circleup.example/verify-email",
 		"circleup.password-reset.reset-base-url=https://app.circleup.example/reset-password",
 		"circleup.email-outbox.encryption-key=circleup-prod-test-outbox-encryption-key-min-32-bytes",
+		"circleup.email-otp.enabled=true",
 		"spring.data.redis.ssl.enabled=false"
 })
 @ActiveProfiles({"prod", "test"})
@@ -54,6 +58,12 @@ class ProductionProfileTest {
 
 	@Autowired
 	private AuthUserRepository authUserRepository;
+
+	@Autowired
+	private EmailOutboxRepository outboxRepository;
+
+	@Autowired
+	private EmailOutboxCryptoService cryptoService;
 
 	private MockMvc mockMvc;
 
@@ -116,9 +126,10 @@ class ProductionProfileTest {
 		mockMvc.perform(post("/api/auth/register")
 						.contentType(MediaType.APPLICATION_JSON)
 						.content(registerBody))
-				.andExpect(status().isCreated())
-				.andExpect(jsonPath("$.accessToken").isNotEmpty());
+				.andExpect(status().isAccepted())
+				.andExpect(jsonPath("$.accessToken").doesNotExist());
 
+		AuthOtpTestSupport.verifyRegistration(mockMvc, outboxRepository, cryptoService, "prod-user@circleup.local");
 		AuthUser registered = authUserRepository.findByEmailIgnoreCase("prod-user@circleup.local").orElseThrow();
 		String registeredId = registered.getId().toString();
 		String token = jwtService.generateAccessToken(registeredId, List.of("ROLE_USER"), registered.getTokenVersion());

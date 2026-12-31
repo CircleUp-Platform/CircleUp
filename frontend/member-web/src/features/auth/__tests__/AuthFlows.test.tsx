@@ -14,6 +14,8 @@ vi.mock('../api/authApi', () => ({
   authApi: {
     login: vi.fn(),
     register: vi.fn(),
+    verifyOtp: vi.fn(),
+    resendOtp: vi.fn(),
     refresh: vi.fn(),
     logout: vi.fn(),
     getCurrentUser: vi.fn(),
@@ -132,6 +134,9 @@ describe('Member Web auth flows', () => {
     fireEvent.change(screen.getByLabelText('Email address'), {
       target: { value: 'taken@circleup.test' },
     });
+    fireEvent.change(screen.getByLabelText('Date of birth'), {
+      target: { value: '1998-05-12' },
+    });
     fireEvent.change(screen.getByLabelText('Password'), {
       target: { value: 'Password123!' },
     });
@@ -152,16 +157,22 @@ describe('Member Web auth flows', () => {
     expect(screen.getAllByText('An account with this email already exists.').length).toBeGreaterThanOrEqual(1);
   });
 
-  it('registers a valid user and signs them into /dashboard', async () => {
+  it('registers a valid user, transitions to 6-digit email OTP verification, and verifies code', async () => {
     mockedAuthApi.register.mockResolvedValue({
-      accessToken: 'jwt-reg',
-      tokenType: 'Bearer',
-      expiresInSeconds: 900,
+      accessToken: null,
+      tokenType: null,
+      expiresInSeconds: 0,
       user: {
         id: 'u-2',
         email: 'new@circleup.test',
         roles: ['ROLE_USER'],
+        accountType: 'MAJOR',
+        emailVerified: false,
       },
+      message: 'Verification code sent.',
+    });
+    mockedAuthApi.verifyOtp.mockResolvedValue({
+      message: 'Email verified successfully.',
     });
 
     renderApp(['/register']);
@@ -171,6 +182,9 @@ describe('Member Web auth flows', () => {
     });
     fireEvent.change(screen.getByLabelText('Email address'), {
       target: { value: 'new@circleup.test' },
+    });
+    fireEvent.change(screen.getByLabelText('Date of birth'), {
+      target: { value: '1998-05-12' },
     });
     fireEvent.change(screen.getByLabelText('Password'), {
       target: { value: 'StrongPass123!' },
@@ -185,17 +199,21 @@ describe('Member Web auth flows', () => {
         fullName: 'New Member',
         email: 'new@circleup.test',
         password: 'StrongPass123!',
+        dateOfBirth: '1998-05-12',
       });
     });
-    expect(tokenStorage.getAccessToken()).toBe('jwt-reg');
-    await waitFor(
-      () => {
-        expect(
-          screen.getByRole('heading', { name: /good (morning|afternoon|evening)/i }),
-        ).toBeInTheDocument();
-      },
-      { timeout: 5000 },
-    );
+    expect(tokenStorage.getAccessToken()).toBeNull();
+    expect(await screen.findByRole('heading', { name: 'Verify your email' })).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('6-digit verification code'), {
+      target: { value: '123456' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Verify Email' }));
+
+    await waitFor(() => {
+      expect(mockedAuthApi.verifyOtp).toHaveBeenCalledWith('new@circleup.test', '123456');
+    });
+    expect(await screen.findByRole('heading', { name: 'Email verified' })).toBeInTheDocument();
   });
 
   it('redirects ROLE_ADMIN login on Member Web to Admin Portal instead of Member Dashboard', async () => {

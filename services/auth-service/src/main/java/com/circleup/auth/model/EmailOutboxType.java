@@ -5,6 +5,7 @@ package com.circleup.auth.model;
  */
 public enum EmailOutboxType {
 	EMAIL_VERIFICATION,
+	EMAIL_VERIFICATION_OTP,
 	PASSWORD_RESET,
 	GUARDIAN_CONSENT_CONFIRM
 }

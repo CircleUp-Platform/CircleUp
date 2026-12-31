@@ -313,7 +313,9 @@ class AdminConcurrencyAndJwtRevocationIntegrationTest {
 	}
 
 	private AuthUser createUser(String email, String rawPassword, PlatformRole role) {
-		return authUserRepository.saveAndFlush(new AuthUser(email, passwordEncoder.encode(rawPassword), role));
+		AuthUser user = new AuthUser(email, passwordEncoder.encode(rawPassword), role);
+		user.setEmailVerified(true);
+		return authUserRepository.saveAndFlush(user);
 	}
 
 	private String loginAndGetAccessToken(String email, String password) throws Exception {

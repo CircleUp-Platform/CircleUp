@@ -10,7 +10,6 @@ import {
   PhoneIcon,
   ScaleIcon,
   ShieldIcon,
-  UserCheckIcon,
   UsersIcon,
 } from '../../shared/components/AdminIcons';
 import { PageHeader } from '../../shared/components/PageHeader';
@@ -89,14 +88,6 @@ const CONSOLE_MODULES: ConsoleModule[] = [
     description: 'Manage dynamic platform rules, policies, and enforcement flags.',
     to: '/rules',
     icon: ScaleIcon,
-  },
-  {
-    id: 'guardian-consents',
-    name: 'Guardian Consents',
-    category: 'Child Safety',
-    description: 'Review minor account guardian consent records and verification status.',
-    to: '/guardian-consents',
-    icon: UserCheckIcon,
   },
 ];
 

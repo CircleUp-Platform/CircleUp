@@ -2,6 +2,7 @@ package com.circleup.group_service;
 
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
+import org.springframework.scheduling.annotation.EnableScheduling;
 
 /**
  * Entry point of the Group Service. Component scanning starts from this
@@ -9,6 +10,7 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
  * and web subpackages.
  */
 @SpringBootApplication
+@EnableScheduling
 public class GroupServiceApplication {
 
     public static void main(String[] args) {

@@ -19,6 +19,7 @@ import com.circleup.grpc.user.v1.UserSummary;
 import com.circleup.user_service.dto.FriendshipCheckResponseDTO;
 import com.circleup.user_service.dto.UserCreateRequestDTO;
 import com.circleup.user_service.dto.UserSearchResultDTO;
+import com.circleup.user_service.entity.AccountType;
 import com.circleup.user_service.exception.EmailAlreadyInUseException;
 import com.circleup.user_service.exception.UserAlreadyExistsException;
 import com.circleup.user_service.repository.UserRepository;
@@ -110,19 +111,39 @@ public class UserGrpcService extends UserServiceGrpc.UserServiceImplBase {
                     .asRuntimeException());
             return;
         }
+        AccountType accountType = parseOptionalAccountType(request.getAccountType());
         try {
-            userService.createUser(canonicalUserId, new UserCreateRequestDTO(fullName, email, null, null));
+            UserCreateRequestDTO profile = new UserCreateRequestDTO(fullName, email, null, null);
+            if (accountType == null) {
+                userService.createUser(canonicalUserId, profile);
+            } else {
+                userService.createUserWithAccountType(canonicalUserId, profile, accountType);
+            }
             responseObserver.onNext(SyncUserProfileResponse.newBuilder()
                     .setCreated(true)
                     .setMessage("User profile created.")
                     .build());
             responseObserver.onCompleted();
         } catch (UserAlreadyExistsException | EmailAlreadyInUseException ex) {
+            if (accountType != null) {
+                userService.syncAccountTypeIfPresent(canonicalUserId, accountType);
+            }
             responseObserver.onNext(SyncUserProfileResponse.newBuilder()
                     .setCreated(false)
                     .setMessage("User profile already exists.")
                     .build());
             responseObserver.onCompleted();
+        }
+    }
+
+    private static AccountType parseOptionalAccountType(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        try {
+            return AccountType.valueOf(raw.trim().toUpperCase(java.util.Locale.ROOT));
+        } catch (IllegalArgumentException ex) {
+            return null;
         }
     }
 

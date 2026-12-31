@@ -12,6 +12,9 @@
  */
 export type GroupStatus = 'ACTIVE' | 'ARCHIVED';
 export type GroupRole = 'OWNER' | 'ADMIN' | 'MEMBER';
+export type GroupType = 'MAJOR_ONLY' | 'MINOR_ONLY' | 'COMMON';
+
+export const MAX_GROUP_MEMBERS = 8;
 
 export interface GroupMember {
   userId: string;
@@ -26,6 +29,7 @@ export interface GroupSummary {
   photoUrl?: string | null;
   createdByUserId: string;
   createdAt: string | null;
+  groupType?: GroupType;
   status?: GroupStatus;
   archivedAt?: string | null;
   updatedAt?: string | null;
@@ -39,6 +43,7 @@ export interface GroupDetails {
   createdByUserId: string;
   createdAt: string | null;
   members: GroupMember[];
+  groupType?: GroupType;
   status?: GroupStatus;
   archivedAt?: string | null;
   updatedAt?: string | null;
@@ -49,6 +54,17 @@ export interface CreateGroupRequest {
   description?: string;
   photoUrl?: string | null;
   createdByUserId?: string;
+  groupType?: GroupType;
+}
+
+export interface AdminRoleTransferResponse {
+  transferId: string;
+  groupId: string;
+  outgoingAdminUserId: string;
+  promotedAdminUserId: string | null;
+  status: string;
+  deadlineAt: string | null;
+  resolvedAt: string | null;
 }
 
 export interface UpdateGroupRequest {
